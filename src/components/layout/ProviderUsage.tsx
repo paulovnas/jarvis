@@ -55,13 +55,12 @@ export function ProviderUsage({ account, now }: { account: Pick<ProviderAccount,
     : account.providerKind === "opencode-go"
       ? windows.filter(window => window.id === "five_hour" || window.id === "weekly")
       : windows;
-  const compact = ["openai-codex", "opencode-go", "charm-hyper", "claude-code", "muse-code"].includes(account.providerKind)
+  const compact = ["openai-codex", "opencode-go", "claude-code", "muse-code"].includes(account.providerKind)
     ? compactCandidates.filter(window => window.durationSeconds === 18_000
       ? account.showFiveHourUsage !== false
       : window.durationSeconds === 604_800 && account.showWeeklyUsage !== false)
     : compactCandidates;
   const credits = data?.resetCredits;
-  const balance = data?.creditBalance;
   const name = providerDisplayName(account);
   return <Popover>
     <PopoverTrigger render={<Button variant="ghost" />} aria-label={`Limites de ${name}`} openOnHover delay={250} closeDelay={150} className="h-6 shrink-0 cursor-pointer gap-1.5 rounded-sm px-2 font-mono text-[10px] font-normal tabular-nums">
@@ -72,8 +71,7 @@ export function ProviderUsage({ account, now }: { account: Pick<ProviderAccount,
         {account.providerKind === "antigravity" && groups.length > 1 && <span className="text-muted-foreground">{window.thirdParty ? "3P" : "Gemini"}</span>}
         <span className="text-muted-foreground">{window.label}</span><span style={{ color: quotaColor(window.remainingPercent) }}>{quotaPercent(window.remainingPercent)}</span>
         {window.resetsAt !== null && <span className="text-muted-foreground">({remainingTime(window.resetsAt, now)})</span>}
-      </span>) : balance == null ? <span className="text-muted-foreground">—</span> : null}
-      {balance != null && <span className="text-muted-foreground">{balance.toLocaleString("pt-BR", { maximumFractionDigits: 20 })} Hypercredits</span>}
+      </span>) : <span className="text-muted-foreground">—</span>}
       {compact.length > 4 && <span className="text-muted-foreground">+{compact.length - 4}</span>}
       {failed && <AlertCircle aria-label="Limites desatualizados" className="size-3 text-onedark-yellow" />}
     </PopoverTrigger>
@@ -82,8 +80,7 @@ export function ProviderUsage({ account, now }: { account: Pick<ProviderAccount,
       {!data && !error && <div role="status" aria-label="Carregando limites" className="space-y-4"><Skeleton className="h-5" /><Skeleton className="h-2" /><Skeleton className="h-5" /><Skeleton className="h-2" /></div>}
       {failed && <p role="status" className="mb-3 text-[11px] text-onedark-yellow">{data?.fetchedAt ? "Limites desatualizados" : "Limites indisponíveis"}</p>}
       {(claude || muse) && data?.error && <p className="mb-3 text-xs text-muted-foreground">{data.error}</p>}
-      {data && !windows.length && balance == null && !failed && <p className="text-xs text-muted-foreground">Nenhuma janela informada.</p>}
-      {balance != null && <dl className="mb-4 flex items-center justify-between gap-3 text-xs"><dt className="text-muted-foreground">Hypercredits</dt><dd className="font-mono tabular-nums">{balance.toLocaleString("pt-BR", { maximumFractionDigits: 20 })}</dd></dl>}
+      {data && !windows.length && !failed && <p className="text-xs text-muted-foreground">Nenhuma janela informada.</p>}
       <div className={`grid gap-5 ${groups.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>{groups.map(group => <section key={group} className="min-w-0 space-y-4"><Hint content={group} whenTruncated><h3 className="micro-label truncate text-muted-foreground">{group}</h3></Hint>{windows.filter(window => window.group === group).map(window => <WindowBar key={window.id} window={window} now={now} stale={Boolean(failed) || !data?.fetchedAt || now - data.fetchedAt > 5 * 60_000} />)}</section>)}</div>
       {credits && <section className="mt-4 border-t border-border pt-3"><div className="flex items-center justify-between text-xs"><span>Resets disponíveis</span><span className="font-mono text-primary">{credits.availableCount}</span></div>{credits.availableCount > 0 && <div className="mt-2 space-y-1 text-[10px] text-muted-foreground">{credits.detailsAvailable && credits.expirations.length ? credits.expirations.map((expiry, index) => <p key={index}>{expiry ? `Expira em ${new Date(expiry).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : "Validade não informada"}</p>) : <p>Validade indisponível</p>}</div>}</section>}
       {account.providerKind === "opencode-go" && <FreeGoModels />}

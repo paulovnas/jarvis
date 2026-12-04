@@ -114,9 +114,16 @@ async fn client(
     let mut client = connect(server, config, project, signal)
         .await
         .map_err(|cause| error(cause.message))?;
-    if TOOLS
-        .iter()
-        .any(|(_, name)| !client.core_definitions().iter().any(|d| d["name"] == *name))
+    let definitions = client.core_definitions();
+    let accepts = |name: &str, key: &str| {
+        definitions
+            .iter()
+            .any(|tool| tool["name"] == name && tool["parameters"]["properties"].get(key).is_some())
+    };
+    if !accepts("resolve-library-id", "libraryName")
+        || !accepts("resolve-library-id", "query")
+        || !accepts("query-docs", "libraryId")
+        || !accepts("query-docs", "query")
     {
         client.close().await;
         return Err(error(
@@ -134,7 +141,7 @@ pub(super) async fn verify(package: &Path) -> Result<(), CoreError> {
 pub fn definitions() -> Vec<Value> {
     vec![
         json!({"type":"function","name":TOOLS[0].0,"description":"Find Context7 library IDs and available documentation. Resolve the library before querying its documentation.","parameters":{"type":"object","properties":{"libraryName":{"type":"string","minLength":1},"query":{"type":"string","minLength":1}},"required":["libraryName","query"],"additionalProperties":false}}),
-        json!({"type":"function","name":TOOLS[1].0,"description":"Retrieve documentation and examples for an exact Context7 library ID, including a version when known.","parameters":{"type":"object","properties":{"libraryId":{"type":"string","minLength":1},"query":{"type":"string","minLength":1}},"required":["libraryId","query"],"additionalProperties":false}}),
+        json!({"type":"function","name":TOOLS[1].0,"description":"Retrieve documentation and examples for an exact Context7 library ID. Pass the installed library version separately when known.","parameters":{"type":"object","properties":{"libraryId":{"type":"string","minLength":1},"query":{"type":"string","minLength":1},"version":{"type":"string","minLength":1,"maxLength":128}},"required":["libraryId","query"],"additionalProperties":false}}),
     ]
 }
 pub async fn execute(
@@ -155,6 +162,17 @@ pub async fn execute(
         .map_err(|cause| error(cause.message))?;
     // Start only when requested; close even after a failed or cancelled call.
     let mut client = client(&package, project, &key, signal.clone()).await?;
+    if upstream == "query-docs"
+        && args.get("version").is_some()
+        && !client.core_definitions().iter().any(|tool| {
+            tool["name"] == upstream && tool["parameters"]["properties"].get("version").is_some()
+        })
+    {
+        client.close().await;
+        return Err(error(
+            "Atualize o Context7 para consultar uma versão específica da biblioteca.",
+        ));
+    }
     let result = client
         .core_call(upstream, args, signal)
         .await

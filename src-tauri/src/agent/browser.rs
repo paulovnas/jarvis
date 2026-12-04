@@ -2,7 +2,6 @@
 mod capture;
 mod cdp;
 pub(crate) mod extension;
-pub(crate) mod live;
 #[cfg(feature = "browser-probe")]
 pub(crate) mod probe;
 mod routing;
@@ -80,7 +79,6 @@ pub struct BrowserState {
     operations: tokio::sync::Mutex<()>,
     external: Mutex<BTreeMap<String, Snapshot>>,
     selected: Mutex<BTreeMap<String, Option<String>>>,
-    live: live::State,
     cdp: cdp::State,
     #[cfg(windows)]
     capture: capture::State,
@@ -111,10 +109,6 @@ fn label(id: &str) -> String {
     format!("browser-{id}")
 }
 fn catalog_path(app: &tauri::AppHandle) -> Result<PathBuf, AgentError> {
-    #[cfg(all(feature = "browser-probe", target_os = "linux"))]
-    if let Some(home) = probe::linux_agent::home() {
-        return Ok(crate::data_dir::root(home).join("browser-tabs.json"));
-    }
     Ok(app
         .path()
         .app_data_dir()
@@ -339,8 +333,6 @@ async fn require_conversation(
     let conversation = conversation.to_owned();
     tauri::async_runtime::spawn_blocking(move || {
         let home = app.path().home_dir().map_err(|_| AgentError::storage())?;
-        #[cfg(all(feature = "browser-probe", target_os = "linux"))]
-        let home = probe::linux_agent::home().unwrap_or(&home).to_path_buf();
         library::agent_location(&app.state::<AppState>(), &home, &conversation)
             .map(|_| ())
             .map_err(AgentError::from)
@@ -438,16 +430,6 @@ pub async fn browser_command(
     request: BrowserRequest,
 ) -> Result<Value, AgentError> {
     require_conversation(&app, &conversation_id).await?;
-    if request.action == "close" {
-        if let Some(id) = request.id.as_deref() {
-            if crate::core::impeccable_live::close_owned_tab(&app, &conversation_id, id)
-                .await
-                .map_err(AgentError::from)?
-            {
-                return Ok(json!({ "closed": true }));
-            }
-        }
-    }
     routing::command(&app, &conversation_id, request).await
 }
 pub(crate) async fn command(
@@ -641,16 +623,11 @@ pub(crate) async fn prune(app: &tauri::AppHandle) -> Result<(), AgentError> {
                 let mut statement = db
                     .prepare("SELECT id FROM conversations")
                     .map_err(|_| AgentError::storage())?;
-                let mut ids = statement
+                let ids = statement
                     .query_map([], |row| row.get::<_, String>(0))
                     .map_err(|_| AgentError::storage())?
                     .collect::<Result<std::collections::HashSet<_>, _>>()
                     .map_err(|_| AgentError::storage())?;
-                let mut providers = db.prepare("SELECT account_id FROM provider_accounts WHERE provider_kind = 'charm-hyper' AND enabled = 1")
-                    .map_err(|_| AgentError::storage())?;
-                for account_id in providers.query_map([], |row| row.get::<_, String>(0)).map_err(|_| AgentError::storage())? {
-                    ids.insert(crate::openai_codex::charm_hyper::panel::scope(&account_id.map_err(|_| AgentError::storage())?));
-                }
                 Ok::<_, AgentError>(ids)
             })
     })
@@ -762,6 +739,6 @@ pub async fn set_browser_viewport(
     }
     Ok(())
 }
-pub(super) const INTERACTION_ROUTING: &str = "\nUse browser tools by default for websites, web apps and Impeccable Live. Start with browser_list and use the returned tab IDs for page inspection, screenshots, navigation, scrolling and input. activeId:null does not make listed tabs unavailable. Never select the Jarvis desktop window just to operate a Live page. Native computer tools are for non-web applications, browser chrome or OS dialogs, or a demonstrated missing browser capability. Before a native fallback, state the exact limitation; wanting a 'real' gesture is not evidence of a limitation. YOLO affects approvals, not tool choice. Inspect uncertain browser input in the same tab; do not replay it through native input.\n";
+pub(super) const INTERACTION_ROUTING: &str = "\nUse browser tools by default for websites and web apps. Start with browser_list and use the returned tab IDs for page inspection, screenshots, navigation, scrolling and input. activeId:null does not make listed tabs unavailable. Never select the Jarvis desktop window just to operate a web page. Native computer tools are for non-web applications, browser chrome or OS dialogs, or a demonstrated missing browser capability. Before a native fallback, state the exact limitation; wanting a 'real' gesture is not evidence of a limitation. YOLO affects approvals, not tool choice. Inspect uncertain browser input in the same tab; do not replay it through native input.\n";
 
-pub(super) const EFFICIENCY: &str = "\nBrowser evidence policy: use the browser for a concrete task-related uncertainty or intentional product/UI captures needed by the requested video. Prefer a DOM snapshot for text, element discovery and behavior, and console output for errors. On integrated Chromium or Chromium extension tabs prefer a unique semantic locator (role/name, label, text or testId; exact by default) when interacting. Snapshot IDs expire on navigation or the next snapshot; inspect again instead of reusing a stale ID. Inspect snapshot frames and target their frameId when content is in an iframe, including cross-origin frames. Paginate large snapshots with offset/limit. Use browser_wait for an explicit element state or document readiness, rather than repeated snapshots or arbitrary sleeps. Locator/frame/wait capabilities are available in integrated Chromium and attached external tabs. Actionability waits run before dispatch; once an action was dispatched, inspect the outcome instead of replaying it after an error or disconnection. Use screenshots for visual layout/appearance questions those tools cannot answer, or as truthful product evidence and assets for the requested video. Image-capable primary models receive the latest bounded screenshot preview directly. Use vision for explicit secondary visual analysis or when no inline pixels arrive; its configured provider/model remains authoritative. Reuse the existing screenshot until the page changes, and reuse its analysis until the question changes. A different visual question alone does not require a new capture of an unchanged page. Do not capture after every click/scroll or repeatedly inspect an unchanged page. When using vision, batch related visual questions in one call (up to four images). A snapshot indexed by Context-mode remains retrievable without another snapshot; use ctx_search to find omitted elements. After relevant implementation and focused validation succeed, finish or hand off to the user; do not keep polishing or collecting screenshots without an unresolved acceptance criterion. Never replace an unavailable browser with shell automation.\n";
+pub(super) const EFFICIENCY: &str = "\nBrowser evidence policy: use the browser for a concrete task-related uncertainty or an intentional capture needed for the requested project asset. Prefer a DOM snapshot for text, element discovery and behavior, and console output for errors. On integrated Chromium or Chromium extension tabs prefer a unique semantic locator (role/name, label, text or testId; exact by default) when interacting. Snapshot IDs expire on navigation or the next snapshot; inspect again instead of reusing a stale ID. Inspect snapshot frames and target their frameId when content is in an iframe, including cross-origin frames. Paginate large snapshots with offset/limit. Use browser_wait for an explicit element state or document readiness, rather than repeated snapshots or arbitrary sleeps. Locator/frame/wait capabilities are available in integrated Chromium and attached external tabs. Actionability waits run before dispatch; once an action was dispatched, inspect the outcome instead of replaying it after an error or disconnection. Use screenshots for visual layout/appearance questions those tools cannot answer, or as product evidence and project assets. Image-capable primary models receive the latest bounded screenshot preview directly. Use vision for explicit secondary visual analysis or when no inline pixels arrive; its configured provider/model remains authoritative. Reuse the existing screenshot until the page changes, and reuse its analysis until the question changes. A different visual question alone does not require a new capture of an unchanged page. Do not capture after every click/scroll or repeatedly inspect an unchanged page. When using vision, batch related visual questions in one call (up to four images). A snapshot indexed by Context-mode remains retrievable without another snapshot; use ctx_search to find omitted elements. After relevant implementation and focused validation succeed, finish or hand off to the user; do not keep polishing or collecting screenshots without an unresolved acceptance criterion. Never replace an unavailable browser with shell automation.\n";

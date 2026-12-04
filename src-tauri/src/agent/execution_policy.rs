@@ -205,18 +205,6 @@ pub(super) fn inspect_tool(
         ),
         "terminal_close" => ExecutionOperation::ProcessControl,
         "http_send" => ExecutionOperation::Network,
-        "video_run" => ExecutionOperation::Declared {
-            read_paths: vec![PathBuf::from(tool.args["path"].as_str().unwrap_or("."))],
-            write_paths: if tool.args["action"] == "status" {
-                vec![]
-            } else {
-                vec![PathBuf::from(tool.args["path"].as_str().unwrap_or("."))]
-            },
-            // Network access is added only after trusted OpenMontage preflight.
-            network: false,
-            persistent_process: false,
-            destructive: false,
-        },
         "image_process" => ExecutionOperation::Declared {
             read_paths: vec![PathBuf::from(".")],
             write_paths: vec![PathBuf::from(".")],
@@ -237,9 +225,6 @@ pub(super) fn inspect_tool(
         // This tool accepts only attachment IDs and closed processing options.
         // Its argv is host-owned; do not infer opaque-shell network privileges.
         outcome.command = Some(parse_or_dynamic("comfyui native-image-task"));
-    }
-    if tool.name == "video_run" && outcome.decision != ExecutionDecision::Deny {
-        outcome.command = Some(parse_or_dynamic("openmontage native-video-task"));
     }
     let native_requested = tool.args["sandboxPermissions"] == "require_escalated";
     let external_command = outcome.command.is_some()
@@ -272,27 +257,6 @@ pub(super) fn inspect_tool(
         project_root: project_root.to_path_buf(),
         working_directory,
     }))
-}
-
-pub(super) fn apply_video_preflight(
-    policy: &mut ToolPolicy,
-    tool: &ToolCall,
-    preflight: &super::video::ApprovalPreflight,
-) {
-    if tool.name == "video_run"
-        && preflight.required
-        && policy.outcome.decision != ExecutionDecision::Deny
-    {
-        policy.outcome.decision = ExecutionDecision::Ask;
-        if tool.args["action"] == "tool" {
-            policy.outcome.effects.uses_network = true;
-            policy.outcome.code = "video_service_approval_required".into();
-            policy.outcome.reason = format!("A ferramenta do OpenMontage acessa um serviço externo, pode gerar custos ou baixar modelos. {} Revise o provedor e os parâmetros antes de autorizar esta execução.", preflight.description);
-        } else {
-            policy.outcome.code = "video_stage_approval_required".into();
-            policy.outcome.reason = preflight.description.clone();
-        }
-    }
 }
 
 fn parse_or_dynamic(command: &str) -> CommandPlan {
@@ -1069,52 +1033,6 @@ mod tests {
         assert!(policy.outcome.command.is_some());
         assert!(!policy.outcome.effects.uses_network);
         assert!(super::super::execution_sandbox::prepare(&policy).is_some());
-    }
-
-    #[test]
-    fn openmontage_writes_are_scoped_and_network_requires_trusted_preflight() {
-        let root = Path::new("/workspace/project");
-        let call = tool(
-            "video_run",
-            serde_json::json!({"action":"tool","path":"videos/demo","tool":"video_encode","arguments":{"output_path":"ready.mp4"}}),
-        );
-        let mut policy = inspect_tool(root, &call, capabilities(Effect::Mutating))
-            .unwrap()
-            .unwrap();
-        assert_eq!(policy.outcome.write_paths, [root.join("videos/demo")]);
-        assert!(policy.outcome.effects.writes_filesystem);
-        assert!(!policy.outcome.effects.uses_network);
-        assert!(policy.outcome.command.is_some());
-        assert!(super::super::execution_sandbox::prepare(&policy).is_some());
-        apply_video_preflight(
-            &mut policy,
-            &call,
-            &super::super::video::ApprovalPreflight {
-                required: true,
-                description: "Custo estimado: US$ 0.042.".into(),
-            },
-        );
-        assert!(policy.outcome.effects.uses_network);
-        assert_eq!(policy.outcome.decision, ExecutionDecision::Ask);
-        assert!(policy.outcome.reason.contains("US$ 0.042"));
-        assert!(inspect_tool(
-            root,
-            &tool("video_tools", serde_json::json!({})),
-            capabilities(Effect::ReadOnly)
-        )
-        .unwrap()
-        .is_none());
-        let escape = inspect_tool(
-            root,
-            &tool(
-                "video_run",
-                serde_json::json!({"action":"init","path":"../outside"}),
-            ),
-            capabilities(Effect::Mutating),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(escape.outcome.decision, ExecutionDecision::Deny);
     }
 
     #[test]

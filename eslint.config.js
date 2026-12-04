@@ -9,6 +9,7 @@ export default tseslint.config(
     // shadcn-generated code is lint-exempt (Registry code, not authored here)
     ignores: [
       "dist",
+      "release-artifacts",
       "browser-extension/dist",
       "browser-extension/dist-firefox",
       "src-tauri",

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { ChatComposer } from "./ChatComposer";
-import { builtinGithubAgent, builtinImageAgent, builtinVideoAgent, customAgent, customCatalog, customFlow } from "@/test/workflow-fixtures";
+import { builtinGithubAgent, builtinImageAgent, customAgent, customCatalog, customFlow } from "@/test/workflow-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const models = [{ provider: "local", models: [{ value: "local/model", label: "Model", reasoningLevels: [], defaultReasoningLevel: null }] }];
@@ -103,26 +103,6 @@ it("reopens a GitHub chat with its own historical model instead of adopting a ch
   expect(screen.queryByText(/gpt-5\.6-luna.*indisponível/)).not.toBeInTheDocument();
   await user.type(screen.getByRole("textbox", { name: "Mensagem" }), "Liste as PRs abertas{Enter}");
   expect(send).toHaveBeenCalledWith("Liste as PRs abertas", expect.objectContaining({ model: "gpt-5.6-luna", customAgentId: "builtin:github" }));
-});
-
-it("runs the renamed native video generator with its original identity, saved model and secondary", async () => {
-  const user = userEvent.setup(), send = vi.fn().mockResolvedValue(true), save = vi.fn(), saveChat = vi.fn().mockResolvedValue(true);
-  const profile = { account: "local", model: "model", reasoning: null, fallback: { account: "local", model: "model", reasoning: null } };
-  vi.mocked(invoke).mockImplementation(async command => command === "get_workflow_catalog" ? { ...customCatalog, builtinAgents: [builtinVideoAgent] } : []);
-  render(<ChatComposer modelGroups={models} onSendMessage={send} agentModels={{ data: { "video/video": profile }, error: null, saving: false, save, refresh: vi.fn() }} chatModels={{ data: {}, error: null, saving: false, save: saveChat, refresh: vi.fn() }} />);
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_workflow_catalog"));
-  await user.click(screen.getByRole("button", { name: "Selecionar fluxo" }));
-  await user.click(await screen.findByRole("option", { name: "Gerador de vídeos" }));
-  expect(screen.getByRole("button", { name: "Selecionar modelo de IA" })).toHaveTextContent("Model");
-  await user.type(screen.getByRole("textbox", { name: "Mensagem" }), "Crie a abertura{Enter}");
-  expect(send).toHaveBeenCalledWith("Crie a abertura", { executor: "jarvis", account: "local", model: "model", reasoning: null, mode: "build", workflow: "custom", customAgentId: "builtin:video", approvalMode: "yolo" });
-  await user.click(screen.getByRole("button", { name: "Selecionar modelo de IA" }));
-  await user.click(await screen.findByRole("menuitem", { name: "local" }));
-  const model = await screen.findByRole("menuitem", { name: "Model" });
-  model.focus();
-  await user.keyboard("{Enter}");
-  expect(saveChat).toHaveBeenCalledWith("agent:builtin:video", profile);
-  expect(save).not.toHaveBeenCalled();
 });
 
 it("runs the image specialist with its reasoning profile independently from the image provider", async () => {

@@ -230,6 +230,9 @@ fn role_appearance(role: Role) -> Appearance {
 }
 
 pub(crate) fn builtin_agent(role: Role) -> Option<BuiltinAgentDefinition> {
+    if role == Role::Video {
+        return None;
+    }
     Some(BuiltinAgentDefinition {
         id: role.builtin_id()?,
         name: role.label(),
@@ -254,7 +257,6 @@ pub(crate) fn builtin_agents() -> Vec<BuiltinAgentDefinition> {
         Role::Writer,
         Role::Orchestrator,
         Role::Designer,
-        Role::Video,
         Role::ImageGenerator,
         Role::Builder,
         Role::Reviewer,
@@ -396,7 +398,6 @@ pub(crate) fn builtin_flows() -> Vec<BuiltinFlowDefinition> {
     [
         Flow::Standard,
         Flow::Designer,
-        Flow::Video,
         Flow::ImageGenerator,
         Flow::Planned,
         Flow::Complete,
@@ -582,9 +583,16 @@ impl Catalog {
                 continue;
             }
             if let Some(agent) = self.agents.iter().find(|agent| agent.id == step.agent_id) {
+                if agent.native_role == Some(Role::Video) {
+                    return Err(invalid(
+                        "Este agente de vídeo não está mais disponível. Escolha outro agente.",
+                    ));
+                }
                 agents.push(agent.clone());
             } else if let Some(role) = Role::from_builtin_id(&step.agent_id) {
-                agents.push(runtime_builtin_agent(role).ok_or_else(AgentError::internal)?);
+                agents.push(runtime_builtin_agent(role).ok_or_else(|| {
+                    invalid("Este agente não está mais disponível. Escolha outro agente.")
+                })?);
             }
         }
         Ok(RunDefinition { flow, agents })
@@ -598,6 +606,11 @@ impl Catalog {
             .cloned()
             .or_else(|| Role::from_builtin_id(id).and_then(runtime_builtin_agent))
             .ok_or_else(|| invalid("Este agente não existe mais. Escolha outro agente."))?;
+        if agent.native_role == Some(Role::Video) {
+            return Err(invalid(
+                "Este agente de vídeo não está mais disponível. Escolha outro agente.",
+            ));
+        }
         if !agent.usage.allows_solo() {
             return Err(invalid(
                 "Este agente está disponível somente dentro de fluxos.",

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ChevronRight, ListChecks, Files, Users, ClipboardCheck, ListTodo, PanelRight, GitBranch, FolderOpen, Palette } from "lucide-react";
+import { ChevronRight, ListChecks, Files, Users, ClipboardCheck, ListTodo, PanelRight, GitBranch, FolderOpen } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -25,14 +25,12 @@ import type { ProjectFilesController } from "@/hooks/use-project-files";
 import { DirectTasks } from "./DirectTasks";
 import { GithubRepositoriesPanel } from "./GithubRepositoriesPanel";
 import { executorOf } from "@/core/executors";
-import { DesignerPanel, type DesignerSession } from "./DesignerPanel";
 
-export type InspectorSection = "activities" | "github" | "explorer" | "designer";
+export type InspectorSection = "activities" | "github" | "explorer";
 const sections = [
   { value: "activities", label: "Inspector", icon: PanelRight },
   { value: "github", label: "GitHub", icon: GitBranch },
   { value: "explorer", label: "Explorer", icon: FolderOpen },
-  { value: "designer", label: "Designer", icon: Palette },
 ] as const;
 
 export function InspectorNavigation({ section, collapsed, global = false, disabled = false, onSelect }: { section: InspectorSection; collapsed: boolean; global?: boolean; disabled?: boolean; onSelect: (section: InspectorSection) => void }) {
@@ -55,7 +53,7 @@ function ActivitySection({ title, icon, count, children }: { title: string; icon
   </Collapsible>;
 }
 
-export function Inspector({ library, chat, workflow, accounts = [], onCompact, onOpenKanban, compacting = false, pending = false, files: fileWorkspace, designer, onSelectSection, collapsed }: { library: LibrarySnapshot | null; chat?: ChatSnapshot | null; workflow?: WorkflowController; accounts?: ProviderAccount[]; onCompact?: () => Promise<boolean>; onOpenKanban?: (projectId: string) => void; compacting?: boolean; pending?: boolean; files?: ProjectFilesController; designer?: DesignerSession; onSelectSection?: (section: InspectorSection) => void; collapsed?: boolean }) {
+export function Inspector({ library, chat, workflow, accounts = [], onCompact, onOpenKanban, compacting = false, pending = false, files: fileWorkspace, onSelectSection, collapsed }: { library: LibrarySnapshot | null; chat?: ChatSnapshot | null; workflow?: WorkflowController; accounts?: ProviderAccount[]; onCompact?: () => Promise<boolean>; onOpenKanban?: (projectId: string) => void; compacting?: boolean; pending?: boolean; files?: ProjectFilesController; onSelectSection?: (section: InspectorSection) => void; collapsed?: boolean }) {
   const { layout, updateLayout } = useDesktopLayout();
   const selectedChat = chat?.conversationId === library?.selection.conversationId ? chat : null;
   const [explorerVisited, setExplorerVisited] = useState(layout.inspectorTab === "explorer");
@@ -75,7 +73,7 @@ export function Inspector({ library, chat, workflow, accounts = [], onCompact, o
   const projectId = library?.selection.projectId;
   const projectPath = library?.projects.find(project => project.id === projectId)?.path;
   const global = library?.conversations.find(conversation => conversation.id === library.selection.conversationId)?.projectId === null;
-  const section = !global && (layout.inspectorTab === "explorer" || layout.inspectorTab === "github" || layout.inspectorTab === "designer") ? layout.inspectorTab : "activities";
+  const section = !global && (layout.inspectorTab === "explorer" || layout.inspectorTab === "github") ? layout.inspectorTab : "activities";
   const selectSection = (value: InspectorSection) => { if (value === "github") setGithubVisited(true); if (value === "explorer") setExplorerVisited(true); if (onSelectSection) onSelectSection(value); else updateLayout({ inspectorTab: value }); };
   return <aside aria-label="Inspector" className="native-inspector flex h-full min-h-0 flex-col bg-sidebar">
     <InspectorNavigation section={section} collapsed={collapsed ?? layout.inspectorCollapsed} global={global} onSelect={selectSection} />
@@ -107,9 +105,6 @@ export function Inspector({ library, chat, workflow, accounts = [], onCompact, o
       </div>
       <div hidden={section !== "explorer"} className={`min-h-0 flex-1 ${section === "explorer" ? "block" : "hidden"}`}>
         {projectId && fileWorkspace && (explorerVisited || section === "explorer") ? <ProjectExplorer key={projectId} projectId={projectId} projectName={library?.projects.find(project => project.id === projectId)?.name ?? "Projeto"} selected={fileWorkspace.tabs.activePath} onOpen={fileWorkspace.open} /> : section === "explorer" ? <p className="p-4 text-xs text-muted-foreground">Abra uma conversa para explorar os arquivos do projeto.</p> : null}
-      </div>
-      <div hidden={section !== "designer"} className={`min-h-0 flex-1 ${section === "designer" ? "block" : "hidden"}`}>
-        {!global && <DesignerPanel key={library?.selection.conversationId ?? "empty"} session={designer?.conversationId === library?.selection.conversationId ? designer : undefined} />}
       </div>
     </div>
   </aside>;

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn legacy_opendesign_manifest_preserves_content_and_requires_new_impeccable_installation() {
+fn legacy_opendesign_manifest_preserves_content_without_active_design_component() {
     let home = tempfile::tempdir().unwrap();
     let package = root(home.path()).join("open-design/legacy");
     fs::create_dir_all(&package).unwrap();
@@ -29,14 +29,10 @@ fn legacy_opendesign_manifest_preserves_content_and_requires_new_impeccable_inst
         .items
         .iter()
         .any(|item| item.id == ComponentId::OpenDesign));
-    assert!(
-        !snapshot
-            .items
-            .iter()
-            .find(|item| item.id == ComponentId::Impeccable)
-            .unwrap()
-            .installed
-    );
+    assert!(!snapshot
+        .items
+        .iter()
+        .any(|item| item.id == ComponentId::Impeccable));
     save_manifest(home.path(), &manifest).unwrap();
     assert_eq!(
         read_manifest(home.path()).unwrap().installations[&ComponentId::OpenDesign].directory,
@@ -49,7 +45,7 @@ fn legacy_opendesign_manifest_preserves_content_and_requires_new_impeccable_inst
 }
 
 #[test]
-fn requires_structural_discovery_openmontage_without_requiring_legacy_video_packages() {
+fn requires_structural_discovery_without_requiring_video_packages() {
     let home = tempfile::tempdir().unwrap();
     let mut manifest = Manifest::default();
     assert!(require_ready(home.path()).is_err());
@@ -61,30 +57,16 @@ fn requires_structural_discovery_openmontage_without_requiring_legacy_video_pack
         if id == ComponentId::Ponytail {
             ponytail::tests::fixture_package(&path, "1.0.0");
         }
-        if id == ComponentId::Impeccable {
-            design::tests::prepare_fixture(&path, &[]).unwrap();
-        }
-        if id == ComponentId::Hyperframes {
-            hyperframes::tests::fixture(&path, "1.0.0");
-        }
-        if id == ComponentId::Audiovisual {
-            audiovisual::tests::fixture(&path);
-        }
         if id == ComponentId::Comfyui {
             comfyui::tests::fixture(&path);
         }
         if id == ComponentId::Graft {
             graft::fixture(&path);
         }
-        if id == ComponentId::Openmontage {
-            openmontage::tests::fixture(&path);
-        }
         manifest.installations.insert(
             id,
             Installation {
-                version: if id == ComponentId::Impeccable {
-                    "1.2.3"
-                } else if id == ComponentId::Graft {
+                version: if id == ComponentId::Graft {
                     install::GRAFT_VERSION
                 } else {
                     "1.0.0"
@@ -139,9 +121,8 @@ fn requires_structural_discovery_openmontage_without_requiring_legacy_video_pack
     manifest.installations.insert(ComponentId::Graft, graft);
     manifest.installations.remove(&ComponentId::Openmontage);
     save_manifest(home.path(), &manifest).unwrap();
-    assert!(require_ready(home.path()).is_err());
-    assert!(!state.snapshot(home.path()).unwrap().ready);
-    assert!(openmontage::runtime(home.path()).is_err());
+    assert!(require_ready(home.path()).is_ok());
+    assert!(state.snapshot(home.path()).unwrap().ready);
     fs::remove_file(root(home.path()).join("ponytail/test/verified")).unwrap();
     assert!(!state.snapshot(home.path()).unwrap().ready);
     assert!(require_ready(home.path()).is_err());
@@ -150,10 +131,10 @@ fn requires_structural_discovery_openmontage_without_requiring_legacy_video_pack
 #[test]
 fn installation_cancel_targets_the_current_component_and_guard_clears_ownership() {
     let core = CoreState::default();
-    let operation = core.begin_installation(ComponentId::Audiovisual).unwrap();
-    core.cancel_installation(ComponentId::Hyperframes).unwrap();
+    let operation = core.begin_installation(ComponentId::Comfyui).unwrap();
+    core.cancel_installation(ComponentId::Lsp).unwrap();
     assert!(!*operation.signal.borrow());
-    core.cancel_installation(ComponentId::Audiovisual).unwrap();
+    core.cancel_installation(ComponentId::Comfyui).unwrap();
     assert!(*operation.signal.borrow());
     drop(operation);
     assert!(core.cancellation.lock().unwrap().is_none());
@@ -255,4 +236,54 @@ async fn official_installation_smoke() {
         .items
         .iter()
         .all(|item| item.installed));
+}
+
+#[tokio::test]
+#[ignore = "Downloads the official Context-mode release and private runtime into a temporary home"]
+async fn official_context_mode_v2_installation_passes_jarvis_probes() {
+    let home = tempfile::tempdir().unwrap();
+    let id = ComponentId::ContextMode;
+    let version = install::install(
+        home.path(),
+        id,
+        |stage| eprintln!("Context-mode: {stage}"),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(context::uses_v2(&version));
+    let record = installed(home.path(), id).unwrap();
+    assert_eq!(record.version, version);
+    assert!(record
+        .files
+        .iter()
+        .any(|file| file == "node_modules/context-mode/hook.mjs"));
+}
+
+#[test]
+fn retired_component_records_remain_readable_without_blocking_core() {
+    let home = tempfile::tempdir().unwrap();
+    let mut manifest = Manifest::default();
+    for id in [
+        ComponentId::Impeccable,
+        ComponentId::Openmontage,
+        ComponentId::Hyperframes,
+        ComponentId::Audiovisual,
+    ] {
+        manifest.installations.insert(
+            id,
+            Installation {
+                version: "1.0.0".into(),
+                directory: format!("{}/old", id.key()),
+                files: vec!["old".into()],
+            },
+        );
+    }
+    fs::create_dir_all(root(home.path())).unwrap();
+    save_manifest(home.path(), &manifest).unwrap();
+    let restored = read_manifest(home.path()).unwrap();
+    assert_eq!(restored.installations.len(), 4);
+    assert!(ComponentId::ALL
+        .iter()
+        .all(|id| !restored.installations.contains_key(id)));
 }

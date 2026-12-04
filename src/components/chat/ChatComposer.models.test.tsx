@@ -10,8 +10,6 @@ import { chatOptions } from "@/test/chat-fixtures";
 import { ChatComposer, type ProviderModelGroup } from "./ChatComposer";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("@/hooks/use-voice", () => ({ stopDictation: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("@/components/voice/VoiceControls", () => ({ VoiceSessionPanel: () => null, VoiceControls: () => null }));
 vi.mock("@/hooks/use-workflow-catalog", () => ({ useWorkflowCatalog: () => ({ data: catalog, error: null, saving: false, refresh: vi.fn(), mutate: vi.fn() }) }));
 vi.mock("@/hooks/use-claude-runtime", () => ({ useClaudeRuntime: () => ({
   data: { installed: true, authenticated: true, version: "1", error: null,

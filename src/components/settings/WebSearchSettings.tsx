@@ -45,8 +45,9 @@ export function WebSearchSettings({ accounts, kind = "web_search", onBusyChange 
   const museAvailable = Boolean(muse.data?.installed && muse.data.authenticated && museCatalog.length && !muse.error && !muse.data.error);
   const models = museSelected ? museCatalog : imageGeneration ? [imageModel] : selected ? compatibleModels(selected, kind) : [];
   const unavailable = !museSelected && config.accountAlias !== null && !selected;
+  const modelValue = config.model ?? (imageGeneration ? imageModel.id : null);
   const museProblem = muse.error ?? (muse.data?.preferences?.enabled === false ? "Ative o Muse Code em Configurações → Provedores." : !muse.data?.installed ? "Instale o Muse Code em Configurações → Provedores." : !muse.data.authenticated ? "Conecte sua assinatura Muse Code em Configurações → Provedores." : muse.data.error ?? (!museCatalog.some(model => model.id === config.model) ? "O modelo de busca do Muse Code está indisponível. Selecione outro modelo." : null));
-  const problem = loading || error || config.inheritChat ? null : museSelected ? muse.loading ? null : museProblem : config.accountAlias ? modelProblem({ account: config.accountAlias, model: imageGeneration ? imageModel.id : config.model ?? "", reasoning: null }, accounts, kind) : null;
+  const problem = loading || error || config.inheritChat ? null : museSelected ? muse.loading ? null : museProblem : config.accountAlias ? modelProblem({ account: config.accountAlias, model: modelValue ?? "", reasoning: null }, accounts, kind) : null;
   useModelProblemNotice(title, problem);
   const accountItems = [...(imageGeneration ? [] : [{ value: INHERIT, label: "Herdar do chat" }]), { value: OFF, label: "Desligado" }, ...(kind === "web_search" ? [{ value: MUSE, label: "Muse Code" }] : []), ...compatible.map(account => ({ value: account.alias, label: providerDisplayName(account) })), ...(unavailable ? [{ value: config.accountAlias!, label: `${config.accountAlias} · Indisponível` }] : [])];
   const modelItems = models.map(model => ({ value: model.id, label: model.name }));
@@ -78,7 +79,7 @@ export function WebSearchSettings({ accounts, kind = "web_search", onBusyChange 
           <SelectTrigger className="w-full cursor-pointer text-xs" aria-label={`Provedor de ${title}`}><SelectValue /></SelectTrigger>
           <SelectContent>{accountItems.map(item => <SelectItem key={item.value} value={item.value} disabled={item.value === MUSE ? !museAvailable : unavailable && item.value === config.accountAlias} className="cursor-pointer">{item.label}</SelectItem>)}</SelectContent>
         </Select>
-        <Select items={modelItems} value={imageGeneration ? imageModel.id : config.model} disabled={imageGeneration || saving || config.inheritChat || (museSelected ? !museAvailable : !selected) || !models.length} onValueChange={model => { if (model) void save({ ...config, model }); }}>
+        <Select items={modelItems} value={modelValue} disabled={imageGeneration || saving || config.inheritChat || (museSelected ? !museAvailable : !selected) || !models.length} onValueChange={model => { if (model) void save({ ...config, model }); }}>
           <SelectTrigger className="w-full cursor-pointer text-xs" aria-label={`Modelo de ${title}`}><SelectValue placeholder={config.inheritChat ? "Modelo do chat" : "Modelo"} /></SelectTrigger>
           <SelectContent>{modelItems.map(item => <SelectItem key={item.value} value={item.value} disabled={!models.some(model => model.id === item.value)} className="cursor-pointer">{item.label}</SelectItem>)}</SelectContent>
         </Select>

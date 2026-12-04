@@ -907,45 +907,6 @@ pub(crate) fn set_companion_sound(app: tauri::AppHandle, enabled: bool) -> Resul
 }
 
 #[tauri::command]
-pub(crate) fn get_companion_speech(app: tauri::AppHandle) -> bool {
-    app.state::<crate::desktop::DesktopState>()
-        .companion_speech_enabled()
-}
-
-#[tauri::command]
-pub(crate) fn set_companion_speech(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
-    app.state::<crate::desktop::DesktopState>()
-        .save_companion_speech_enabled(enabled)?;
-    if !enabled {
-        app.state::<crate::voice::VoiceState>().silence_speech(&app);
-    }
-    app.emit("companion:speech_changed", enabled)
-        .map_err(|_| "Não foi possível atualizar a preferência de fala.")?;
-    Ok(enabled)
-}
-
-#[tauri::command]
-pub(crate) fn get_companion_speech_volume(app: tauri::AppHandle) -> f32 {
-    app.state::<crate::desktop::DesktopState>()
-        .companion_speech_volume()
-}
-
-#[tauri::command]
-pub(crate) fn set_companion_speech_volume(
-    app: tauri::AppHandle,
-    volume: f32,
-) -> Result<f32, String> {
-    let desktop = app.state::<crate::desktop::DesktopState>();
-    desktop.save_companion_speech_volume(volume)?;
-    app.emit(
-        "companion:speech_changed",
-        desktop.companion_speech_enabled(),
-    )
-    .map_err(|_| "Não foi possível atualizar o volume da fala.")?;
-    Ok(volume)
-}
-
-#[tauri::command]
 pub(crate) fn companion_start_drag(
     app: tauri::AppHandle,
     robot_x: Option<f64>,
@@ -2077,7 +2038,6 @@ fn unavailable(alias: String, message: String) -> AccountUsage {
         plan: None,
         windows: vec![],
         reset_credits: None,
-        credit_balance: None,
         error: Some(message),
     }
 }
@@ -2094,7 +2054,7 @@ async fn refresh_usage(app: &tauri::AppHandle) -> Vec<CompanionUsage> {
                     && account.show_usage
                     && matches!(
                         account.provider_kind.as_str(),
-                        "openai-codex" | "antigravity" | "opencode-go" | "charm-hyper"
+                        "openai-codex" | "antigravity" | "opencode-go"
                     )
             }) {
                 let app = app.clone();

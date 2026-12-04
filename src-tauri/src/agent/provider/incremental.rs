@@ -297,6 +297,7 @@ impl Transport {
             if !accepted && event["type"] == "error" {
                 let error = super::event_failure(&event);
                 let rejected_request = error.code == "provider_request"
+                    && super::upstream_code(&event).as_deref() != Some("invalid_prompt")
                     && error
                         .provider_metadata
                         .as_ref()

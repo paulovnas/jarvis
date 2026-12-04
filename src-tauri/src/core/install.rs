@@ -11,6 +11,7 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const NODE_VERSION: &str = "22.23.2";
+const CONTEXT_MODE_NODE_V2: &str = "24.22.2";
 pub(super) const GRAFT_VERSION: &str = "0.21.1";
 const GRAFT_WASM_VERSION: &str = "1.1.8";
 const GRAFT_WEB_PARSER_VERSION: &str = "0.26.13";
@@ -246,8 +247,6 @@ impl Release {
         self.tag_name
             .strip_prefix("bun-v")
             .or_else(|| self.tag_name.strip_prefix("open-design-v"))
-            .or_else(|| self.tag_name.strip_prefix("skill-v"))
-            .or_else(|| self.tag_name.strip_prefix("engine-v"))
             .or_else(|| self.tag_name.strip_prefix("@upstash/context7-mcp@"))
             .unwrap_or_else(|| self.tag_name.trim_start_matches('v'))
             .into()
@@ -526,38 +525,9 @@ fn context7_release(releases: Vec<Release>) -> Result<Release, CoreError> {
 }
 pub(super) async fn component_release(id: ComponentId) -> Result<Release, CoreError> {
     if id == ComponentId::Impeccable {
-        let metadata = json("https://impeccable.style/api/version").await?;
-        let version = metadata["skills"]
-            .as_str()
-            .ok_or_else(|| error("A versão das skills Impeccable não está disponível."))?;
-        let parsed = semver::Version::parse(version)
-            .map_err(|_| error("A versão das skills Impeccable é inválida."))?;
-        if !parsed.pre.is_empty() || !parsed.build.is_empty() {
-            return Err(error(
-                "Nenhuma versão estável das skills Impeccable disponível.",
-            ));
-        }
-        let release: Release = serde_json::from_value(
-            json(&format!(
-                "https://api.github.com/repos/pbakaus/impeccable/releases/tags/skill-v{version}"
-            ))
-            .await?,
-        )
-        .map_err(|_| error("A release das skills Impeccable é inválida."))?;
-        if release.tag_name != format!("skill-v{version}") || release.draft || release.prerelease {
-            return Err(error(
-                "A release das skills Impeccable diverge da versão publicada.",
-            ));
-        }
-        return Ok(release);
-    }
-    if id == ComponentId::Openmontage {
-        return Ok(Release {
-            tag_name: super::openmontage::VERSION.into(),
-            assets: Vec::new(),
-            draft: false,
-            prerelease: false,
-        });
+        return Err(error(
+            "Este componente pertence a uma versão anterior do Jarvis.",
+        ));
     }
     if id == ComponentId::Graft {
         // Upstream parser/runtime changes require a verified adapter before promotion.
@@ -576,21 +546,11 @@ pub(super) async fn component_release(id: ComponentId) -> Result<Release, CoreEr
             prerelease: false,
         });
     }
-    if id == ComponentId::Audiovisual {
-        return Ok(Release {
-            tag_name: super::audiovisual::VERSION.into(),
-            assets: Vec::new(),
-            draft: false,
-            prerelease: false,
-        });
-    }
-    if id == ComponentId::Hyperframes {
-        return Ok(Release {
-            tag_name: latest_registry_version("hyperframes").await?,
-            assets: Vec::new(),
-            draft: false,
-            prerelease: false,
-        });
+    if matches!(
+        id,
+        ComponentId::Audiovisual | ComponentId::Hyperframes | ComponentId::Openmontage
+    ) {
+        return Err(error("Este componente não está mais disponível."));
     }
     if id != ComponentId::Context7 {
         return release(id.repository()).await;
@@ -873,6 +833,7 @@ async fn command_policy(
 }
 async fn install_node(
     destination: &Path,
+    version: &str,
     stage: &(impl Fn(&str) + Sync),
     progress: &(impl Fn(DownloadProgress) + Sync),
 ) -> Result<(), CoreError> {
@@ -880,8 +841,8 @@ async fn install_node(
     let node_os = if os == "windows" { "win" } else { os };
     let node_arch = if arch == "amd64" { "x64" } else { arch };
     let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
-    let name = format!("node-v{NODE_VERSION}-{node_os}-{node_arch}.{extension}");
-    let base = format!("https://nodejs.org/dist/v{NODE_VERSION}");
+    let name = format!("node-v{version}-{node_os}-{node_arch}.{extension}");
+    let base = format!("https://nodejs.org/dist/v{version}");
     let hashes = String::from_utf8(download(&format!("{base}/SHASUMS256.txt"), 32_000).await?)
         .map_err(|_| error("Checksums do Node inválidos."))?;
     let expected = hashes
@@ -898,7 +859,7 @@ async fn install_node(
     extract(bytes, destination.join("runtime"), cfg!(windows), true).await?;
     let mut cmd = tokio::process::Command::new(node_path(destination));
     cmd.args(["--no-warnings", "-e", "const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync(':memory:'); db.exec('CREATE VIRTUAL TABLE probe USING fts5(text)'); console.log(process.versions.node)"]);
-    if command(cmd, 20).await?.trim() != NODE_VERSION {
+    if command(cmd, 20).await?.trim() != version {
         return Err(error("Versão do runtime divergente."));
     }
     Ok(())
@@ -1019,149 +980,6 @@ async fn publish(source: &Path, target: &Path) -> Result<(), CoreError> {
         Ok(())
     }
 }
-pub(super) async fn install_video_runtime(
-    home: &Path,
-    destination: &Path,
-    version: &str,
-    legacy_brag: bool,
-    stage: &(impl Fn(&str) + Sync),
-    progress: &(impl Fn(DownloadProgress) + Sync),
-) -> Result<Vec<String>, CoreError> {
-    let (os, arch) = platform()?;
-    if arch == "arm64" && os != "darwin" {
-        return Err(error(
-            "A instalação automática de vídeo requer macOS, Linux x64 ou Windows x64.",
-        ));
-    }
-    stage("Baixando runtime Node");
-    install_node(destination, stage, progress).await?;
-    stage("Baixando Hyperframes");
-    let packages = [
-        ("hyperframes", version, "hyperframes.tgz"),
-        ("@puppeteer/browsers", "3.2.2", "browsers.tgz"),
-        ("gsap", super::hyperframes::GSAP_VERSION, "gsap.tgz"),
-    ];
-    for (name, version, filename) in packages {
-        fs::write(
-            destination.join(filename),
-            registry_package(name, version, progress).await?,
-        )?;
-    }
-    fs::write(destination.join("package.json"), serde_json::to_vec(&serde_json::json!({
-                    "name":"jarvis-core-hyperframes", "private":true,
-                    "dependencies":{
-                        "hyperframes":"file:hyperframes.tgz", "@puppeteer/browsers":"file:browsers.tgz", "gsap":"file:gsap.tgz"
-                    }
-                })).map_err(|_| error("Configuração do Hyperframes inválida."))?)?;
-    fs::write(destination.join("empty.npmrc"), b"")?;
-    stage("Instalando ambiente de vídeo");
-    let mut command = tokio::process::Command::new(node_path(destination));
-    command
-        .arg(npm_path(destination))
-        .args([
-            "install",
-            "--ignore-scripts",
-            "--omit=dev",
-            "--no-audit",
-            "--no-fund",
-            "--package-lock=true",
-            "--global=false",
-            "--workspaces=false",
-            "--registry=https://registry.npmjs.org",
-        ])
-        .arg("--prefix")
-        .arg(destination)
-        .current_dir(destination)
-        .env("NODE_OPTIONS", "")
-        .env("npm_config_cache", root(home).join("cache/npm"))
-        .env("npm_config_userconfig", destination.join("empty.npmrc"));
-    self::command(command, 300).await?;
-    hyperframes::install_documentation(destination)?;
-    if legacy_brag {
-        stage("Preparando biblioteca criativa Brag");
-        super::brag::install(destination)?;
-    }
-    stage("Baixando FFmpeg e FFprobe");
-    let encoders: Release = serde_json::from_value(
-        json("https://api.github.com/repos/eugeneware/ffmpeg-static/releases/tags/b6.1.1").await?,
-    )
-    .map_err(|_| error("Release dos codificadores de vídeo inválida."))?;
-    if encoders.tag_name != "b6.1.1" || encoders.draft || encoders.prerelease {
-        return Err(error("Versão dos codificadores de vídeo divergente."));
-    }
-    let ffmpeg_os = if os == "windows" { "win32" } else { os };
-    let ffmpeg_arch = if arch == "amd64" { "x64" } else { arch };
-    fs::create_dir_all(destination.join("bin"))?;
-    for name in ["ffmpeg", "ffprobe"] {
-        let filename = format!("{name}-{ffmpeg_os}-{ffmpeg_arch}.gz");
-        let asset = encoders
-            .assets
-            .iter()
-            .find(|asset| asset.name == filename)
-            .ok_or_else(|| error("Codificador de vídeo indisponível para este sistema."))?;
-        if !asset
-            .browser_download_url
-            .starts_with("https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/")
-        {
-            return Err(error("Origem dos codificadores de vídeo inválida."));
-        }
-        let digest = asset
-            .digest
-            .as_deref()
-            .filter(|digest| digest.starts_with("sha256:"))
-            .ok_or_else(|| error("O codificador de vídeo não oferece checksum SHA-256."))?;
-        let bytes =
-            download_with_progress(&asset.browser_download_url, DOWNLOAD_LIMIT, progress).await?;
-        check_hash(&bytes, digest)?;
-        let target = destination.join("bin").join(executable(name));
-        tokio::task::spawn_blocking(move || {
-            let decoder = flate2::read::GzDecoder::new(Cursor::new(bytes));
-            let mut output = fs::File::create(target)?;
-            if std::io::copy(&mut decoder.take(DOWNLOAD_LIMIT as u64 + 1), &mut output)?
-                > DOWNLOAD_LIMIT as u64
-            {
-                return Err(error(
-                    "O codificador de vídeo excedeu o limite de extração.",
-                ));
-            }
-            Ok::<(), CoreError>(())
-        })
-        .await
-        .map_err(|_| error("Falha ao extrair os codificadores de vídeo."))??;
-    }
-    stage("Baixando navegador de renderização");
-    // Use the same Chrome pins as Hyperframes, keeping its entire cache in this generation.
-    let script = r#"
-    const {install,Browser,detectBrowserPlatform}=await import('@puppeteer/browsers');
-    const {join,relative}=require('node:path');
-    const {release}=require('node:os');
-    const {writeFileSync}=require('node:fs');
-    const buildId=process.platform==='darwin' && Number(release().split('.')[0])<22 ? '150.0.7871.124' : '152.0.7977.30';
-    const result=await install({browser:Browser.CHROMEHEADLESSSHELL,buildId,platform:detectBrowserPlatform(),cacheDir:join(process.cwd(),'browser')});
-    writeFileSync('jarvis-hyperframes.json',JSON.stringify({browser:relative(process.cwd(),result.executablePath),ffmpeg:join('bin',process.platform==='win32'?'ffmpeg.exe':'ffmpeg'),ffprobe:join('bin',process.platform==='win32'?'ffprobe.exe':'ffprobe')}));
-    "#;
-    let mut command = tokio::process::Command::new(node_path(destination));
-    command
-        .args([
-            "-e",
-            &format!(
-                "(async()=>{{{script}}})().catch(error=>{{console.error(error);process.exit(1)}})"
-            ),
-        ])
-        .current_dir(destination)
-        .env("NODE_OPTIONS", "");
-    self::command(command, 600).await?;
-    hyperframes::Runtime::at(destination)?;
-    #[cfg(unix)]
-    for executable in hyperframes::executable_paths(destination)? {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(executable, fs::Permissions::from_mode(0o755))?;
-    }
-    stage("Validando ambiente de vídeo");
-    hyperframes::verify(destination, version).await?;
-    hyperframes::required_files(destination)
-}
-
 pub(super) async fn install(
     home: &Path,
     id: ComponentId,
@@ -1180,7 +998,7 @@ pub(super) async fn install(
     match id {
         ComponentId::Graft => {
             stage("Baixando runtime Node");
-            install_node(destination, &stage, &progress).await?;
+            install_node(destination, NODE_VERSION, &stage, &progress).await?;
             stage("Baixando Graft");
             fs::write(
                 destination.join("graft.tgz"),
@@ -1245,22 +1063,12 @@ pub(super) async fn install(
         ComponentId::Comfyui => {
             required.extend(super::comfyui::install(home, destination, &stage, &progress).await?);
         }
-        ComponentId::Audiovisual => {
-            required
-                .extend(super::audiovisual::install(home, destination, &stage, &progress).await?);
-        }
-        ComponentId::Hyperframes => {
-            required.extend(
-                install_video_runtime(home, destination, &version, true, &stage, &progress).await?,
-            );
-        }
-        ComponentId::Openmontage => {
-            required
-                .extend(super::openmontage::install(home, destination, &stage, &progress).await?);
+        ComponentId::Audiovisual | ComponentId::Hyperframes | ComponentId::Openmontage => {
+            return Err(error("Este componente não está mais disponível."));
         }
         ComponentId::Context7 => {
             stage("Baixando runtime Node");
-            install_node(destination, &stage, &progress).await?;
+            install_node(destination, NODE_VERSION, &stage, &progress).await?;
             stage("Baixando Context7");
             let bytes = registry_package("@upstash/context7-mcp", &version, &progress).await?;
             fs::write(destination.join("context7.tgz"), bytes)?;
@@ -1306,7 +1114,7 @@ pub(super) async fn install(
         }
         ComponentId::Lsp => {
             stage("Baixando runtime Node");
-            install_node(destination, &stage, &progress).await?;
+            install_node(destination, NODE_VERSION, &stage, &progress).await?;
             stage("Baixando servidor TypeScript");
             let server =
                 registry_package("typescript-language-server", &version, &progress).await?;
@@ -1361,116 +1169,19 @@ pub(super) async fn install(
             stage("Validando servidores LSP");
             lsp::verify(destination).await?;
         }
-        ComponentId::OpenDesign => {
+        ComponentId::OpenDesign | ComponentId::Impeccable => {
             return Err(error(
-                "O Open Design foi substituído pelo Impeccable. Instale o novo componente do Core.",
-            ))
-        }
-        ComponentId::Impeccable => {
-            stage("Baixando engine Impeccable");
-            let engine: Release = serde_json::from_value(
-                json(&format!(
-                    "https://api.github.com/repos/pbakaus/impeccable/releases/tags/engine-v{}",
-                    design::ENGINE_VERSION
-                ))
-                .await?,
-            )
-            .map_err(|_| error("A release do engine Impeccable é inválida."))?;
-            if engine.tag_name != format!("engine-v{}", design::ENGINE_VERSION)
-                || engine.draft
-                || engine.prerelease
-            {
-                return Err(error(
-                    "A release do engine Impeccable diverge da versão validada.",
-                ));
-            }
-            let (os, arch) = platform()?;
-            let arch = if arch == "amd64" { "x64" } else { arch };
-            let name = format!(
-                "impeccable-{os}-{arch}{}",
-                if os == "windows" { ".exe" } else { "" }
-            );
-            let asset = engine
-                .assets
-                .iter()
-                .find(|asset| asset.name == name)
-                .ok_or_else(|| error("O Impeccable não oferece engine para este sistema."))?;
-            let source = format!(
-                "https://github.com/pbakaus/impeccable/releases/download/engine-v{}/",
-                design::ENGINE_VERSION
-            );
-            if !asset.browser_download_url.starts_with(&source) {
-                return Err(error("A origem do engine Impeccable é inválida."));
-            }
-            let digest = asset
-                .digest
-                .as_deref()
-                .filter(|digest| digest.starts_with("sha256:"))
-                .ok_or_else(|| error("O engine Impeccable não oferece checksum SHA-256."))?;
-            let bytes =
-                download_with_progress(&asset.browser_download_url, DOWNLOAD_LIMIT, &progress)
-                    .await?;
-            check_hash(&bytes, digest)?;
-            let sidecar = download(&format!("{}.sha256", asset.browser_download_url), 1024).await?;
-            if std::str::from_utf8(&sidecar)
-                .ok()
-                .and_then(|sum| sum.split_whitespace().next())
-                != digest.strip_prefix("sha256:")
-            {
-                return Err(error(
-                    "O checksum publicado do engine Impeccable diverge da release.",
-                ));
-            }
-            let binary = destination.join(design::executable_relative());
-            fs::create_dir_all(
-                binary
-                    .parent()
-                    .ok_or_else(|| error("Pasta do engine inválida."))?,
-            )?;
-            fs::write(&binary, bytes)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
-            }
-            fs::create_dir_all(destination.join(".agents/skills/impeccable"))?;
-            stage("Validando identidade do engine");
-            for (argument, expected) in [
-                (
-                    "engine-probe",
-                    format!("impeccable-engine {}", design::ENGINE_VERSION),
-                ),
-                ("--version", design::CLI_VERSION.into()),
-            ] {
-                let mut probe = design::command_at(destination, destination)?;
-                probe.arg(argument);
-                if command(probe, 20).await?.trim() != expected {
-                    return Err(error(
-                        "O engine Impeccable não corresponde à versão validada.",
-                    ));
-                }
-            }
-            stage("Baixando e verificando assinatura das skills Impeccable");
-            let mut install = design::command_at(destination, destination)?;
-            install.args([
-                "install",
-                "-y",
-                "--providers=codex",
-                "--scope=project",
-                "--no-hooks",
-            ]);
-            command(install, 240).await?;
-            stage("Preparando referências e playbooks Impeccable");
-            required.extend(design::prepare(
-                destination,
-                &version,
-                digest.strip_prefix("sha256:").unwrap_or_default(),
-            )?);
-            design::verify(destination, &version).await?;
+                "Este componente pertence a uma versão anterior do Jarvis.",
+            ));
         }
         ComponentId::ContextMode => {
             stage("Baixando runtime Node");
-            install_node(destination, &stage, &progress).await?;
+            let node = if context::uses_v2(&version) {
+                CONTEXT_MODE_NODE_V2
+            } else {
+                NODE_VERSION
+            };
+            install_node(destination, node, &stage, &progress).await?;
             stage("Baixando runtime Bun");
             install_bun(destination, &stage, &progress).await?;
             stage("Baixando Context-mode");
@@ -1500,20 +1211,7 @@ pub(super) async fn install(
                 .env("npm_config_userconfig", destination.join("empty.npmrc"));
             fs::write(destination.join("empty.npmrc"), b"")?;
             command(cmd, 240).await?;
-            fs::write(
-                destination.join("jarvis-hook.mjs"),
-                include_str!("context-hook.mjs"),
-            )?;
-            required.extend(
-                [
-                    "node_modules/context-mode/server.bundle.mjs",
-                    "node_modules/context-mode/hooks/session-db.bundle.mjs",
-                    "node_modules/context-mode/hooks/session-extract.bundle.mjs",
-                    "node_modules/context-mode/hooks/session-snapshot.bundle.mjs",
-                    "jarvis-hook.mjs",
-                ]
-                .map(String::from),
-            );
+            required.extend(context::write_adapters(destination, &version)?);
             required.push(
                 node_path(destination)
                     .strip_prefix(destination)
@@ -1607,9 +1305,6 @@ pub(super) async fn install(
         "{version}-{}",
         crate::library::new_id().map_err(|_| error("Não foi possível criar a instalação."))?
     ));
-    if id == ComponentId::Openmontage {
-        super::openmontage::relocate_venv(destination, &final_path)?;
-    }
     publish(destination, &final_path).await?;
     let record = Installation {
         version: version.clone(),
@@ -2100,121 +1795,6 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events.last().unwrap().received_bytes, 100);
     }
-    #[tokio::test]
-    #[ignore = "Downloads the official release into a disposable isolated Core installation"]
-    async fn official_impeccable_install() {
-        let home = tempfile::tempdir().unwrap();
-        let version = install(
-            home.path(),
-            ComponentId::Impeccable,
-            |stage| eprintln!("{stage}"),
-            |_| {},
-        )
-        .await
-        .unwrap();
-        let pack = design::Pack::open(home.path()).unwrap();
-        let result = pack
-            .execute("design_search", &serde_json::json!({"query":""}))
-            .unwrap();
-        let result: Value = serde_json::from_str(&result).unwrap();
-        assert!(result["total"].as_u64().unwrap() > 20);
-        assert!(design::skill_directory(home.path())
-            .unwrap()
-            .join("scripts/live-browser.js")
-            .is_file());
-        assert!(!home.path().join(".codex/hooks.json").exists());
-        let reference = pack
-            .execute(
-                "design_read",
-                &serde_json::json!({"id":"impeccable/craft-floor","file":null}),
-            )
-            .unwrap();
-        let reference: Value = serde_json::from_str(&reference).unwrap();
-        let reference = pack
-            .execute(
-                "design_read",
-                &serde_json::json!({"id":"impeccable/craft-floor","file":reference["files"][0]}),
-            )
-            .unwrap();
-        let reference: Value = serde_json::from_str(&reference).unwrap();
-        assert!(!reference["content"].as_str().unwrap().is_empty());
-        let project = tempfile::tempdir().unwrap();
-        fs::write(
-            project.path().join("PRODUCT.md"),
-            "# Product\nA compact developer tool.",
-        )
-        .unwrap();
-        fs::write(
-            project.path().join("DESIGN.md"),
-            "# Design\nReadable graphite surfaces and blue primary controls.",
-        )
-        .unwrap();
-        fs::write(project.path().join("index.html"), "<!doctype html><html><body><main><h1>Developer tool</h1><button>Continue</button></main></body></html>").unwrap();
-        let mut context = design::command(home.path(), project.path()).unwrap();
-        context.arg("context");
-        let context = command(context, 20).await.unwrap();
-        assert!(context.contains("developer tool"));
-        for args in [
-            ["doctor", "--json"].as_slice(),
-            ["detect", "--json", "index.html"].as_slice(),
-        ] {
-            let mut inspection = design::command(home.path(), project.path()).unwrap();
-            inspection.args(args);
-            let output = tokio::time::timeout(Duration::from_secs(20), inspection.output())
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(
-                serde_json::from_slice::<Value>(&output.stdout).is_ok(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        let mut hook = design::command(home.path(), project.path()).unwrap();
-        hook.arg("hook");
-        command_input(&mut hook, 20, Some(br#"{"hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_input":{"patch":""}}"#.to_vec())).await.unwrap();
-        let mut live = design::command(home.path(), project.path()).unwrap();
-        live.arg("live-status");
-        let live = command(live, 20).await.unwrap();
-        serde_json::from_str::<Value>(&live).unwrap();
-        fs::create_dir_all(project.path().join(".impeccable/live")).unwrap();
-        fs::write(project.path().join(".impeccable/live/config.json"), serde_json::json!({
-            "files":["index.html"], "insertBefore":"</body>", "commentSyntax":"html", "cspChecked":true
-        }).to_string()).unwrap();
-        let mut live = design::command(home.path(), project.path()).unwrap();
-        live.arg("live");
-        let boot = command(live, 30).await;
-        // Stop before checking the bootstrap result so a failing smoke cannot
-        // leave a detached helper behind in the disposable project.
-        let mut stop = design::command(home.path(), project.path()).unwrap();
-        stop.args(["live-server", "stop"]);
-        command(stop, 20).await.unwrap();
-        let boot: Value = serde_json::from_str(&boot.unwrap()).unwrap();
-        assert_eq!(boot["ok"], true, "{boot}");
-        assert!(boot["serverPort"].as_u64().unwrap() > 0);
-        assert!(!fs::read_to_string(project.path().join("index.html"))
-            .unwrap()
-            .contains("live.js"));
-        eprintln!(
-            "Impeccable {version}: {} resources verified",
-            result["total"]
-        );
-    }
-    #[test]
-    fn distinct_impeccable_release_prefixes_have_semantic_versions() {
-        let release = Release {
-            tag_name: "skill-v4.5.1".into(),
-            assets: vec![],
-            draft: false,
-            prerelease: false,
-        };
-        assert_eq!(release.version(), "4.5.1");
-        let engine = Release {
-            tag_name: "engine-v0.1.14".into(),
-            ..release
-        };
-        assert_eq!(engine.version(), "0.1.14");
-    }
     #[test]
     fn context7_updates_ignore_other_packages_and_prereleases() {
         let releases = serde_json::from_value(serde_json::json!([
@@ -2226,26 +1806,6 @@ mod tests {
         assert_eq!(context7_release(releases).unwrap().version(), "4.0.5");
         assert!(context7_release(vec![]).is_err());
     }
-    #[tokio::test]
-    #[ignore = "Downloads and verifies the official video CLI, encoders and managed Chrome"]
-    async fn official_hyperframes_install() {
-        let home = tempfile::tempdir().unwrap();
-        let version = install(
-            home.path(),
-            ComponentId::Hyperframes,
-            |stage| eprintln!("{stage}"),
-            |_| {},
-        )
-        .await
-        .unwrap();
-        let record = installed(home.path(), ComponentId::Hyperframes).unwrap();
-        let package = record.path(home.path()).unwrap();
-        hyperframes::verify(&package, &version).await.unwrap();
-        assert!(hyperframes::SKILLS
-            .iter()
-            .all(|file| package.join(file).is_file()));
-    }
-
     #[tokio::test]
     #[ignore = "Downloads and verifies the official Context7 MCP package with its private Node runtime"]
     async fn official_context7_install() {

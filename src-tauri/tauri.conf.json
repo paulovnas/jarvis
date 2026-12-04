@@ -43,9 +43,7 @@
     },
     "resources": {
       "../browser-extension/dist/": "browser-extension/",
-      "../browser-extension/dist-firefox/": "browser-extension-firefox/",
-      "resources/jarvito/announcements/": "jarvito/announcements/",
-      "resources/impeccable/": "impeccable/"
+      "../browser-extension/dist-firefox/": "browser-extension-firefox/"
     },
     "icon": [
       "icons/32x32.png",

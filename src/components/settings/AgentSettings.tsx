@@ -20,7 +20,7 @@ import { Hint } from "@/components/ui/hint";
 
 type Role = WorkflowAgent["role"];
 const GROUPS: { flow: Workflow; roles: Role[] }[] = [
-  { flow: "standard", roles: ["builder"] }, { flow: "designer", roles: ["designer"] }, { flow: "video", roles: ["video"] }, { flow: "image_generator", roles: ["image_generator"] }, { flow: "planned", roles: ["planner", "builder", "designer"] },
+  { flow: "standard", roles: ["builder"] }, { flow: "designer", roles: ["designer"] }, { flow: "image_generator", roles: ["image_generator"] }, { flow: "planned", roles: ["planner", "builder", "designer"] },
   { flow: "complete", roles: ["planner", "investigator", "writer", "orchestrator", "designer", "builder", "reviewer"] },
   { flow: "publication", roles: ["github"] },
 ];

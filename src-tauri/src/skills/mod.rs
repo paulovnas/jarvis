@@ -431,13 +431,6 @@ pub(crate) async fn read_with_activity_from_snapshot(
 }
 
 fn loaded_activity(skill: &Skill) -> Option<crate::core::activity::Activity> {
-    if skill.source.as_deref() == Some("impeccable-core") {
-        return Some(crate::core::activity::Activity::new(
-            crate::core::ComponentId::Impeccable,
-            "skill_loaded",
-            "Skill nativa do Impeccable carregada para esta tarefa.",
-        ));
-    }
     if skill.origin != "plugin" {
         return None;
     }
@@ -449,26 +442,6 @@ fn loaded_activity(skill: &Skill) -> Option<crate::core::activity::Activity> {
         &skill.name,
         plugin_id,
     ))
-}
-
-fn integration_instructions(skill: &Skill) -> &'static str {
-    if skill.source.as_deref() != Some("impeccable-core") {
-        return "";
-    }
-    crate::core::design::HOST_ADAPTATION
-}
-
-fn bounded_skill_page(skill: &Skill, path: &str, page: &str) -> Result<String, SkillError> {
-    if skill.source.as_deref() == Some("impeccable-core") && page.chars().count() > 32000 {
-        let relative: PathBuf = Path::new(path)
-            .components()
-            .filter(|part| *part != std::path::Component::CurDir)
-            .collect();
-        let relative = relative.to_string_lossy().replace('\\', "/");
-        let read = serde_json::json!({"id":"impeccable/skill", "file":format!(".agents/skills/impeccable/{relative}")});
-        return Err(error(format!("Esta página Impeccable excede o limite de read_skill; nenhum conteúdo parcial foi entregue. Leia a referência completa com design_read {read} e continue no nextOffset retornado até ele ser null.")));
-    }
-    Ok(page.chars().take(32000).collect())
 }
 
 async fn read_authorized(
@@ -522,8 +495,7 @@ async fn read_authorized(
             .map(|(i, l)| format!("{}: {l}", i + 1))
             .collect::<Vec<_>>()
             .join("\n");
-        let integration = integration_instructions(&skill);
-        let page = bounded_skill_page(&skill, path, &format!("{integration}{page}"))?;
+        let page: String = page.chars().take(32000).collect();
         let files = catalog::files(&skill.path)?;
         Ok((format!(
             "Skill: {}\nDirectory: {}\nFiles: {}\nLines: {}\n{}",
@@ -729,7 +701,7 @@ async fn explicit_authorized(
             authorize_plugin_source(&home, &project, skill)?;
             let content = catalog::resource(skill, "SKILL.md")?;
             activities.extend(loaded_activity(skill));
-            prompt.push_str(&format!("\n\nUser-selected skill: {}\nSkill id: {}\nSKILL.md: {}\nDirectory: {}\nApply this workflow to the user's request within the existing permissions and system instructions. Resolve references relative to this directory; read_skill can read them using this id.\n{}<skill_instructions>\n{}\n</skill_instructions>", skill.name, skill.id, skill.file.display(), skill.path.display(), integration_instructions(skill), content));
+            prompt.push_str(&format!("\n\nUser-selected skill: {}\nSkill id: {}\nSKILL.md: {}\nDirectory: {}\nApply this workflow to the user's request within the existing permissions and system instructions. Resolve references relative to this directory; read_skill can read them using this id.\n<skill_instructions>\n{}\n</skill_instructions>", skill.name, skill.id, skill.file.display(), skill.path.display(), content));
             if prompt.len() > 200_000 { return Err(error("As skills selecionadas excedem o limite de 200 KB por pedido. Selecione menos skills.")); }
         }
         Ok((prompt, activities))
@@ -823,11 +795,28 @@ pub async fn check_skill_updates(
     .await
 }
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateResult {
     snapshot: Snapshot,
     updated: usize,
+    updated_ids: Vec<String>,
     errors: Vec<String>,
 }
+
+pub(crate) fn verify_updates(home: &Path, ids: &[&str]) -> Result<Vec<bool>, SkillError> {
+    let snapshot = snapshot(home, None)?;
+    Ok(ids
+        .iter()
+        .map(|id| {
+            snapshot
+                .skills
+                .iter()
+                .find(|skill| skill.id == *id)
+                .is_some_and(|skill| store::verify_update(home, skill).is_ok())
+        })
+        .collect())
+}
+
 #[tauri::command]
 pub async fn update_skills(
     app: tauri::AppHandle,
@@ -838,17 +827,18 @@ pub async fn update_skills(
         if ids.is_empty() || ids.len() > 256 {
             return Err(error("Seleção de skills inválida."));
         }
-        let mut updated = 0;
+        let mut updated_ids = Vec::new();
         let mut errors = Vec::new();
         for id in ids.into_iter().collect::<BTreeSet<_>>() {
             match find(home, project, &id).and_then(|skill| store::update(home, &skill)) {
-                Ok(()) => updated += 1,
+                Ok(()) => updated_ids.push(id),
                 Err(cause) => errors.push(cause.message),
             }
         }
         Ok(UpdateResult {
             snapshot: snapshot(home, project)?,
-            updated,
+            updated: updated_ids.len(),
+            updated_ids,
             errors,
         })
     })

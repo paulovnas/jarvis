@@ -73,6 +73,11 @@ fn invalid(message: &'static str) -> ProviderError {
 fn valid_model_id(id: &str) -> bool {
     !id.trim().is_empty() && id.encode_utf16().count() <= 200 && !id.chars().any(char::is_control)
 }
+
+pub(crate) fn is_retired_endpoint(url: &reqwest::Url) -> bool {
+    url.domain()
+        .is_some_and(|domain| domain.trim_end_matches('.') == "hyper.charm.land")
+}
 pub(crate) fn validate_alias(alias: &str) -> Result<(), ProviderError> {
     if alias.is_empty()
         || alias.len() > 64
@@ -92,6 +97,9 @@ impl Config {
     pub(crate) fn endpoint(&self) -> Result<reqwest::Url, ProviderError> {
         let mut url = reqwest::Url::parse(&self.base_url)
             .map_err(|_| invalid("Informe uma URL base válida."))?;
+        if is_retired_endpoint(&url) {
+            return Err(invalid("Este provedor foi retirado do Jarvis."));
+        }
         let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         if !(url.scheme() == "https" || url.scheme() == "http" && local)
             || url.host_str().is_none()
@@ -285,32 +293,6 @@ fn save(
     editing: bool,
     display_name: Option<&str>,
 ) -> Result<(), ProviderError> {
-    save_provider(
-        connection,
-        store,
-        alias,
-        config,
-        api_key,
-        editing,
-        display_name,
-        "custom",
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn save_provider(
-    connection: &mut Connection,
-    store: &dyn SecretStore,
-    alias: &str,
-    config: &Config,
-    api_key: Option<&str>,
-    editing: bool,
-    display_name: Option<&str>,
-    kind: &str,
-) -> Result<(), ProviderError> {
-    if !matches!(kind, "custom" | "charm-hyper") {
-        return Err(ProviderError::internal());
-    }
     validate_alias(alias)?;
     let display_name = display_name
         .map(super::display_name::validate)
@@ -324,12 +306,17 @@ pub(super) fn save_provider(
         )
         .optional()
         .map_err(|_| ProviderError::database())?;
-    if (editing
-        && previous
-            .as_ref()
-            .is_none_or(|(previous_kind, _)| previous_kind != kind))
-        || (!editing && previous.is_some())
-    {
+    let compatible = previous.as_ref().is_some_and(|(kind, _)| {
+        kind == "custom"
+            || (kind == "openrouter"
+                && config
+                    .endpoint()
+                    .ok()
+                    .as_ref()
+                    .and_then(reqwest::Url::host_str)
+                    == Some("openrouter.ai"))
+    });
+    if (editing && !compatible) || (!editing && previous.is_some()) {
         return Err(invalid(
             "O alias já existe ou o provedor não está mais disponível.",
         ));
@@ -354,7 +341,7 @@ pub(super) fn save_provider(
         .as_ref()
         .map(|(_, id)| id.clone())
         .unwrap_or(format!(
-            "{kind}:{}",
+            "custom:{}",
             crate::library::new_id().map_err(|_| ProviderError::internal())?
         ));
     let next_credential =
@@ -363,7 +350,7 @@ pub(super) fn save_provider(
         .transaction()
         .map_err(|_| ProviderError::database())?;
     if !editing {
-        transaction.execute("INSERT INTO provider_accounts(alias, provider_kind, account_id, show_usage) VALUES (?1, ?2, ?3, ?4)", params![alias, kind, account_id, kind != "custom"]).map_err(|_| ProviderError::database())?;
+        transaction.execute("INSERT INTO provider_accounts(alias, provider_kind, account_id, show_usage) VALUES (?1, 'custom', ?2, 0)", params![alias, account_id]).map_err(|_| ProviderError::database())?;
     }
     if let Some(name) = display_name {
         super::display_name::update(&transaction, alias, name)?;

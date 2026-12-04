@@ -4,10 +4,11 @@ use crate::persistence::{self, PersistenceError, ProviderAccountRecord};
 
 pub(crate) mod antigravity;
 mod catalog_cache;
-pub(crate) mod charm_hyper;
 pub(crate) mod custom;
 pub(crate) mod display_name;
 mod inference_auth;
+#[cfg(target_os = "macos")]
+mod macos_keychain;
 pub(crate) mod opencode_go;
 mod reauthorization;
 pub(crate) mod usage;
@@ -274,12 +275,6 @@ pub(crate) struct CodexCredential {
     pub(crate) plan_type: Option<String>,
     #[serde(default, rename = "projectId", skip_serializing_if = "Option::is_none")]
     pub(crate) project_id: Option<String>,
-    #[serde(
-        default,
-        rename = "hyperPanel",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub(crate) hyper_panel: Option<charm_hyper::panel::Connection>,
     #[serde(skip)]
     pub(crate) antigravity_models: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(skip)]
@@ -288,6 +283,9 @@ pub(crate) struct CodexCredential {
     pub(crate) custom: Option<custom::Config>,
     #[serde(skip)]
     pub(crate) inference_model: Option<ProviderModel>,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) test_responses_endpoint: Option<String>,
 }
 
 impl CodexCredential {
@@ -308,11 +306,12 @@ impl CodexCredential {
             email,
             plan_type,
             project_id: None,
-            hyper_panel: None,
             antigravity_models: Default::default(),
             antigravity_endpoint: None,
             custom: None,
             inference_model: None,
+            #[cfg(test)]
+            test_responses_endpoint: None,
         }
     }
 }
@@ -387,7 +386,6 @@ pub(crate) fn validate_provider_alias(alias: &str) -> Result<(), AliasValidation
         .strip_prefix(OPENAI_CODEX_ALIAS_PREFIX)
         .or_else(|| alias.strip_prefix("antigravity-"))
         .or_else(|| alias.strip_prefix("opencode-go-"))
-        .or_else(|| alias.strip_prefix("charm-hyper-"))
         .ok_or(AliasValidationError::InvalidAlias)?;
     validate_alias_suffix(suffix).map_err(|_| AliasValidationError::InvalidAlias)
 }
@@ -501,14 +499,9 @@ fn finish_disconnect(
     // Prepare all database changes before touching the credential. A constraint
     // failure must never strand an account whose secret has already been removed.
     persistence::delete_provider_account(&transaction, alias)?;
-    let backup = match secret_store.load(alias) {
-        Ok(credential) => Some(credential),
-        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
-        Err(SecretStoreError::Missing) => None,
-        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        Err(SecretStoreError::InvalidCredential) => None,
-        Err(error) => return Err(error.into()),
-    };
+    // Keychain authorizes reading and deletion separately. A denied read
+    // only prevents taking the recovery copy. Deletion still needs to succeed.
+    let backup = secret_store.load(alias).ok();
     secret_store.remove(alias)?;
     if transaction.commit().is_err() {
         if let Some(credential) = backup {
@@ -559,11 +552,8 @@ impl SecretStore for KeychainSecretStore {
     }
 
     fn remove(&self, alias: &str) -> Result<(), SecretStoreError> {
-        match security_framework::passwords::delete_generic_password(secret_service(alias), alias) {
-            Ok(()) => Ok(()),
-            Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
-            Err(_) => Err(SecretStoreError::OperationFailed),
-        }
+        macos_keychain::delete(secret_service(alias), alias)
+            .map_err(|_| SecretStoreError::OperationFailed)
     }
 }
 
@@ -938,6 +928,30 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn disconnect_deletes_an_unreadable_credential_when_the_vault_allows_removal() {
+        let connection = connection();
+        let secrets = InMemorySecretStore::default();
+        commit_provider_account(
+            &connection,
+            &secrets,
+            "openai-codex-one",
+            &credential("account-one"),
+            None,
+        )
+        .unwrap();
+        secrets.fail_load(true);
+
+        disconnect_provider_account(&connection, &secrets, "openai-codex-one").unwrap();
+
+        secrets.fail_load(false);
+        assert!(matches!(
+            secrets.load("openai-codex-one"),
+            Err(SecretStoreError::Missing)
+        ));
+        assert!(list_provider_accounts(&connection).unwrap().is_empty());
     }
 
     #[test]
@@ -1370,6 +1384,19 @@ mod tests {
     }
 
     #[test]
+    fn catalog_context_prefers_the_normal_window_then_uses_the_reported_maximum() {
+        let catalog = serde_json::json!({"models":[
+            {"slug":"with-standard","context_window":272000,"max_context_window":872000,"priority":1},
+            {"slug":"max-only","max_context_window":872000,"priority":2},
+            {"slug":"invalid-max","max_context_window":0,"priority":3},
+        ]});
+        let models = normalize_codex_models(&catalog).unwrap();
+        assert_eq!(models[0].context_window, Some(272000));
+        assert_eq!(models[1].context_window, Some(872000));
+        assert_eq!(models[2].context_window, None);
+    }
+
+    #[test]
     fn reasoning_default_does_not_add_an_option_missing_from_an_explicit_list() {
         for levels in [
             serde_json::json!(["low", "medium"]),
@@ -1588,7 +1615,6 @@ impl OAuthFlow {
 
 struct OAuthManager {
     usage_cache: usage::UsageCache,
-    hyper_panel: charm_hyper::panel::State,
     credentials_guard: std::sync::Mutex<()>,
     active_flow: std::sync::Mutex<Option<String>>,
     flows: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<OAuthFlow>>>,
@@ -1608,7 +1634,6 @@ impl OAuthManager {
         Self {
             credentials_guard: std::sync::Mutex::new(()),
             usage_cache: Default::default(),
-            hyper_panel: Default::default(),
             active_flow: std::sync::Mutex::new(None),
             flows: std::sync::Mutex::new(std::collections::HashMap::new()),
             endpoints,
@@ -1652,8 +1677,6 @@ impl OAuthManager {
             .map(|record| {
                 let account = if record.provider_kind == "opencode-go" {
                     opencode_go::account(app_state, home_dir, record)?
-                } else if record.provider_kind == "charm-hyper" {
-                    charm_hyper::account(app_state, home_dir, record)?
                 } else if record.provider_kind == "custom" {
                     custom::account(app_state, home_dir, record)?
                 } else {
@@ -1685,6 +1708,7 @@ impl OAuthManager {
         app_state: &persistence::AppState,
         home_dir: &std::path::Path,
         alias: Option<&str>,
+        discover_go: impl FnOnce() -> Result<Vec<custom::Config>, ProviderError>,
     ) -> Result<Vec<ProviderAccount>, ProviderError> {
         let initial = app_state
             .list_provider_accounts(home_dir)
@@ -1694,18 +1718,11 @@ impl OAuthManager {
                 && record.provider_kind == "opencode-go"
                 && alias.is_none_or(|selected| selected == record.alias)
         }) {
-            Some(opencode_go::discover()?)
-        } else {
-            None
-        };
-        let hyper_catalog = if initial.iter().any(|record| {
-            record.enabled
-                && record.provider_kind == "charm-hyper"
-                && alias.is_none_or(|selected| selected == record.alias)
-        }) {
-            match charm_hyper::discover() {
+            match discover_go() {
                 Ok(catalog) => Some(catalog),
-                Err(cause) if alias.is_some() => return Err(cause),
+                Err(error) if alias.is_some() => return Err(error),
+                // One unavailable public catalog must not prevent refreshing
+                // the other enabled providers.
                 Err(_) => None,
             }
         } else {
@@ -1726,7 +1743,7 @@ impl OAuthManager {
                     && record.enabled
                     && matches!(
                         record.provider_kind.as_str(),
-                        "openai-codex" | "antigravity" | "opencode-go" | "charm-hyper"
+                        "openai-codex" | "antigravity" | "opencode-go"
                     )
             })
         }) {
@@ -1742,29 +1759,19 @@ impl OAuthManager {
                 record.enabled
                     && matches!(
                         record.provider_kind.as_str(),
-                        "openai-codex" | "antigravity" | "opencode-go" | "charm-hyper"
+                        "openai-codex" | "antigravity" | "opencode-go"
                     )
                     && alias.is_none_or(|selected| record.alias == selected)
             })
             .cloned()
             .map(|record| {
-                if record.provider_kind == "charm-hyper" {
-                    if let Some(catalog) = &hyper_catalog {
-                        charm_hyper::remember(app_state, home_dir, &record.alias, catalog)?;
-                    }
-                    let mut account = charm_hyper::account(app_state, home_dir, record)?;
-                    account.models_stale = hyper_catalog.is_none();
-                    return attach_model_exclusions(app_state, home_dir, account);
-                }
                 if record.provider_kind == "opencode-go" {
                     if let Some(catalog) = &go_catalog {
                         opencode_go::remember(app_state, home_dir, &record.alias, catalog)?;
                     }
-                    return attach_model_exclusions(
-                        app_state,
-                        home_dir,
-                        opencode_go::account(app_state, home_dir, record)?,
-                    );
+                    let mut account = opencode_go::account(app_state, home_dir, record)?;
+                    account.models_stale = go_catalog.is_none();
+                    return attach_model_exclusions(app_state, home_dir, account);
                 }
                 let account = account_details(
                     record,
@@ -2195,28 +2202,10 @@ impl OpenAiCodexState {
                 "Ative a conta nas configurações para usá-la.",
             ));
         }
-        if matches!(record.provider_kind.as_str(), "opencode-go" | "charm-hyper") {
-            let (credential, account) = if record.provider_kind == "charm-hyper" {
-                (
-                    charm_hyper::credential(
-                        state,
-                        home,
-                        self.manager.secret_store.as_ref(),
-                        alias,
-                    )?,
-                    charm_hyper::account(state, home, record.clone())?,
-                )
-            } else {
-                (
-                    opencode_go::credential(
-                        state,
-                        home,
-                        self.manager.secret_store.as_ref(),
-                        alias,
-                    )?,
-                    opencode_go::account(state, home, record.clone())?,
-                )
-            };
+        if record.provider_kind == "opencode-go" {
+            let credential =
+                opencode_go::credential(state, home, self.manager.secret_store.as_ref(), alias)?;
+            let account = opencode_go::account(state, home, record.clone())?;
             let disabled = state
                 .with_connection(home, |db| {
                     persistence::list_provider_model_exclusions(db, alias)
@@ -2251,24 +2240,21 @@ impl OpenAiCodexState {
             credential.custom = Some(config);
             return Ok((credential, models));
         }
-        if credential.account_id != record.account_id
-            || (record.provider_kind == "antigravity") != credential.project_id.is_some()
-        {
+        if !credential.matches_account(record) {
             return Err(ProviderError::new(
                 "account_mismatch",
                 "Reconecte a conta selecionada nas configurações.",
             ));
         }
         if credential.expires <= current_time_millis()? + 60_000 {
-            credential = refresh_credential(&self.manager.endpoints, &credential)?;
-            if credential.account_id != record.account_id
-                || (record.provider_kind == "antigravity") != credential.project_id.is_some()
-            {
+            let refreshed = refresh_credential(&self.manager.endpoints, &credential)?;
+            if !refreshed.matches_account(record) || refreshed.project_id != credential.project_id {
                 return Err(ProviderError::new(
                     "account_mismatch",
                     "A renovação retornou outra conta. Reconecte a conta desejada.",
                 ));
             }
+            credential = refreshed;
             self.manager
                 .secret_store
                 .store(alias, &credential)
@@ -2934,16 +2920,50 @@ fn request_oauth_token(
                 "Não foi possível trocar o código de autenticação.",
             )
         })?;
-    if !response.status().is_success() {
+    use std::io::Read;
+    const MAX_TOKEN_RESPONSE: u64 = 128 * 1024;
+    let status = response.status();
+    let mut body = Vec::new();
+    response
+        .take(MAX_TOKEN_RESPONSE + 1)
+        .read_to_end(&mut body)
+        .map_err(|_| {
+            ProviderError::new("malformed_token", "A resposta de autenticação é inválida.")
+        })?;
+    let value = (body.len() as u64 <= MAX_TOKEN_RESPONSE)
+        .then(|| serde_json::from_slice::<serde_json::Value>(&body).ok())
+        .flatten();
+    if !status.is_success() {
+        let code = value.as_ref().and_then(|value| {
+            value
+                .pointer("/error/code")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| value["error"].as_str())
+                .or_else(|| value["code"].as_str())
+        });
+        if stored.is_some()
+            && matches!(status.as_u16(), 400 | 401)
+            && matches!(
+                code,
+                Some(
+                    "invalid_grant"
+                        | "refresh_token_expired"
+                        | "refresh_token_reused"
+                        | "refresh_token_invalidated"
+                )
+            )
+        {
+            return Err(ProviderError::new(
+                "provider_reauthentication_required",
+                "A sessão desta conta expirou ou foi revogada. Reconecte a conta nas configurações do Jarvis para continuar.",
+            ));
+        }
         return Err(ProviderError::new(
             "token_exchange",
             "O servidor recusou a autenticação.",
         ));
     }
-    let body = response.bytes().map_err(|_| {
-        ProviderError::new("malformed_token", "A resposta de autenticação é inválida.")
-    })?;
-    let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| {
+    let value = value.ok_or_else(|| {
         ProviderError::new("malformed_token", "A resposta de autenticação é inválida.")
     })?;
     let access = value
@@ -3221,10 +3241,10 @@ fn normalize_codex_models(payload: &serde_json::Value) -> Option<Vec<ProviderMod
                     entry.get("multi_agent_reasoning_effort"),
                 )
                 .map(str::to_owned),
-                context_window: entry
-                    .get("context_window")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value > 0 && *value <= 9_007_199_254_740_991),
+                context_window: ["context_window", "max_context_window"]
+                    .into_iter()
+                    .filter_map(|key| entry.get(key).and_then(serde_json::Value::as_u64))
+                    .find(|value| *value > 0 && *value <= 9_007_199_254_740_991),
             },
         ));
     }
@@ -3292,6 +3312,9 @@ fn account_details(
     let Ok(mut credential) = secret_store.load(&record.alias) else {
         return ProviderAccount::from_record(record, None, Vec::new(), false);
     };
+    if !credential.matches_account(&record) {
+        return ProviderAccount::from_record(record, None, Vec::new(), false);
+    }
     if !record.enabled {
         return ProviderAccount::from_record(record, Some(&credential), Vec::new(), false);
     }
@@ -3301,7 +3324,14 @@ fn account_details(
     credential.plan_type = credential.plan_type.or(profile.plan_type);
 
     if current_time_millis().is_ok_and(|now| credential.expires <= now + 60_000) {
-        if let Ok(refreshed) = refresh_credential(endpoints, &credential) {
+        if let Some(refreshed) =
+            refresh_credential(endpoints, &credential)
+                .ok()
+                .filter(|refreshed| {
+                    refreshed.matches_account(&record)
+                        && refreshed.project_id == credential.project_id
+                })
+        {
             credential = refreshed;
         }
     }
@@ -3409,7 +3439,7 @@ pub async fn refresh_provider_models(
     let state = persistence_state.inner().clone();
     let manager = oauth_state.manager.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        manager.refresh_models(&state, &home, alias.as_deref())
+        manager.refresh_models(&state, &home, alias.as_deref(), opencode_go::discover)
     })
     .await
     .map_err(|_| ProviderError::internal())?
@@ -3576,7 +3606,7 @@ pub async fn cancel_openai_codex_connection(
 }
 
 #[cfg(test)]
-mod oauth_tests {
+pub(crate) mod oauth_tests {
     use super::*;
     use std::{
         io::{Read, Write},
@@ -4256,7 +4286,7 @@ mod oauth_tests {
         state.close();
     }
 
-    fn fake_token_server(
+    pub(crate) fn fake_token_server(
         response_body: String,
         status: &'static str,
     ) -> (String, JoinHandle<String>) {
@@ -4305,6 +4335,84 @@ mod oauth_tests {
             String::from_utf8(request).expect("token request UTF-8")
         });
         (format!("http://127.0.0.1:{port}/oauth/token"), handle)
+    }
+
+    #[test]
+    fn a_permanent_refresh_rejection_requests_reauthorization_without_leaking_the_body() {
+        let stored = CodexCredential::new(
+            "previous-access",
+            "synthetic-refresh",
+            0,
+            "original",
+            None,
+            None,
+        );
+        for (status, body, expected) in [
+            (
+                "401 Unauthorized",
+                r#"{"error":{"code":"refresh_token_reused","message":"private sample"}}"#,
+                "provider_reauthentication_required",
+            ),
+            (
+                "400 Bad Request",
+                r#"{"error":"invalid_grant","error_description":"private sample"}"#,
+                "provider_reauthentication_required",
+            ),
+            (
+                "503 Unavailable",
+                r#"{"error":"private sample"}"#,
+                "token_exchange",
+            ),
+        ] {
+            let (url, worker) = fake_token_server(body.into(), status);
+            let options = OAuthEndpoints::test(OPENAI_CODEX_AUTHORIZE_URL, url);
+            let failure = refresh_credential(&options, &stored).err().unwrap();
+            assert_eq!(failure.code, expected);
+            assert!(!failure.message.contains("private sample"));
+            assert!(worker.join().unwrap().contains("grant_type=refresh_token"));
+        }
+    }
+
+    #[test]
+    fn a_failed_go_catalog_refresh_leaves_other_accounts_in_the_batch() {
+        let home = tempfile::tempdir().unwrap();
+        let state = persistence::AppState::default();
+        let manager = OAuthManager::production(Arc::new(InMemorySecretStore::default()));
+        let go_alias = "opencode-go-test";
+        let oauth_alias = "openai-codex-test";
+        state.with_connection(home.path(), |db| {
+            db.execute("INSERT INTO provider_accounts(alias,provider_kind,account_id) VALUES (?1,'opencode-go','opencode-go:test'), (?2,'openai-codex','test')", [go_alias, oauth_alias])?;
+            Ok::<_, PersistenceError>(())
+        }).unwrap();
+        let saved = serde_json::from_value(serde_json::json!({
+            "baseUrl":opencode_go::BASE_URL,"protocol":"openai-completions","authMode":"bearer","tokenField":"max_tokens",
+            "models":[{"id":"test","name":"Saved model","contextWindow":6000,"maxOutputTokens":1024,
+                "supportsImages":false,"supportsTools":true,"reasoning":"none","reasoningLevels":[],
+                "defaultReasoningLevel":null,"thinkingBudget":null}]
+        })).unwrap();
+        opencode_go::remember(&state, home.path(), go_alias, &[saved]).unwrap();
+        let fail = || {
+            Err(ProviderError::new(
+                "provider_unavailable",
+                "Catálogo indisponível.",
+            ))
+        };
+        let accounts = manager
+            .refresh_models(&state, home.path(), None, fail)
+            .unwrap();
+        let retained = accounts
+            .iter()
+            .find(|account| account.alias == go_alias)
+            .unwrap();
+        assert!(retained.models_stale && retained.models_available);
+        assert_eq!(retained.models[0].name, "Saved model");
+        assert!(accounts.iter().any(|account| account.alias == oauth_alias));
+        let failure = manager
+            .refresh_models(&state, home.path(), Some(go_alias), fail)
+            .err()
+            .unwrap();
+        assert_eq!(failure.code, "provider_unavailable");
+        state.close();
     }
 
     fn redirecting_token_server(redirect_url: String) -> (String, JoinHandle<()>) {

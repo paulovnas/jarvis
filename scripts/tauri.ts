@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { prepareImpeccable } from "./prepare-impeccable";
 import { ensureCefTauriCli } from "./tauri-cef-cli";
 import {
   developmentArguments,
@@ -15,10 +14,6 @@ let args = process.argv.slice(2);
 
 try {
   const command = signingCommand(args);
-  if (command) {
-    const targetIndex = args.indexOf("--target");
-    await prepareImpeccable({ target: targetIndex >= 0 ? args[targetIndex + 1] : undefined });
-  }
   const development = usesDevelopmentProfile(args);
   if (development) {
     process.env.JARVIS_RUNTIME_PROFILE = "development";

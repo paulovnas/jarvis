@@ -33,6 +33,8 @@ it.each(["embedded", "extension"])("shows integrated navigation and optional ext
   expect(await screen.findByText("Navegação integrada")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "Modo de navegação" })).not.toBeInTheDocument();
   expect(screen.getByText(/Os agentes abrem novas páginas dentro do Jarvis/)).toBeVisible();
+  expect(screen.getByText(/Para inspecionar uma página do seu navegador/)).toBeVisible();
+  expect(screen.queryByText(/Impeccable Live/)).not.toBeInTheDocument();
   expect(screen.getByText(/A conexão não altera a navegação integrada/)).toBeVisible();
   expect(screen.getByRole("combobox", { name: "Navegador da extensão" })).toHaveTextContent("Google Chrome");
   expect(screen.getAllByRole("combobox")).toHaveLength(1);

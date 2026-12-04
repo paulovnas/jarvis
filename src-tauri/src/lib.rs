@@ -29,7 +29,6 @@ mod self_development;
 mod skills;
 mod system;
 mod updater;
-mod voice;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod windows_tray;
 
@@ -72,10 +71,6 @@ fn application_command_allowed(label: &str, command: &str) -> bool {
                     | "get_companion_usage"
                     | "get_companion_sound"
                     | "set_companion_sound"
-                    | "get_companion_speech"
-                    | "set_companion_speech"
-                    | "get_companion_speech_volume"
-                    | "set_companion_speech_volume"
                     | "companion_set_hit_rect"
                     | "set_companion_expanded"
                     | "set_companion_bubble"
@@ -96,13 +91,6 @@ fn application_command_allowed(label: &str, command: &str) -> bool {
                     | "clear_companion_chat"
                     | "get_companion_models"
                     | "set_chat_agent_model"
-                    | "get_voice_settings"
-                    | "save_voice_settings"
-                    | "get_voice_session"
-                    | "start_voice_session"
-                    | "control_voice_session"
-                    | "install_voice_model"
-                    | "cancel_voice_download"
             ))
 }
 
@@ -121,10 +109,6 @@ mod companion_policy_tests {
             "get_companion_usage",
             "get_companion_sound",
             "set_companion_sound",
-            "get_companion_speech",
-            "set_companion_speech",
-            "get_companion_speech_volume",
-            "set_companion_speech_volume",
             "companion_set_hit_rect",
             "companion_move_horizontal",
             "companion_finish_drag",
@@ -141,13 +125,6 @@ mod companion_policy_tests {
             "clear_companion_chat",
             "get_companion_models",
             "set_chat_agent_model",
-            "get_voice_settings",
-            "save_voice_settings",
-            "get_voice_session",
-            "start_voice_session",
-            "control_voice_session",
-            "install_voice_model",
-            "cancel_voice_download",
         ] {
             assert!(application_command_allowed("companion", command));
             assert!(!application_command_allowed("browser-1", command));
@@ -233,10 +210,7 @@ pub fn run() {
     builder
         .manage(desktop::DesktopState::default())
         .manage(companion::CompanionState::default())
-        .manage(voice::VoiceState::default())
         .manage(core::CoreState::default())
-        .manage(core::openmontage::BacklotState::default())
-        .manage(core::impeccable_live::ImpeccableLiveState::default())
         .manage(persistence::AppState::default())
         .manage(openai_codex::OpenAiCodexState::default())
         .manage(claude::ClaudeState::default())
@@ -271,8 +245,6 @@ pub fn run() {
             let diagnostics =
                 diagnostics::initialize(lease.root(), &app.package_info().version.to_string());
             agent::telemetry::initialize(lease.root(), &app.package_info().version.to_string());
-            core::design::setup(&app.path().resource_dir()?, &home)
-                .map_err(|error| std::io::Error::other(error.message))?;
             app.state::<agent::AgentState>()
                 .setup_execution_grants(lease.root())
                 .map_err(std::io::Error::other)?;
@@ -328,13 +300,6 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            use tauri::Manager;
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                window
-                    .app_handle()
-                    .state::<voice::VoiceState>()
-                    .shutdown(window.app_handle(), Some(window.label()));
-            }
             desktop::on_window_event(window, event);
             companion::on_window_event(window, event);
         })
@@ -343,13 +308,6 @@ pub fn run() {
             // even if a site navigates to a local URL matching the development origin.
             let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
                 auxiliary_windows::open_auxiliary_window,
-                voice::get_voice_settings,
-                voice::save_voice_settings,
-                voice::get_voice_session,
-                voice::start_voice_session,
-                voice::control_voice_session,
-                voice::models::install_voice_model,
-                voice::models::cancel_voice_download,
                 remote::get_remote_status,
                 remote::set_remote_enabled,
                 remote::refresh_remote_pairing,
@@ -359,10 +317,6 @@ pub fn run() {
                 companion::get_companion_usage,
                 companion::get_companion_sound,
                 companion::set_companion_sound,
-                companion::get_companion_speech,
-                companion::set_companion_speech,
-                companion::get_companion_speech_volume,
-                companion::set_companion_speech_volume,
                 companion::companion_set_hit_rect,
                 companion::set_companion_expanded,
                 companion::set_companion_bubble,
@@ -448,23 +402,11 @@ pub fn run() {
                 app_exit::cancel_app_exit,
                 updater::install_app_update,
                 core::get_core_status,
-                core::impeccable_live::get_impeccable_live,
-                core::impeccable_live::set_impeccable_live_options,
-                core::impeccable_live::start_impeccable_live,
-                core::impeccable_live::stop_impeccable_live,
-                core::impeccable_live::cancel_impeccable_live_action,
-                core::impeccable_live::controls::edit_impeccable_live_task,
-                core::impeccable_live::controls::remove_impeccable_live_task,
-                core::impeccable_live::controls::resume_impeccable_live_task,
-                agent::browser::live::impeccable_live_action_feedback,
                 core::check_core_updates,
                 core::install_core_component,
                 core::cancel_core_installation,
-                core::openmontage::configuration::get_openmontage_configuration,
-                core::openmontage::configuration::save_openmontage_configuration,
-                core::openmontage::configuration::install_openmontage_optional_package,
-                core::openmontage::board::open_openmontage_board,
                 core::health::diagnose_core,
+                agent::resource_updates::review_resource_updates,
                 core::health::repair_core_component,
                 diagnostics::get_diagnostic_summary,
                 self_development::get_self_development_status,
@@ -618,11 +560,6 @@ pub fn run() {
                 openai_codex::set_provider_model_enabled,
                 openai_codex::custom::save_custom_provider,
                 openai_codex::opencode_go::save_opencode_go_provider,
-                openai_codex::charm_hyper::save_charm_hyper_provider,
-                openai_codex::charm_hyper::panel::get_charm_hyper_panel_status,
-                openai_codex::charm_hyper::panel::start_charm_hyper_panel_connection,
-                openai_codex::charm_hyper::panel::finish_charm_hyper_panel_connection,
-                openai_codex::charm_hyper::panel::disconnect_charm_hyper_panel,
                 openai_codex::opencode_go::free_models::get_opencode_go_free_models,
                 openai_codex::custom::discovery::lookup_custom_model,
                 openai_codex::custom::catalog::discover_custom_models,
@@ -673,7 +610,6 @@ pub fn run() {
 pub(crate) fn prepare_exit_for_installer(app: &tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
     desktop::flush(app);
-    app.state::<voice::VoiceState>().shutdown(app, None);
     app.state::<agent::AgentState>()
         .terminals
         .shutdown()
@@ -697,77 +633,14 @@ fn prepare_exit_with_reason(
     if let Ok(home) = app.path().home_dir() {
         app.state::<agent::AgentState>().finish_hook_sessions(&home);
     }
-    shutdown_with_live_cleanup(
-        || core::impeccable_live::shutdown_sync(app),
-        || {
-            shutdown_services(
-                &app.state::<system::SystemState>(),
-                &app.state::<agent::AgentState>(),
-            )
-        },
+    shutdown_services(
+        &app.state::<system::SystemState>(),
+        &app.state::<agent::AgentState>(),
     )?;
     app.state::<remote::RemoteState>().shutdown();
-    app.state::<voice::VoiceState>().shutdown(app, None);
     app_exit::allow(app);
     diagnostics::finish(reason);
     Ok(())
-}
-
-fn shutdown_with_live_cleanup(
-    stop_live: impl FnOnce(),
-    stop_services: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    // Detached Live helpers must stop even when terminal persistence prevents exit.
-    stop_live();
-    stop_services()
-}
-
-#[cfg(test)]
-mod shutdown_policy_tests {
-    use super::shutdown_with_live_cleanup;
-    use std::cell::RefCell;
-
-    #[test]
-    fn live_cleanup_is_not_skipped_when_another_service_prevents_exit() {
-        let events = RefCell::new(Vec::new());
-        let error = "A restauração dos terminais não pôde ser salva.".to_owned();
-        let result = shutdown_with_live_cleanup(
-            || events.borrow_mut().push("live stopped"),
-            || {
-                events.borrow_mut().push("terminal persistence failed");
-                Err(error.clone())
-            },
-        );
-        assert_eq!(result, Err(error));
-        assert_eq!(
-            events.into_inner(),
-            ["live stopped", "terminal persistence failed"]
-        );
-    }
-
-    #[test]
-    fn successful_shutdown_cleans_live_before_other_services_on_every_attempt() {
-        let events = RefCell::new(Vec::new());
-        for _ in 0..2 {
-            shutdown_with_live_cleanup(
-                || events.borrow_mut().push("live stopped"),
-                || {
-                    events.borrow_mut().push("services stopped");
-                    Ok(())
-                },
-            )
-            .unwrap();
-        }
-        assert_eq!(
-            events.into_inner(),
-            [
-                "live stopped",
-                "services stopped",
-                "live stopped",
-                "services stopped"
-            ]
-        );
-    }
 }
 
 fn shutdown_services(

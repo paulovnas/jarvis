@@ -9,7 +9,7 @@ use crate::{
     persistence::AppState,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rusqlite::OptionalExtension;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
@@ -30,23 +30,50 @@ fn compatible(state: &AppState, home: &Path, alias: &str) -> bool {
         })
     })
 }
+fn has_model_column(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('image_generation_config') WHERE name='model')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+pub(super) fn read_config(db: &Connection) -> rusqlite::Result<Config> {
+    let sql = if has_model_column(db)? {
+        "SELECT account_alias, COALESCE(model, ?1) FROM image_generation_config WHERE id=1"
+    } else {
+        "SELECT account_alias, ?1 FROM image_generation_config WHERE id=1"
+    };
+    let (account_alias, model): (Option<String>, Option<String>) = db
+        .query_row(sql, [MODEL], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?
+        .unwrap_or_default();
+    Ok(Config {
+        executor: crate::claude::Executor::Jarvis,
+        inherit_chat: false,
+        model: model.filter(|_| account_alias.is_some()),
+        account_alias,
+    })
+}
+
+pub(super) fn store_selection(db: &Connection, alias: Option<&str>) -> rusqlite::Result<()> {
+    if has_model_column(db)? {
+        db.execute(
+            "INSERT INTO image_generation_config(id,account_alias,model) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET account_alias=excluded.account_alias,model=excluded.model",
+            params![alias, alias.map(|_| MODEL)],
+        )?;
+    } else {
+        db.execute(
+            "INSERT INTO image_generation_config(id,account_alias) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET account_alias=excluded.account_alias",
+            [alias],
+        )?;
+    }
+    Ok(())
+}
+
 fn load(state: &AppState, home: &Path) -> Result<Config, AgentError> {
     state.with_connection(home, |db| {
-        let alias: Option<String> = db
-            .query_row(
-                "SELECT account_alias FROM image_generation_config WHERE id=1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|_| AgentError::storage())?
-            .flatten();
-        Ok(Config {
-            executor: crate::claude::Executor::Jarvis,
-            inherit_chat: false,
-            model: alias.as_ref().map(|_| MODEL.into()),
-            account_alias: alias,
-        })
+        read_config(db).map_err(|_| AgentError::storage())
     })
 }
 fn save(state: &AppState, home: &Path, alias: Option<String>) -> Result<Config, AgentError> {
@@ -56,15 +83,18 @@ fn save(state: &AppState, home: &Path, alias: Option<String>) -> Result<Config, 
     {
         return Err(invalid("Selecione uma conta Antigravity ativa."));
     }
-    state.with_connection(home, |db| db.execute("INSERT INTO image_generation_config(id,account_alias) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET account_alias=excluded.account_alias", [&alias]).map_err(|_| AgentError::storage()))?;
+    state.with_connection(home, |db| {
+        store_selection(db, alias.as_deref()).map_err(|_| AgentError::storage())
+    })?;
     load(state, home)
 }
 pub(super) fn enabled(state: &AppState, home: &Path) -> bool {
     load(state, home).is_ok_and(|config| {
-        config
-            .account_alias
-            .as_deref()
-            .is_some_and(|alias| compatible(state, home, alias))
+        config.model.as_deref() == Some(MODEL)
+            && config
+                .account_alias
+                .as_deref()
+                .is_some_and(|alias| compatible(state, home, alias))
     })
 }
 #[tauri::command]
@@ -337,7 +367,7 @@ pub(super) async fn execute(
     let operation = async {
         let args = arguments(args)?;
         let config = load(state, home)?;
-        let alias = config.account_alias.filter(|alias| compatible(state, home, alias)).ok_or_else(|| invalid("Geração de imagens desligada. Selecione uma conta Antigravity nas configurações."))?;
+        let alias = config.account_alias.filter(|alias| config.model.as_deref() == Some(MODEL) && compatible(state, home, alias)).ok_or_else(|| invalid("Geração de imagens indisponível. Selecione uma conta Antigravity nas configurações."))?;
         let (auth_state, auth_oauth, auth_home, auth_alias) = (
             state.clone(),
             oauth.clone(),
@@ -356,7 +386,9 @@ pub(super) async fn execute(
         })
         .await
         .map_err(|_| AgentError::internal())??;
-        if load(state, home)?.account_alias.as_deref() != Some(&alias)
+        let current = load(state, home)?;
+        if current.account_alias.as_deref() != Some(&alias)
+            || current.model.as_deref() != Some(MODEL)
             || !compatible(state, home, &alias)
         {
             return Err(invalid("A configuração de imagens mudou. Tente novamente."));

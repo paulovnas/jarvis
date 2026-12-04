@@ -3,7 +3,9 @@ use super::*;
 use rusqlite::{params, Connection, OptionalExtension};
 
 pub(in crate::agent) fn selection_key(options: &TurnOptions) -> Result<String, AgentError> {
-    match options.workflow.unwrap_or_default() {
+    let flow = options.workflow.unwrap_or_default();
+    flow.require_available()?;
+    match flow {
         Flow::Custom => match (&options.custom_agent_id, &options.custom_workflow_id) {
             (Some(id), None) => Ok(format!("agent:{id}")),
             (None, Some(id)) => Ok(format!("flow:{id}")),
@@ -25,7 +27,6 @@ fn validate_key(home: &Path, selected: &str) -> Result<(), AgentError> {
     for flow in [
         Flow::Standard,
         Flow::Designer,
-        Flow::Video,
         Flow::ImageGenerator,
         Flow::Planned,
         Flow::Complete,

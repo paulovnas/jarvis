@@ -14,7 +14,6 @@ import { ChatArea } from "@/components/chat/ChatArea";
 import { SettingsSkeleton } from "./LoadingSkeletons";
 import { accountList, enabledModels, mergeModelCatalogRefresh, providerDisplayName, type ProviderAccount } from "@/core/provider-accounts";
 import { Inspector, InspectorNavigation, type InspectorSection } from "./Inspector";
-import type { DesignerSession } from "./DesignerPanel";
 import { AppSidebar } from "./Sidebar";
 import { useLibrary } from "@/hooks/use-library";
 import { useChat } from "@/hooks/use-chat";
@@ -68,8 +67,6 @@ export function Home() {
   const chat = useChat(library.snapshot?.selection.conversationId ?? null);
   const conversationId = library.snapshot?.selection.conversationId ?? null;
   const conversationScope = library.snapshot?.selection.projectId ?? `global:${library.snapshot?.globalDirectory ?? ""}`;
-  const [designer, setDesigner] = useState<DesignerSession | null>(null);
-  const onDesignerChange = useCallback((session: DesignerSession | null) => setDesigner(session), []);
   const workflow = useWorkflow(library.snapshot?.selection.conversationId ?? null);
   const agentModels = useAgentModels();
   const runningConversationIds = useAgentActivity();
@@ -117,7 +114,7 @@ export function Home() {
     setPreferredPanel("inspector");
     if (inspectorCollapsed) { updateLayout({ inspectorTab: section, inspectorCollapsed: false }); return; }
     const global = library.snapshot?.conversations.find(item => item.id === conversationId)?.projectId === null;
-    const current = global || layout.inspectorTab === "details" ? "activities" : layout.inspectorTab;
+    const current = global || layout.inspectorTab === "details" || layout.inspectorTab === "designer" ? "activities" : layout.inspectorTab;
     pendingSection.current = current === section ? null : section;
     setClosingInspector(true);
     updateLayout({ inspectorCollapsed: true });
@@ -208,7 +205,7 @@ export function Home() {
         supportsFast: model.supportsFast === true,
       })),
     }));
-  const canRefreshModels = accounts.some(account => account.enabled && (account.providerKind === "openai-codex" || account.providerKind === "antigravity" || account.providerKind === "opencode-go" || account.providerKind === "charm-hyper"));
+  const canRefreshModels = accounts.some(account => account.enabled && (account.providerKind === "openai-codex" || account.providerKind === "antigravity" || account.providerKind === "opencode-go"));
 
   if (emptyWorkspace) {
     return <div data-testid="home-shell" className="desktop-shell dark flex h-full min-h-0 w-full flex-col bg-background text-foreground">{leftToggle}<InspectorNavigation section="activities" collapsed disabled onSelect={selectInspector} /><div className="flex min-h-0 flex-1 gap-2 px-2 pb-2"><div inert={sidebarCollapsed} aria-hidden={sidebarCollapsed} className={`shrink-0 overflow-hidden transition-[width] duration-200 motion-reduce:transition-none ${sidebarCollapsed ? "w-0" : "w-64"}`}><div id="workspace-panel-content" className="h-full w-64 overflow-hidden rounded-xl border border-border bg-sidebar shadow-sm"><AppSidebar library={sidebarLibrary} runningConversationIds={runningConversationIds} unreadConversationIds={unreadConversationIds} terminalCounts={terminalCounts} /></div></div><EmptyWorkspace workspace={emptyWorkspace} library={library} /></div><StatusBar accounts={accounts} onOpenSettings={openSettings} /><Suspense fallback={<SettingsSkeleton open={settingsOpen} onOpenChange={setSettingsOpen} />}><SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onAccountsChange={updateAccounts} /></Suspense></div>;
@@ -262,7 +259,7 @@ export function Home() {
           minSize={`${Math.min(360, availableWidth * 0.4)}px`}
           className="h-full min-h-0 min-w-0"
         >
-          {dashboardProject ? <Suspense fallback={<DashboardSkeleton />}><ProjectDashboard key={dashboardProject.id} project={dashboardProject} projectUpdater={library} terminalCount={terminalCounts.get(dashboardProject.id) ?? 0} initialTab={kanbanProjectId === dashboardProject.id ? "beads" : "general"} onSelectSession={id => { setKanbanProjectId(null); files.select(null); void library.select({ kind: "conversation", id }); }} /></Suspense> : <ChatArea onDesignerChange={onDesignerChange} drafts={drafts} questionDrafts={questionDrafts} onLatestVisibility={onLatestVisibility} modelGroups={modelGroups} modelBindings={references.bindings} modelsReady={accountsReady && !references.loading} onRefreshModels={canRefreshModels ? refreshModels : undefined} refreshingModels={refreshingModels} library={library.snapshot} chat={chat} workflow={workflow} agentModels={agentModels} files={files} />}
+          {dashboardProject ? <Suspense fallback={<DashboardSkeleton />}><ProjectDashboard key={dashboardProject.id} project={dashboardProject} projectUpdater={library} terminalCount={terminalCounts.get(dashboardProject.id) ?? 0} initialTab={kanbanProjectId === dashboardProject.id ? "beads" : "general"} onSelectSession={id => { setKanbanProjectId(null); files.select(null); void library.select({ kind: "conversation", id }); }} /></Suspense> : <ChatArea drafts={drafts} questionDrafts={questionDrafts} onLatestVisibility={onLatestVisibility} modelGroups={modelGroups} modelBindings={references.bindings} modelsReady={accountsReady && !references.loading} onRefreshModels={canRefreshModels ? refreshModels : undefined} refreshingModels={refreshingModels} library={library.snapshot} chat={chat} workflow={workflow} agentModels={agentModels} files={files} />}
         </ResizablePanel>
 
         {!dashboardProject && <><ResizableHandle
@@ -280,7 +277,7 @@ export function Home() {
           maxSize="550px"
           className="h-full min-h-0 min-w-0"
         >
-          <div id="inspector-panel-content" inert={inspectorCollapsed} aria-hidden={inspectorCollapsed} className={`h-full min-w-0 overflow-hidden rounded-xl border border-border bg-sidebar shadow-sm transition-transform duration-200 motion-reduce:transition-none ${inspectorCollapsed ? "translate-x-full" : ""}`}><Inspector collapsed={inspectorCollapsed} key={`${conversationId ?? ""}:${conversationScope}`} onSelectSection={selectInspector} designer={designer?.conversationId === library.snapshot?.selection.conversationId ? designer ?? undefined : undefined} library={library.snapshot} chat={chat.snapshot} workflow={workflow} accounts={accounts} onOpenKanban={openKanban} onCompact={chat.compact} compacting={chat.compacting} pending={chat.pending} files={files} /></div>
+          <div id="inspector-panel-content" inert={inspectorCollapsed} aria-hidden={inspectorCollapsed} className={`h-full min-w-0 overflow-hidden rounded-xl border border-border bg-sidebar shadow-sm transition-transform duration-200 motion-reduce:transition-none ${inspectorCollapsed ? "translate-x-full" : ""}`}><Inspector collapsed={inspectorCollapsed} key={`${conversationId ?? ""}:${conversationScope}`} onSelectSection={selectInspector} library={library.snapshot} chat={chat.snapshot} workflow={workflow} accounts={accounts} onOpenKanban={openKanban} onCompact={chat.compact} compacting={chat.compacting} pending={chat.pending} files={files} /></div>
         </ResizablePanel></>}
       </ResizablePanelGroup>
       <StatusBar accounts={accounts} onOpenSettings={openSettings} />

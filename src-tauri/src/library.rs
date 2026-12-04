@@ -716,20 +716,6 @@ pub(crate) fn conversation_project(
     })
 }
 
-pub(crate) fn require_project_conversation(
-    state: &AppState,
-    home: &Path,
-    id: &str,
-) -> Result<(), LibraryError> {
-    if conversation_project(state, home, id)? == companion::GLOBAL_PROJECT_ID {
-        return Err(LibraryError::new(
-            "project_required",
-            "Este recurso precisa de uma conversa vinculada a um projeto.",
-        ));
-    }
-    Ok(())
-}
-
 fn insert_conversation(
     connection: &mut Connection,
     home: &Path,

@@ -8,8 +8,6 @@ mod island;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) mod linux_agent;
-#[cfg(target_os = "linux")]
 mod linux_island;
 #[cfg(target_os = "windows")]
 mod windows_island;
@@ -704,17 +702,6 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             {
                 crate::initialize_linux_async_runtime();
-                if std::env::var("JARVIS_AGENT_PIPELINE_PROBE").is_ok_and(|value| value == "1") {
-                    app.manage(AppState::default());
-                    app.manage(crate::agent::AgentState::default());
-                    app.manage(crate::agent::computer::ComputerState::default());
-                    app.manage(crate::core::CoreState::default());
-                    app.manage(crate::core::impeccable_live::ImpeccableLiveState::default());
-                    app.manage(extension::ExtensionState::default());
-                    app.manage(crate::mcp::McpState::default());
-                    linux_agent::initialize(app)
-                        .map_err(|cause| std::io::Error::other(cause.message))?;
-                }
                 let preferences = tempfile::tempdir()?;
                 app.state::<crate::desktop::DesktopState>()
                     .initialize_probe(preferences.path().join("desktop.json"))
@@ -729,12 +716,6 @@ pub fn run() {
                     let count = stream.read(&mut request).unwrap_or(0);
                     let request = String::from_utf8_lossy(&request[..count]);
                     let (content_type, body) = fixture_response(&request);
-                    #[cfg(target_os = "linux")]
-                    let dynamic = request.starts_with("GET /agent ")
-                        .then(linux_agent::page)
-                        .flatten();
-                    #[cfg(target_os = "linux")]
-                    let body = dynamic.as_deref().unwrap_or(body);
                     let response = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
@@ -754,13 +735,6 @@ pub fn run() {
             .build()?;
             let app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                #[cfg(target_os = "linux")]
-                let result = if std::env::var("JARVIS_AGENT_PIPELINE_PROBE").is_ok_and(|value| value == "1") {
-                    linux_agent::check(&app, &base, &output).await
-                } else {
-                    check(&app, &base, &output).await
-                };
-                #[cfg(not(target_os = "linux"))]
                 let result = check(&app, &base, &output).await;
                 match result {
                     Ok(()) => {

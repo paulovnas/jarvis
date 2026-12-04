@@ -15,7 +15,7 @@ function verifySource(sha: string) {
 function main() {
   const args = process.argv.slice(2).filter(arg => arg !== "--");
   if (!args.length || args.includes("--help")) {
-    console.info("Uso: bun run release 2.0.1 [--notes-file arquivo.md] [--target macos-linux|aarch64-apple-darwin] [--dry-run]\nSem --target, publica macOS Apple Silicon, Windows x64 e Linux x64; macos-linux publica macOS Apple Silicon e Linux x64; aarch64-apple-darwin publica apenas macOS Apple Silicon. Prepara a versão e executa os checks completos localmente antes de criar/enviar a tag. O Actions compila, assina e publica os instaladores. Requer Bun, Git, gh autenticado, Rust/Clippy e as dependências nativas da plataforma; as chaves de assinatura ficam no CI.");
+    console.info("bun run release 2.0.8 [--notes-file arquivo.md] [--dry-run]\nPrepara a versão e executa os checks locais antes de enviar a tag. O Actions compila, assina e publica o DMG e o atualizador para macOS Apple Silicon. Requer Bun, Git, gh autenticado, Rust/Clippy e as dependências nativas. As chaves de assinatura ficam no CI.");
     return;
   }
   const options = parseReleaseArguments(args);
@@ -23,9 +23,7 @@ function main() {
   const version = releaseVersion(options.version, pkg.version);
   const tag = `v${version}`;
   if (options.dryRun) {
-    const platforms = options.target === "aarch64-apple-darwin" ? "Somente macOS Apple Silicon" : options.target === "macos-linux" ? "macOS Apple Silicon + Linux x64" : "macOS Apple Silicon + Windows x64 + Linux x64";
-    const packages = options.target === "aarch64-apple-darwin" ? "DMG e atualizador assinado" : options.target === "macos-linux" ? "DMG/DEB/AppImage e atualizadores assinados" : "DMG/NSIS/DEB/AppImage e atualizadores assinados";
-    console.info(`${tag} → ${RELEASE_REPOSITORY}\n${platforms}\nVersão → checks locais (bun run check, Clippy e testes Rust) → tag do commit validado → push → Actions: ${packages} → publicação.\nNenhum arquivo foi alterado ou publicado.`);
+    console.info(`${tag} → ${RELEASE_REPOSITORY}\nSomente macOS Apple Silicon\nVersão → checks locais (bun run check, Clippy e testes Rust) → tag do commit validado → push → build do DMG e do atualizador assinado no Actions → publicação.\nSimulação local concluída.`);
     return;
   }
   if (command("git", ["status", "--porcelain"], true)) throw new Error("Faça commit das alterações antes de gerar um release.");
@@ -40,16 +38,27 @@ function main() {
   if (options.notesFile && !existsSync(path.resolve(options.notesFile))) throw new Error("Arquivo de notas não encontrado.");
   let notes = options.notesFile ? readFileSync(path.resolve(options.notesFile), "utf8").trim() : "";
   if (optionalRelease(tag)?.isDraft === false) throw new Error("Esta versão já foi publicada. Escolha uma versão maior.");
-  command("git", ["fetch", "origin", "main", "--tags"]);
+  const mainRef = "refs/heads/main";
+  const tagRef = `refs/tags/${tag}`;
+  const remoteRefs = new Map(command("git", ["ls-remote", "--refs", "origin", mainRef, tagRef], true).split("\n").map(line => {
+    const [sha, ref] = line.split("\t");
+    return [ref, sha] as const;
+  }));
+  const remoteCommit = remoteRefs.get(mainRef);
+  if (!remoteCommit) throw new Error("A branch main do repositório remoto está indisponível.");
   const sourceCommit = command("git", ["rev-parse", "HEAD"], true);
-  const taggedCommit = command("git", ["tag", "--list", tag], true) ? command("git", ["rev-list", "-n", "1", tag], true) : null;
+  const hasLocalTag = Boolean(command("git", ["tag", "--list", tag], true));
+  const remoteTag = remoteRefs.get(tagRef);
+  if (remoteTag && (!hasLocalTag || command("git", ["rev-parse", tagRef], true) !== remoteTag)) {
+    throw new Error("A tag remota é diferente da tag local. Confira a versão ou reexecute o workflow da tag no Actions.");
+  }
+  const taggedCommit = hasLocalTag ? command("git", ["rev-list", "-n", "1", tagRef], true) : null;
   if (taggedCommit && taggedCommit !== sourceCommit) throw new Error("A tag existente aponta para outro commit. Não será sobrescrita; reexecute o workflow da tag no Actions.");
-  const remoteCommit = command("git", ["rev-parse", "origin/main"], true);
   // Also allow retry after local checks failed, before the tag was created.
   const retryPush = sourceCommit !== remoteCommit && pkg.version === version
     && command("git", ["log", "-1", "--format=%s"], true) === `chore(release): ${tag}`
     && command("git", ["rev-parse", "HEAD^"], true) === remoteCommit;
-  if (sourceCommit !== remoteCommit && !retryPush) throw new Error("Sincronize main com origin/main antes de publicar.");
+  if (sourceCommit !== remoteCommit && !retryPush) throw new Error("A main remota deve apontar para o checkout local antes de preparar a versão.");
   if (taggedCommit && notes) throw new Error("A tag já existe; reenvie sem --notes-file para preservar as notas originais.");
   if (!taggedCommit && !options.notesFile) {
     notes = command("gh", ["api", `repos/${RELEASE_REPOSITORY}/releases/generate-notes`, "--method", "POST", "-f", `tag_name=${tag}`, "-f", `target_commitish=${remoteCommit}`, "--jq", ".body"], true);
@@ -67,7 +76,7 @@ function main() {
   const releaseCommit = command("git", ["rev-parse", "HEAD"], true);
   verifySource(releaseCommit);
   if (taggedCommit) {
-    requireLocalValidation(command("git", ["cat-file", "tag", `refs/tags/${tag}`], true), releaseCommit);
+    requireLocalValidation(command("git", ["cat-file", "tag", tagRef], true), releaseCommit);
   } else {
     console.info(`Validando localmente ${tag} (${releaseCommit.slice(0, 7)}) antes do envio.`);
     const env = { ...process.env, CI: "true" };
@@ -86,8 +95,8 @@ function main() {
     } finally { rmSync(temp, { recursive: true, force: true }); }
   }
   verifySource(releaseCommit);
-  command("git", ["push", "--atomic", "origin", `${releaseCommit}:refs/heads/main`, `refs/tags/${tag}`]);
-  command("gh", ["workflow", "run", releaseWorkflow, "--repo", RELEASE_REPOSITORY, "--ref", "main", "-f", `tag=${tag}`, "-f", "publish=true", ...(options.target ? ["-f", `target=${options.target}`] : [])]);
-  console.info(`Checks locais concluídos. Release enviado ao CI: https://github.com/${RELEASE_REPOSITORY}/actions/workflows/${releaseWorkflow}\nO GitHub publicará ${tag} após compilar e verificar os instaladores assinados. Para acompanhar: gh run list --workflow ${releaseWorkflow}`);
+  command("git", ["push", "--atomic", "origin", `${releaseCommit}:${mainRef}`, tagRef]);
+  command("gh", ["workflow", "run", releaseWorkflow, "--repo", RELEASE_REPOSITORY, "--ref", "main", "-f", `tag=${tag}`, "-f", "publish=true"]);
+  console.info(`Checks locais concluídos. Release macOS enviada ao CI (https://github.com/${RELEASE_REPOSITORY}/actions/workflows/${releaseWorkflow}).\nO GitHub publicará ${tag} após compilar e verificar o DMG e o atualizador assinado. Acompanhe com gh run list --workflow ${releaseWorkflow}.`);
 }
 try { main(); } catch (error) { console.error(error instanceof Error ? error.message : "Não foi possível iniciar o release."); process.exitCode = 1; }

@@ -16,6 +16,7 @@ use std::sync::{
 };
 use std::{
     collections::BTreeMap,
+    io::Write,
     path::{Path, PathBuf},
 };
 use tokio::sync::watch;
@@ -30,6 +31,67 @@ pub(crate) const TOOLS: [&str; 7] = [
     "ctx_stats",
 ];
 const OUTPUT_BUDGET: usize = 8_000;
+
+pub(super) fn uses_v2(version: &str) -> bool {
+    semver::Version::parse(version).is_ok_and(|version| version.major >= 2)
+}
+
+pub(super) fn write_adapters(package: &Path, version: &str) -> Result<Vec<String>, CoreError> {
+    fn write(package: &Path, path: &str, bytes: &[u8]) -> Result<(), CoreError> {
+        let target = package.join(path);
+        let parent = target
+            .parent()
+            .ok_or_else(|| error("Caminho do adaptador inválido."))?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        temporary.write_all(bytes)?;
+        temporary
+            .persist(target)
+            .map_err(|_| error("Não foi possível preparar os adaptadores do Context-mode."))?;
+        Ok(())
+    }
+
+    let mut files = vec![
+        "node_modules/context-mode/server.bundle.mjs".into(),
+        "jarvis-hook.mjs".into(),
+    ];
+    if uses_v2(version) {
+        let vendor = [
+            "node_modules/context-mode/server.mjs",
+            "node_modules/context-mode/hook.mjs",
+        ];
+        if vendor.iter().any(|path| !package.join(path).is_file()) {
+            return Err(error(
+                "O Context-mode não oferece os pontos de entrada esperados pelo Jarvis.",
+            ));
+        }
+        write(
+            package,
+            "node_modules/context-mode/server.bundle.mjs",
+            include_bytes!("context-server-v2.mjs"),
+        )?;
+        write(
+            package,
+            "jarvis-hook.mjs",
+            include_bytes!("context-hook-v2.mjs"),
+        )?;
+        files.extend(vendor.map(String::from));
+    } else {
+        write(
+            package,
+            "jarvis-hook.mjs",
+            include_bytes!("context-hook.mjs"),
+        )?;
+        files.extend(
+            [
+                "node_modules/context-mode/hooks/session-db.bundle.mjs",
+                "node_modules/context-mode/hooks/session-extract.bundle.mjs",
+                "node_modules/context-mode/hooks/session-snapshot.bundle.mjs",
+            ]
+            .map(String::from),
+        );
+    }
+    Ok(files)
+}
 
 // Mandatory local retrieval runs outside model decisions and agent capabilities.
 // Timeline queries also work when the content index is empty (session hooks may
@@ -453,7 +515,7 @@ impl ContextMode {
         self.hooks
             .run_resilient(
                 Event::PostTool,
-                json!({"name":name,"args":hook_args,"output":output,"failed":failed}),
+                json!({"name":name,"args":hook_args,"output":output,"failed":failed,"call_id":call_id}),
                 signal.clone(),
             )
             .await?;
@@ -664,6 +726,7 @@ pub(super) async fn verify(package: &Path) -> Result<(), CoreError> {
     if !result.contains("copper") {
         return Err(error("A busca do Context-mode não passou na verificação."));
     }
+    context.recall("copper lighthouse", signal.clone()).await?;
     let executed = context
         .execute(
             "ctx_execute",
@@ -1078,4 +1141,22 @@ mod tests {
             .into_owned();
         assert!(env["CLAUDE_CONFIG_DIR"].contains(&expected));
     }
+}
+#[test]
+fn v2_adapters_require_the_new_vendor_entries_and_keep_the_legacy_jarvis_entry() {
+    let package = tempfile::tempdir().unwrap();
+    let upstream = package.path().join("node_modules/context-mode");
+    std::fs::create_dir_all(&upstream).unwrap();
+    std::fs::write(upstream.join("server.mjs"), "server fixture").unwrap();
+    assert!(write_adapters(package.path(), "2.2.7").is_err());
+    assert!(!upstream.join("server.bundle.mjs").exists());
+    std::fs::write(upstream.join("hook.mjs"), "hook fixture").unwrap();
+    let files = write_adapters(package.path(), "2.2.7").unwrap();
+    assert!(files.iter().all(|file| package.path().join(file).is_file()));
+    assert!(files.iter().any(|file| file.ends_with("server.bundle.mjs")));
+    assert!(
+        std::fs::read_to_string(package.path().join("jarvis-hook.mjs"))
+            .unwrap()
+            .contains("hook_event_name")
+    );
 }

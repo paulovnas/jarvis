@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { artifactNames, releaseTargets } from "./release-plan";
+import { artifactNames } from "./release-plan";
 import { verifyReleaseArtifacts } from "./release-artifacts";
 
 const state = vi.hoisted(() => ({ root: "", command: vi.fn(), optionalRelease: vi.fn<() => { isDraft: boolean; body: string } | null>() }));
@@ -11,28 +11,30 @@ vi.mock("./release-common", () => ({
   configuration: () => ({ config: { version: "1.4.0", productName: "Jarvis", plugins: { updater: { pubkey: "test-public-key" } } } }),
 }));
 vi.mock("./release-artifacts", () => ({ verifyReleaseArtifacts: vi.fn() }));
-const target = "x86_64-unknown-linux-gnu";
+const target = "aarch64-apple-darwin";
 const originalArgv = process.argv;
 const originalExit = process.exitCode;
 const sha = "c".repeat(40);
+const signingIdentity = "a".repeat(40);
 let bundle: string;
 beforeEach(() => {
   vi.resetModules();
-  state.root = mkdtempSync(path.join(tmpdir(), "jarvis-linux-release-"));
+  state.root = mkdtempSync(path.join(tmpdir(), "jarvis-macos-release-"));
   bundle = path.join(state.root, "src-tauri/target", target, "release/bundle");
-  mkdirSync(path.join(bundle, "appimage"), { recursive: true });
-  mkdirSync(path.join(bundle, "deb"), { recursive: true });
-  writeFileSync(path.join(bundle, "appimage/Jarvis_1.4.0_amd64.AppImage"), "signed-appimage");
-  writeFileSync(path.join(bundle, "appimage/Jarvis_1.4.0_amd64.AppImage.sig"), "signature");
-  writeFileSync(path.join(bundle, "deb/Jarvis_1.4.0_amd64.deb"), "deb-installer");
-  state.command.mockReset().mockReturnValue(sha);
+  mkdirSync(path.join(bundle, "macos/Jarvis.app"), { recursive: true });
+  mkdirSync(path.join(bundle, "dmg"), { recursive: true });
+  writeFileSync(path.join(bundle, "macos/Jarvis.app.tar.gz"), "signed-app");
+  writeFileSync(path.join(bundle, "macos/jarvis.app.tar.gz.sig"), "signature");
+  writeFileSync(path.join(bundle, "dmg/Jarvis_1.4.0_aarch64.dmg"), "dmg-installer");
+  state.command.mockReset().mockImplementation(program => program === "openssl" ? `sha1 Fingerprint=${signingIdentity}` : sha);
   state.optionalRelease.mockReset().mockReturnValue(null);
   vi.mocked(verifyReleaseArtifacts).mockReset();
   vi.stubEnv("RELEASE_TARGET", target);
   vi.stubEnv("RELEASE_TAG", "");
   vi.stubEnv("RELEASE_SHA", sha);
   vi.stubEnv("RELEASE_PUBLISH", "false");
-  vi.stubEnv("RELEASE_SELECTION", "all");
+  vi.stubEnv("RELEASE_SELECTION", undefined);
+  vi.stubEnv("APPLE_SIGNING_IDENTITY", signingIdentity);
   vi.spyOn(console, "info").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   process.argv = ["bun", "scripts/release-ci.ts", "stage"];
@@ -44,30 +46,32 @@ afterEach(() => {
   rmSync(state.root, { recursive: true, force: true });
 });
 
-it("stages the Linux installer and signed AppImage without invoking Apple signing tools", async () => {
+it("stages the signed Mac installer and updater for the validated commit", async () => {
   await import("./release-ci");
   expect(process.exitCode).toBe(0);
   const output = path.join(state.root, "release-artifacts");
-  const names = artifactNames("1.4.0", target);
-  expect(readFileSync(path.join(output, names.archive), "utf8")).toBe("signed-appimage");
+  const names = artifactNames("1.4.0");
+  expect(readFileSync(path.join(output, names.archive), "utf8")).toBe("signed-app");
   expect(readFileSync(path.join(output, names.signature), "utf8")).toBe("signature");
-  expect(readFileSync(path.join(output, names.names[0]), "utf8")).toBe("deb-installer");
+  expect(readFileSync(path.join(output, names.dmg), "utf8")).toBe("dmg-installer");
   expect(JSON.parse(readFileSync(path.join(output, `build-${target}.json`), "utf8"))).toEqual({ version: "1.4.0", sha, target });
-  expect(verifyReleaseArtifacts).toHaveBeenCalledWith(output, "1.4.0", sha, target, "test-public-key");
-  expect(state.command.mock.calls.every(([program]) => program === "git")).toBe(true);
+  expect(verifyReleaseArtifacts).toHaveBeenCalledWith(output, "1.4.0", sha, "test-public-key");
+  expect(state.command).toHaveBeenCalledWith("codesign", ["--verify", "--deep", "--strict", path.join(bundle, "macos/Jarvis.app")]);
+  expect(state.command).toHaveBeenCalledWith("codesign", ["--verify", "--strict", path.join(bundle, "dmg/Jarvis_1.4.0_aarch64.dmg")]);
 });
 
-it.each(["signature", "ambiguous", "missing-deb"])("rejects incomplete or ambiguous Linux artifacts: %s", async failure => {
-  if (failure === "signature") rmSync(path.join(bundle, "appimage/Jarvis_1.4.0_amd64.AppImage.sig"));
-  if (failure === "ambiguous") writeFileSync(path.join(bundle, "appimage/Jarvis_1.4.0_other.AppImage"), "other");
-  if (failure === "missing-deb") rmSync(path.join(bundle, "deb/Jarvis_1.4.0_amd64.deb"));
+it.each(["signature", "ambiguous", "missing-dmg", "other-identity"])("rejects incomplete or unexpected Mac artifacts: %s", async failure => {
+  if (failure === "signature") rmSync(path.join(bundle, "macos/jarvis.app.tar.gz.sig"));
+  if (failure === "ambiguous") writeFileSync(path.join(bundle, "dmg/Jarvis_1.4.0_other.dmg"), "other");
+  if (failure === "missing-dmg") rmSync(path.join(bundle, "dmg/Jarvis_1.4.0_aarch64.dmg"));
+  if (failure === "other-identity") vi.stubEnv("APPLE_SIGNING_IDENTITY", "b".repeat(40));
   await import("./release-ci");
   expect(process.exitCode).toBe(1);
   expect(verifyReleaseArtifacts).not.toHaveBeenCalled();
 });
 
-it("rejects a Linux artifact before staging when the release selects only macOS", async () => {
-  vi.stubEnv("RELEASE_SELECTION", "aarch64-apple-darwin");
+it.each(["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])("rejects other build targets before staging: %s", async otherTarget => {
+  vi.stubEnv("RELEASE_TARGET", otherTarget);
   await import("./release-ci");
   expect(process.exitCode).toBe(1);
   expect(verifyReleaseArtifacts).not.toHaveBeenCalled();
@@ -83,6 +87,7 @@ function preparePublication(contents: string, taggedSha = sha) {
   state.command.mockImplementation((program: string, args: string[]) => {
     if (program === "git" && ["cat-file", "for-each-ref"].includes(args[0])) return contents;
     if (program === "git" && args[0] === "rev-parse") return args[1] === "HEAD" ? sha : taggedSha;
+    if (program === "openssl") return `sha1 Fingerprint=${signingIdentity}`;
     return "";
   });
   process.argv[2] = "prepare";
@@ -147,10 +152,10 @@ function publicationWithNotes(notes: string, extraAssets: { name: string; size: 
   const output = path.join(state.root, "release-artifacts");
   mkdirSync(output, { recursive: true });
   writeFileSync(path.join(output, "installed-release.json"), JSON.stringify({ version: "1.4.0", notes }));
-  vi.mocked(verifyReleaseArtifacts).mockImplementation((directory, version, _sha, releaseTarget) => {
-    const names = artifactNames(version, releaseTarget);
+  vi.mocked(verifyReleaseArtifacts).mockImplementation((directory, version) => {
+    const names = artifactNames(version);
     for (const name of names.names) writeFileSync(path.join(directory, name), "artifact");
-    return { version, target: releaseTarget, archive: names.archive, signature: "signature", names: names.names };
+    return { version, archive: names.archive, signature: "signature", names: names.names };
   });
   state.optionalRelease.mockReturnValue({ isDraft: true, body: notes });
   const original = state.command.getMockImplementation()!;
@@ -172,73 +177,46 @@ it.each(["## Novidades\n\n- Alteração completa.\n\n## Correções\n\n- Última
   expect(process.exitCode).toBe(0);
   expect(state.command).toHaveBeenCalledWith("gh", ["release", "create", "v1.4.0", "--repo", "paulovnas/jarvis", "--verify-tag", "--draft", "--title", "Jarvis 1.4.0", "--notes-file", path.join(output, "notes.md")]);
   expect(readFileSync(path.join(output, "notes.md"), "utf8")).toBe(notes);
-  for (const platform of ["latest.json", "latest-darwin-aarch64.json", "latest-windows-x86_64.json", "latest-linux-x86_64.json"]) {
+  for (const platform of ["latest.json", "latest-darwin-aarch64.json"]) {
     expect(JSON.parse(readFileSync(path.join(output, platform), "utf8")).notes).toBe(notes);
   }
-  expect(verifyReleaseArtifacts).toHaveBeenCalledTimes(releaseTargets.length);
+  expect(verifyReleaseArtifacts).toHaveBeenCalledTimes(1);
   expect(state.command.mock.calls.some(([, args]) => (args as string[]).includes("--generate-notes"))).toBe(false);
   expect(state.command).toHaveBeenCalledWith("gh", ["release", "edit", "v1.4.0", "--repo", "paulovnas/jarvis", "--draft=false", "--latest=true"]);
 });
 
-it("verifies and uploads only macOS packages and updater manifests for a selected release", async () => {
+it("verifies and uploads only macOS packages and updater manifests by default", async () => {
   const output = publicationWithNotes("Somente macOS.");
-  vi.stubEnv("RELEASE_SELECTION", "aarch64-apple-darwin");
   await import("./release-ci");
   expect(process.exitCode).toBe(0);
   expect(verifyReleaseArtifacts).toHaveBeenCalledTimes(1);
-  expect(verifyReleaseArtifacts).toHaveBeenCalledWith(output, "1.4.0", sha, "aarch64-apple-darwin", "test-public-key");
+  expect(verifyReleaseArtifacts).toHaveBeenCalledWith(output, "1.4.0", sha, "test-public-key");
   expect(Object.keys(JSON.parse(readFileSync(path.join(output, "latest.json"), "utf8")).platforms)).toEqual(["darwin-aarch64"]);
   expect(Object.keys(JSON.parse(readFileSync(path.join(output, "latest-darwin-aarch64.json"), "utf8")).platforms)).toEqual(["darwin-aarch64"]);
   expect(readdirSync(output).some(name => /windows|linux|\.exe|\.deb|\.AppImage/.test(name))).toBe(false);
-  expect(state.command).toHaveBeenCalledWith("gh", ["release", "upload", "v1.4.0", "--repo", "paulovnas/jarvis", "--clobber", ...[...artifactNames("1.4.0", "aarch64-apple-darwin").names, "latest.json", "latest-darwin-aarch64.json"].map(name => path.join(output, name))]);
+  expect(state.command).toHaveBeenCalledWith("gh", ["release", "upload", "v1.4.0", "--repo", "paulovnas/jarvis", "--clobber", ...[...artifactNames("1.4.0").names, "latest.json", "latest-darwin-aarch64.json"].map(name => path.join(output, name))]);
   expect(state.command).toHaveBeenCalledWith("gh", ["release", "edit", "v1.4.0", "--repo", "paulovnas/jarvis", "--draft=false", "--latest=true"]);
-});
-
-it("publishes the two selected platforms and their updater manifests together", async () => {
-  const output = publicationWithNotes("macOS e Linux.");
-  vi.stubEnv("RELEASE_SELECTION", "macos-linux");
-  await import("./release-ci");
-  expect(process.exitCode).toBe(0);
-  expect(verifyReleaseArtifacts).toHaveBeenCalledTimes(2);
-  expect(verifyReleaseArtifacts).toHaveBeenCalledWith(output, "1.4.0", sha, "x86_64-unknown-linux-gnu", "test-public-key");
-  expect(Object.keys(JSON.parse(readFileSync(path.join(output, "latest.json"), "utf8")).platforms)).toEqual(["darwin-aarch64", "linux-x86_64"]);
-  expect(Object.keys(JSON.parse(readFileSync(path.join(output, "latest-linux-x86_64.json"), "utf8")).platforms)).toEqual(["linux-x86_64"]);
-  expect(readdirSync(output).some(name => /windows|\.exe/.test(name))).toBe(false);
-  expect(state.command).toHaveBeenCalledWith("gh", ["release", "edit", "v1.4.0", "--repo", "paulovnas/jarvis", "--draft=false", "--latest=true"]);
-});
-
-it("keeps a combined release private when an unselected Windows package remains in the draft", async () => {
-  publicationWithNotes("macOS e Linux.", [{ name: "Jarvis_1.4.0_x86_64-pc-windows-msvc-setup.exe", size: 100 }]);
-  vi.stubEnv("RELEASE_SELECTION", "macos-linux");
-  await import("./release-ci");
-  expect(process.exitCode).toBe(1);
-  expect(state.command.mock.calls.some(([program, args]) => program === "gh" && (args as string[])[1] === "edit")).toBe(false);
-  expect(console.error).toHaveBeenCalledWith(expect.stringContaining("fora da seleção de plataformas"));
 });
 
 it.each(["Jarvis_1.4.0_x86_64-pc-windows-msvc-setup.exe", "latest-linux-x86_64.json"])("keeps a macOS-only draft private when it contains an unselected asset: %s", async name => {
   publicationWithNotes("Somente macOS.", [{ name, size: 100 }]);
-  vi.stubEnv("RELEASE_SELECTION", "aarch64-apple-darwin");
   await import("./release-ci");
   expect(process.exitCode).toBe(1);
   expect(state.command.mock.calls.some(([program, args]) => program === "gh" && (args as string[])[1] === "edit")).toBe(false);
-  expect(console.error).toHaveBeenCalledWith(expect.stringContaining("fora da seleção de plataformas"));
+  expect(console.error).toHaveBeenCalledWith(expect.stringContaining("fora da publicação macOS"));
 });
 
-it("keeps the default full-platform release private if a required platform is unavailable", async () => {
-  publicationWithNotes("Todas as plataformas.");
-  vi.mocked(verifyReleaseArtifacts).mockImplementationOnce((directory, version, _sha, releaseTarget) => {
-    const names = artifactNames(version, releaseTarget);
-    return { version, target: releaseTarget, archive: names.archive, signature: "signature", names: names.names };
-  }).mockImplementationOnce(() => { throw new Error("Windows package missing"); });
+it("keeps the release private when the signed Mac package is unavailable", async () => {
+  publicationWithNotes("Somente macOS.");
+  vi.mocked(verifyReleaseArtifacts).mockImplementationOnce(() => { throw new Error("Mac package missing"); });
   await import("./release-ci");
   expect(process.exitCode).toBe(1);
   expect(state.command.mock.calls.some(([program]) => program === "gh")).toBe(false);
 });
 
-it("rejects an unknown selection before checking out a tag or creating package metadata", async () => {
+it.each(["all", "macos-linux", "unknown"])("rejects other release selections before checkout: %s", async selection => {
   preparePublication(`Jarvis 1.4.0\n\nNotas.\n\nJarvis-Local-Checks-v1: ${sha}\n`);
-  vi.stubEnv("RELEASE_SELECTION", "unknown");
+  vi.stubEnv("RELEASE_SELECTION", selection);
   await import("./release-ci");
   expect(process.exitCode).toBe(1);
   expect(state.command).not.toHaveBeenCalled();

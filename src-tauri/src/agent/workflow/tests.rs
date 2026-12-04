@@ -1,5 +1,16 @@
 use super::*;
 
+#[test]
+fn retired_video_stays_readable_without_exposing_execution() {
+    let flow = serde_json::from_value::<Flow>(json!("video")).unwrap();
+    assert!(flow.require_available().is_err());
+    assert!(catalog::Catalog::default()
+        .resolve_agent("builtin:video")
+        .is_err());
+    assert!(!Role::Builder.allows(Flow::Standard, "video_run", true));
+    assert!(!Role::Video.allows(flow, "read", true));
+}
+
 #[tokio::test]
 async fn image_specialists_can_inspect_real_project_evidence_without_unrelated_mutations() {
     let (fixture, hub) = hub();
@@ -129,7 +140,6 @@ fn native_image_role_separates_direct_user_execution_from_managed_child_handoff(
         Role::Writer,
         Role::Orchestrator,
         Role::Designer,
-        Role::Video,
         Role::Builder,
         Role::Reviewer,
         Role::Github,
@@ -609,7 +619,6 @@ fn recovery_contract_is_available_to_every_native_role_and_custom_capability() {
         Role::Writer,
         Role::Orchestrator,
         Role::Designer,
-        Role::Video,
         Role::ImageGenerator,
         Role::Builder,
         Role::Reviewer,
@@ -1381,7 +1390,6 @@ fn direct_designer_has_questions_and_design_tools_but_no_delegation() {
         scope: vec![".".into()],
     };
     let mut tools = tools::definitions(Mode::Build);
-    tools.extend(crate::core::design::definitions());
     tools.extend(crate::core::beads::definitions(false));
     tools.push(super::super::tasks::definition());
     direct.filter(&mut tools);
@@ -1389,8 +1397,6 @@ fn direct_designer_has_questions_and_design_tools_but_no_delegation() {
         "ask_user",
         "write",
         "design_brief",
-        "design_search",
-        "design_read",
         "browser_snapshot",
         "browser_screenshot",
         "browser_navigate",
@@ -1430,98 +1436,6 @@ fn direct_designer_has_questions_and_design_tools_but_no_delegation() {
     }
     assert_eq!(Flow::Designer.root(), Role::Designer);
     assert!(settings::validate(Flow::Designer, &BTreeMap::new()).is_ok());
-}
-
-#[test]
-fn video_flow_has_native_commands_and_tasks_without_coordinated_agents() {
-    let (_fixture, hub) = hub();
-    let direct = Execution {
-        hub,
-        id: "main".into(),
-        role: Role::Video,
-        flow: Flow::Video,
-        scope: vec![".".into()],
-    };
-    let mut definitions = tools::definitions(Mode::Build);
-    definitions.extend(crate::agent::video::definitions(Mode::Build));
-    definitions.extend(crate::core::beads::definitions(false));
-    definitions.push(super::super::tasks::definition());
-    direct.filter(&mut definitions);
-    for name in [
-        "ask_user",
-        "read",
-        "list",
-        "search",
-        "project_knowledge",
-        "browser_open",
-        "browser_navigate",
-        "browser_snapshot",
-        "browser_click",
-        "browser_screenshot",
-        "write",
-        "video_docs",
-        "video_run",
-        "video_tools",
-        "video_wait",
-        "video_cancel",
-        "update_tasks",
-    ] {
-        assert!(
-            definitions.iter().any(|tool| tool["name"] == name),
-            "missing {name}"
-        );
-    }
-    assert!(definitions.iter().all(|tool| {
-        let name = tool["name"].as_str().unwrap();
-        !name.starts_with("hub_") && !name.starts_with("beads_")
-    }));
-    assert_eq!(Flow::Video.root(), Role::Video);
-    assert!(Flow::Video.direct());
-    assert_eq!(Flow::Video.roster(), &[Role::Video]);
-    assert!(Flow::Video.delegations().is_empty());
-    assert!(!Flow::Planned.roster().contains(&Role::Video));
-    assert!(!Flow::Complete.roster().contains(&Role::Video));
-    assert!(settings::validate(Flow::Video, &BTreeMap::new()).is_ok());
-    assert!(Role::Video.contract().contains("video_docs"));
-}
-
-#[test]
-fn video_contract_uses_one_complete_openmontage_production_process() {
-    let instructions = Role::Video.contract();
-    for requirement in [
-        "complete managed OpenMontage Core",
-        "video_docs(topic=\"pipelines\")",
-        "Use video_tools to discover exact tools",
-        "By default, narration, music, sound effects, footage analysis, captions and composition use the same package",
-        "An explicit user request for an MCP overrides the default source-media provider",
-        "including when received during production",
-        "it does not need to appear in the OpenMontage registry or tts_selector",
-        "save or import successful media into videos/<name>/assets",
-        "video_run(action=\"checkpoint\")",
-        "video_run(action=\"approve\")",
-        "video_run(action=\"review\")",
-        "Never forge human_approved",
-        "Jarvis's effective execution approval policy is authoritative",
-        "YOLO preauthorizes the full video production within the requested scope",
-        "do not ask permission again or end the turn because an upstream document says to wait",
-        "In manual mode, call the tools and let Jarvis present native approval",
-        "Record the active policy in decision_log with category approval_policy",
-        "does not mean a human reviewed the output",
-        "choose an installed compatible default autonomously",
-        "This presentation is a progress update",
-        "Respect hard denies, provider-paid-disabled settings, budgets and input constraints",
-        "A composition, plan or passing check alone does not satisfy a request for a rendered video",
-    ] {
-        assert!(instructions.contains(requirement), "missing {requirement}");
-    }
-    assert!(!instructions.contains("video_audio"));
-    assert!(!instructions.contains("video_brag_asset"));
-    assert!(!instructions.contains("required Hyperframes and Audiovisual"));
-    assert!(!instructions.contains("native pipeline review gates and paid-service authorization still require genuine user approval"));
-    assert!(!instructions.contains("A user quote is an estimate requiring native approval"));
-    assert_eq!(Flow::Video.root(), Role::Video);
-    assert!(Flow::Video.delegations().is_empty());
-    assert!(Role::Video.allows(Flow::Video, "mcp_voicestudio_generate_speech", true));
 }
 
 #[test]
@@ -1617,48 +1531,6 @@ fn mcp_registration_requires_command_capability_and_honors_denied_tools() {
 }
 
 #[test]
-fn video_commands_require_command_capability_while_docs_allow_every_role() {
-    use catalog::Capability;
-    for role in [
-        Role::Planner,
-        Role::Investigator,
-        Role::Writer,
-        Role::Orchestrator,
-        Role::Builder,
-        Role::Designer,
-        Role::Video,
-        Role::Reviewer,
-        Role::Github,
-        Role::Custom,
-    ] {
-        assert!(role.allows(Flow::Custom, "video_docs", false));
-        assert!(role.allows(Flow::Custom, "video_tools", false));
-        for name in ["video_run", "video_wait", "video_cancel"] {
-            assert_eq!(
-                role.allows(Flow::Custom, name, true),
-                matches!(role, Role::Builder | Role::Designer | Role::Video)
-            );
-        }
-    }
-    for capability in [
-        Capability::ReadOnly,
-        Capability::WriteFiles,
-        Capability::Commands,
-    ] {
-        assert!(custom::capability_allows(capability, "video_docs"));
-        assert!(custom::capability_allows(capability, "video_tools"));
-        for name in ["video_run", "video_wait", "video_cancel"] {
-            assert_eq!(
-                custom::capability_allows(capability, name),
-                capability == Capability::Commands
-            );
-        }
-    }
-    assert!(recovery_inspection_tool("video_docs", false));
-    assert!(recovery_inspection_tool("video_tools", false));
-}
-
-#[test]
 fn standard_direct_builder_uses_native_tasks_without_beads() {
     let (_fixture, hub) = hub();
     let direct = Execution {
@@ -1699,7 +1571,6 @@ fn delegated_design_discovery_enforces_read_only_and_parent_questions_even_with_
     };
     assert_eq!(exec.role_mode(), Mode::Plan);
     let mut definitions = tools::definitions(Mode::Build);
-    definitions.extend(crate::core::design::definitions());
     exec.filter(&mut definitions);
     for name in [
         "ask_user",
@@ -1737,8 +1608,6 @@ fn delegated_design_discovery_enforces_read_only_and_parent_questions_even_with_
             .is_some());
     }
     for name in [
-        "design_search",
-        "design_read",
         "design_brief",
         "hub_request_guidance",
         "hub_complete",

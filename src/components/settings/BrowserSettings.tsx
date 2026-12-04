@@ -64,7 +64,7 @@ export function BrowserSettings() {
   return <div className="space-y-4">
     <Card className="gap-4 p-4">
       <div><h3 className="flex items-center gap-2 text-sm font-medium"><Globe aria-hidden="true" className="size-4 text-muted-foreground" />Navegação integrada</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">Os agentes abrem novas páginas dentro do Jarvis usando o Chromium incluído no aplicativo, em uma sessão separada do seu navegador pessoal.</p></div>
-      <p className="text-xs leading-5 text-muted-foreground">O Impeccable Live funciona na aba integrada do chat. Para inspecionar uma página do seu navegador, vincule a aba externa ao chat ou solicite isso explicitamente ao agente.</p>
+      <p className="text-xs leading-5 text-muted-foreground">Para inspecionar uma página do seu navegador, vincule a aba externa ao chat ou solicite isso explicitamente ao agente.</p>
     </Card>
       <Card className="gap-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="flex items-center gap-2 text-sm font-medium"><PlugZap aria-hidden="true" className="size-4 text-muted-foreground" />Extensão externa</h3><Badge variant="outline" className={connected ? "text-onedark-green" : "text-muted-foreground"}>{connected ? "Conectada" : extension.status?.state === "error" ? "Falha na conexão" : "Aguardando extensão"}</Badge></div>

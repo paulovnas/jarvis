@@ -322,21 +322,16 @@ fn inventory_from_sources(
             "Gerar imagens",
         ),
     ] {
-        let sql = if kind == Kind::ImageGeneration {
-            "SELECT account_alias, 'gemini-3.1-flash-image' FROM image_generation_config WHERE id=1"
-                .to_owned()
+        let selected = if kind == Kind::ImageGeneration {
+            let config = super::image_generation::read_config(db).map_err(storage)?;
+            Some((config.account_alias, config.model))
         } else {
-            format!("SELECT account_alias, model FROM {table} WHERE id=1 AND inherit_chat=0")
+            let sql =
+                format!("SELECT account_alias, model FROM {table} WHERE id=1 AND inherit_chat=0");
+            db.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()
+                .map_err(storage)?
         };
-        let selected = db
-            .query_row(&sql, [], |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                ))
-            })
-            .optional()
-            .map_err(storage)?;
         if let Some((Some(account), model)) = selected {
             references.push(reference(
                 db,
@@ -628,11 +623,8 @@ fn apply(
                 .map_err(storage)?;
             }
             Kind::ImageGeneration => {
-                db.execute(
-                    "UPDATE image_generation_config SET account_alias=?1 WHERE id=1",
-                    [&replacement.choice.account],
-                )
-                .map_err(storage)?;
+                super::image_generation::store_selection(db, Some(&replacement.choice.account))
+                    .map_err(storage)?;
             }
             _ => model_bindings::replace(db, &item.item_key, &item.source, &replacement.choice)
                 .map_err(storage)?,

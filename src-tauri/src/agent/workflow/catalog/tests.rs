@@ -169,7 +169,7 @@ fn custom_flows_accept_immutable_native_agents_and_freeze_their_runtime_contract
 #[test]
 fn native_canvas_topology_is_derived_from_the_real_delegation_contract() {
     let agents = builtin_agents();
-    assert_eq!(agents.len(), 10);
+    assert_eq!(agents.len(), 9);
     assert!(agents.iter().all(|agent| agent.immutable));
     assert_eq!(
         agents
@@ -185,18 +185,10 @@ fn native_canvas_topology_is_derived_from_the_real_delegation_contract() {
         .unwrap();
     assert_eq!(github.name, "GitHub");
     assert_eq!(github.usage, AgentUsage::Mixed);
-    let video = builtin_agent(Role::Video).unwrap();
-    assert_eq!(video.name, "Gerador de vídeos");
-    assert_eq!(video.usage, AgentUsage::Mixed);
-    assert_eq!(video.capability, Capability::Commands);
-    assert_eq!(video.appearance.icon, appearance::Icon::Film);
-
+    assert!(builtin_agent(Role::Video).is_none());
     let flows = builtin_flows();
-    assert_eq!(flows.len(), 6);
-    let video = flows.iter().find(|flow| flow.id == Flow::Video).unwrap();
-    assert_eq!(video.steps.len(), 1);
-    assert_eq!(video.steps[0].agent_id, "builtin:video");
-    assert!(video.connections.is_empty());
+    assert_eq!(flows.len(), 5);
+    assert!(flows.iter().all(|flow| flow.id != Flow::Video));
     for flow in flows
         .iter()
         .filter(|flow| matches!(flow.id, Flow::Planned | Flow::Complete))
@@ -238,9 +230,9 @@ fn catalog_view_keeps_user_definitions_separate_from_immutable_native_graphs() {
     let value = serde_json::to_value(CatalogView::from(example())).unwrap();
     assert_eq!(value["agents"].as_array().unwrap().len(), 1);
     assert_eq!(value["flows"].as_array().unwrap().len(), 1);
-    assert_eq!(value["builtinAgents"].as_array().unwrap().len(), 10);
-    assert_eq!(value["builtinFlows"].as_array().unwrap().len(), 6);
-    assert_eq!(value["builtinFlows"][2]["id"], "video");
+    assert_eq!(value["builtinAgents"].as_array().unwrap().len(), 9);
+    assert_eq!(value["builtinFlows"].as_array().unwrap().len(), 5);
+    assert_eq!(value["builtinFlows"][2]["id"], "image_generator");
     let complete = value["builtinFlows"]
         .as_array()
         .unwrap()
@@ -304,11 +296,7 @@ fn agent_usage_controls_direct_selection_and_flow_membership() {
     let github = catalog.resolve_agent("builtin:github").unwrap();
     assert_eq!(github.native_role, Some(Role::Github));
     assert_eq!(github.usage, AgentUsage::Mixed);
-    let video = builtin_agent(Role::Video).unwrap();
-    assert_eq!(video.name, "Gerador de vídeos");
-    assert_eq!(video.usage, AgentUsage::Mixed);
-    assert_eq!(video.capability, Capability::Commands);
-    assert_eq!(video.appearance.icon, appearance::Icon::Film);
+    assert!(catalog.resolve_agent("builtin:video").is_err());
     assert!(catalog.resolve_agent("builtin:planner").is_err());
 }
 
@@ -326,77 +314,7 @@ fn video_generator_labels_preserve_native_identity_and_user_owned_names() {
     assert_eq!(custom.description, "Minha apresentação personalizada");
     assert_eq!(custom.instructions, catalog.agents[0].instructions);
 
-    let video = restored.resolve_agent("builtin:video").unwrap();
-    assert_eq!(video.id, "builtin:video");
-    assert_eq!(video.name, "Gerador de vídeos");
-    assert_eq!(video.native_role, Some(Role::Video));
-    assert!(video.description.contains("narração e música"));
-    let flow = builtin_flows()
-        .into_iter()
-        .find(|flow| flow.id == Flow::Video)
-        .unwrap();
-    assert_eq!(flow.steps[0].agent_id, "builtin:video");
-    assert!(flow.description.contains("narração, música"));
-}
-
-#[test]
-fn video_director_contract_reaches_native_and_existing_custom_flows() {
-    let mut catalog = example();
-    for step in &mut catalog.flows[0].steps {
-        step.agent_id = "builtin:video".into();
-    }
-    catalog.validate().unwrap();
-    let restored: Catalog = serde_json::from_slice(&serde_json::to_vec(&catalog).unwrap()).unwrap();
-    let direct = restored.resolve_agent("builtin:video").unwrap();
-    let run = restored.resolve(&restored.flows[0].id).unwrap();
-    for instructions in [
-        contracts::prompt(Flow::Video, Role::Video, "builtin:video"),
-        custom::direct_instructions(&direct),
-        custom::instructions(&run.agents[0]),
-    ] {
-        let research = instructions.find("Research autonomously").unwrap();
-        let briefing = instructions
-            .find("For an underspecified new video")
-            .unwrap();
-        let storyboard = instructions.find("Before production").unwrap();
-        assert!(research < briefing && briefing < storyboard);
-        for required in [
-            "complete managed OpenMontage Core",
-            "project_knowledge product/design/learning",
-            "Group at most three concise questions",
-            "dismissal or cancellation is not acceptance",
-            "Reuse answers and an accepted brief",
-            "static checks alone do not prove that speech sounds natural",
-        ] {
-            assert!(instructions.contains(required), "{required}");
-        }
-    }
-    for tool in [
-        "ask_user",
-        "read",
-        "list",
-        "search",
-        "project_knowledge",
-        "browser_open",
-        "browser_navigate",
-        "browser_snapshot",
-        "browser_click",
-        "browser_screenshot",
-        "video_tools",
-        "video_run",
-    ] {
-        assert!(custom::allowed(&direct, tool), "{tool}");
-        assert!(custom::allowed(&run.agents[0], tool), "{tool}");
-    }
-    let permissions = serde_json::to_value(permissions::builtin_permissions()).unwrap();
-    let permissions = permissions.as_array().unwrap();
-    assert!(permissions
-        .iter()
-        .any(|p| p["id"] == "video_tools" && p["group"] == "OpenMontage · Core"));
-    assert!(!permissions.iter().any(|p| matches!(
-        p["id"].as_str(),
-        Some("video_audio" | "video_presentation" | "video_brag_asset")
-    )));
+    assert!(restored.resolve_agent("builtin:video").is_err());
 }
 
 #[test]
@@ -416,43 +334,9 @@ fn designer_direction_and_explicit_improvement_choices_reach_native_and_custom_e
         contracts::prompt(Flow::Complete, Role::Designer, "delegated"),
         custom_node.clone(),
     ] {
-        let stages = [
-            "1. Establish the actual design problem",
-            "2. Notice valuable improvements",
-            "3. Apply the installed Impeccable workflow",
-            "4. Implement and perform a real design review",
-            "5. Preserve direction and hand off evidence",
-        ];
-        let positions: Vec<_> = stages
-            .iter()
-            .map(|stage| instructions.find(stage).unwrap())
-            .collect();
-        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
-        for requirement in [
-            "senior product UI/UX designer and art director",
-            "offer two concrete directions",
-            "requireExplicitAnswer=true for optional scope expansion",
-            "No reply, timeout, a dismissed question or a recommended default is authorization",
-            "preserve the original scope",
-            "Broad improvement authority already given by the user is sufficient",
-            "An already-specified small correction does not need a new briefing exercise",
-            "Jarvis executes the installed managed Impeccable context command",
-            "loads the complete native SKILL.md and craft-floor",
-            "Load task playbooks through design_search/design_read",
-            "Impeccable reference paths belong to the private Core pack",
-            "continue at its returned nextOffset and reuse completed pages",
-            "A playbook excerpt is not a complete component contract",
-            "Jarvis owns its server, embedded browser tab, event leases and polling",
-            "Never start your own polling loop",
-            "a heuristic warning does not override a clear brief",
-            "affected loading, empty, error, populated and edge states",
-            "Fix concrete defects found by this review",
-            "a keyboard event is only synthetic",
-            "a self-assigned quality score is not evidence",
-            "a suggested improvement remains pending until accepted",
-        ] {
-            assert!(instructions.contains(requirement), "Missing: {requirement}");
-        }
+        assert!(instructions.contains("senior product UI/UX designer and art director"));
+        assert!(instructions.contains("Preserve the original request"));
+        assert!(instructions.contains("design_brief"));
     }
     assert!(custom_node.contains("current Designer execution only"));
     assert!(custom_node.contains("Use ask_user directly"));
@@ -460,9 +344,6 @@ fn designer_direction_and_explicit_improvement_choices_reach_native_and_custom_e
     for tool in [
         "ask_user",
         "design_brief",
-        "design_search",
-        "design_read",
-        "impeccable",
         "write",
         "edit",
         "project_knowledge",
@@ -595,4 +476,19 @@ fn builtins_cannot_be_overridden_or_deleted_and_corruption_is_not_overwritten() 
     fs::write(&file, b"invalid JSON").unwrap();
     assert!(change(home.path(), 0, |_| Ok(())).is_err());
     assert_eq!(fs::read(file).unwrap(), b"invalid JSON");
+}
+
+#[test]
+fn retired_video_is_not_offered_in_native_catalog() {
+    assert!(builtin_agent(Role::Video).is_none());
+    assert!(builtin_agents()
+        .iter()
+        .all(|agent| agent.role != Role::Video));
+    assert!(builtin_flows().iter().all(|flow| flow.id != Flow::Video));
+    assert!(crate::agent::tools::definitions(Mode::Build)
+        .iter()
+        .all(|tool| !tool["name"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("video_")));
 }

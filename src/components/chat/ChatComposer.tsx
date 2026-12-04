@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Globe, LoaderCircle, MousePointer2, Paperclip, Plus, Send, Sparkles, Square } from "lucide-react";
+import { ArrowUp, Globe, Paperclip, Plus, Send, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/TextInput";
@@ -31,8 +31,6 @@ import { useModelProblemNotice } from "@/hooks/use-provider-references";
 import { libraryError } from "@/core/library";
 import { mergeDrafts, type ChatDraft, type ChatSnapshot, type MessagePart, type QueuedMessage, type TurnOptions } from "@/core/chat";
 import { readComposerHistory } from "@/core/composer-history";
-import { VoiceControls, VoiceSessionPanel } from "@/components/voice/VoiceControls";
-import { stopDictation } from "@/hooks/use-voice";
 import type { WorkflowSnapshot } from "@/core/workflow";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { ConfirmationDialogContent as AlertDialogContent } from "@/components/ConfirmationDialogContent";
@@ -41,7 +39,6 @@ import { ChatBehaviorSettings } from "./ChatBehaviorSettings";
 import { Hint } from "@/components/ui/hint";
 import type { ModelCatalogRefresh } from "@/core/provider-accounts";
 import { defaultReasoning } from "@/core/reasoning";
-import type { ImpeccableLiveController } from "@/hooks/use-impeccable-live";
 
 const SkillInput = lazy(() => import("./SkillInput").then(module => ({ default: module.SkillInput })));
 
@@ -52,8 +49,6 @@ interface ChatComposerProps {
   draftInsertion?: { id: string; text: string };
   onOpenBrowser?: () => void;
   browserBusy?: boolean;
-  designLive?: ImpeccableLiveController;
-  liveUrl?: string;
   onOpenHttp?: () => void;
   httpBusy?: boolean;
   agentModels?: AgentModelsController;
@@ -89,8 +84,6 @@ export function ChatComposer({
   draftInsertion,
   onOpenBrowser,
   browserBusy = false,
-  designLive,
-  liveUrl,
   onOpenHttp,
   httpBusy = false,
   agentModels,
@@ -162,7 +155,7 @@ export function ChatComposer({
   };
   const handleRefine = () => {
     if (refinement.pending() || disabled || compacting || sending || uploading || !draftRef.current.content.trim()) return;
-    void refinement.start(() => stopDictation(draftKey ? `chat:${draftKey}` : undefined), () => draftStore.get(draftScope) ?? draftRef.current);
+    void refinement.start(async () => {}, () => draftStore.get(draftScope) ?? draftRef.current);
   };
   async function addFiles(files: File[]) {
     if (!draftKey || disabled || compacting || refinement.pending() || importing.current || !files.length) return;
@@ -237,9 +230,7 @@ export function ChatComposer({
         : { ...submitted, parts: submitted.parts ? [...submitted.parts] : undefined });
     };
     try {
-      const stopping = stopDictation(draftKey ? `chat:${draftKey}` : undefined);
       setDraft({ content: "" }); cleared = true;
-      await stopping;
       const options: TurnOptions = running && initialOptions ? { ...initialOptions, approvalMode: "yolo" } : { ...choice, mode: "build", ...selectedFlow, approvalMode: "yolo" };
       if (manualValidationAvailable && manualValidation && !githubSelected) options.manualValidation = true;
       else delete options.manualValidation;
@@ -310,7 +301,6 @@ export function ChatComposer({
   const effectiveModel = currentModelDef?.value;
   const effectiveTier = effectiveSelection?.serviceTier;
   const choiceReady = selectionReady && !modelError && !customUnavailable && !chatModels?.saving && !choosingModel && !compacting;
-  const liveOptions: TurnOptions | undefined = choiceReady && currentModelDef ? { ...executionChoice({ executor: executorOf(effectiveSelection), model: currentModelDef.value, reasoning, ...(effectiveSelection?.serviceTier === "priority" ? { serviceTier: "priority" as const } : {}) }), mode: "build", workflow: "designer", approvalMode: "yolo", manualValidation: false } : undefined;
   useEffect(() => {
     if (!choiceReady || !effectiveModel) { onExecutionChoiceChange?.(null); return; }
     const choice = executionChoice({ executor: effectiveExecutor, model: effectiveModel, reasoning, ...(effectiveTier === "priority" ? { serviceTier: "priority" } : {}) });
@@ -382,7 +372,6 @@ export function ChatComposer({
       <Suspense fallback={<ComposerSkeleton />}><SkillInput ref={input} draft={draft} onChange={setDraft} prediction={prediction.text} onDismissPrediction={prediction.dismiss} onAcceptPrediction={() => { if (prediction.text) { const parts = draftRef.current.parts?.filter(part => part.type === "attachment"); setDraft(parts?.length ? { content: prediction.text, parts: [{ type: "text", text: prediction.text }, ...parts] } : { content: prediction.text }); prediction.dismiss(); requestAnimationFrame(() => input.current?.focus()); } }} actions={<Hint content={refining ? "Cancelar refinamento" : "Refinar prompt"}><Button type="button" variant="ghost" size="icon" aria-label={refining ? "Cancelar refinamento" : "Refinar prompt"} aria-busy={refining} disabled={!refining && (!text.trim() || disabled || compacting || sending || uploading)} className="size-7 cursor-pointer rounded-lg text-muted-foreground hover:text-primary" onClick={() => { if (refining) refinement.cancel(); else void handleRefine(); }}>{refining ? <Square aria-hidden="true" className="size-3.5 fill-current" /> : <Sparkles aria-hidden="true" className="size-4" />}</Button></Hint>} loading={refining ? <PromptRefinementStatus /> : undefined} loadHistory={draftKey ? before => readComposerHistory(draftKey, historySnapshot, before) : undefined} onFiles={files => { void addFiles(files); }} attachments={(attachments.length > 0 || uploading) && <div className="flex flex-wrap gap-1 px-5 pt-4" aria-label="Anexos da mensagem">{attachments.map(part => <AttachmentPreview key={part.attachment.id} attachment={part.attachment} disabled={disabled || compacting || sending || refining} onRemove={() => { const current = draftRef.current; setDraft({ ...current, parts: current.parts?.filter(item => item.type !== "attachment" || item.attachment.id !== part.attachment.id) }); }} />)}{uploading && <Skeleton className="mb-2 size-20 rounded-lg" role="status" aria-label="Preparando anexos" />}</div>} onSend={() => { void handleSend(); }} disabled={disabled || compacting || refining} compacting={compacting} working={running || compacting}>
 
         <div className="flex w-full min-w-0 flex-col">
-        {draftKey && <div className="px-4"><VoiceSessionPanel target={`chat:${draftKey}`} /></div>}
         {compacting && <p role="status" aria-label="Estado da execução" className="flex items-center gap-2 px-4 pb-2 text-xs text-muted-foreground"><span aria-hidden="true" className="size-1.5 rounded-full bg-onedark-blue" />Organizando contexto</p>}
         <div className="composer-controls flex w-full items-center justify-between gap-1 px-3 pb-3 pt-1">
           <DropdownMenu>
@@ -404,11 +393,7 @@ export function ChatComposer({
           <Input ref={fileInput} type="file" multiple className="hidden" aria-label="Selecionar anexos" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,.pdf,.docx,.odt,.txt,.md,.csv,.json,.xml,.yaml,.yml,.log,.ts,.tsx,.js,.css,.html,.rs,.py" onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void addFiles(files); }} />
 
           {/* Canto inferior direito: seletor de modo/agente, seletor de modelo e botão redondo de envio */}
-          {draftKey && <VoiceControls target={`chat:${draftKey}`} disabled={disabled || compacting || sending || refining || !selectionReady} onDictation={text => { setDraft(mergeDrafts(draftRef.current, { content: text })); input.current?.focus(); }} />}
           {computerControl}
-          {designLive && <Hint content={designLive.active ? "Desligar Impeccable Live" : "Editar o projeto visualmente com Impeccable Live"}><Button type="button" variant="ghost" size="icon" aria-label={designLive.active ? "Desligar Impeccable Live" : "Ativar Impeccable Live"} aria-pressed={designLive.active} disabled={!designLive.loaded || designLive.busy || (!designLive.active && (disabled || sending || !liveOptions))} className={`size-7.5 cursor-pointer rounded-full ${designLive.active ? "bg-onedark-purple/15 text-onedark-purple" : "text-muted-foreground hover:text-onedark-purple"}`} onClick={() => {
-            if (liveOptions || designLive.active) void designLive.toggle(liveOptions, liveUrl);
-          }}>{designLive.busy ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <MousePointer2 className="size-3.5" />}</Button></Hint>}
           <div className="composer-options flex flex-1 items-center gap-0.5">
             <ChatBehaviorSettings projectless={projectless} manualAvailable={!projectless && manualValidationAvailable} manualValidation={manualValidation} onManualChange={setManualValidation} publication={githubSelected || projectless ? null : automaticPublication} onPublicationChange={setAutomaticPublication} disabled={running || sending || compacting} githubSelected={githubSelected} />
             <FlowPicker projectless={projectless} customFlows={catalog.data?.flows} customAgents={catalog.data?.agents} builtinAgents={catalog.data?.builtinAgents} value={workflow} onChange={chooseWorkflow} disabled={running || sending || compacting || companion} />

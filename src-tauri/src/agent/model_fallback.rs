@@ -13,12 +13,38 @@ pub(super) fn boundary(item: &Value) -> bool {
 }
 
 fn eligible(turn: &StoredTurn, choice: &ModelChoice, error: &AgentError, cancelled: bool) -> bool {
-    !cancelled
-        && error.code == "provider_retry_exhausted"
-        && !used(turn)
+    !cancelled && allows_switch(error) && different_choice(turn, choice)
+}
+
+fn allows_switch(error: &AgentError) -> bool {
+    matches!(
+        error.code.as_str(),
+        "provider_retry_exhausted" | "provider_quota"
+    )
+}
+
+fn different_choice(turn: &StoredTurn, choice: &ModelChoice) -> bool {
+    !used(turn)
         && (turn.turn.options.executor != choice.executor
             || turn.turn.options.account != choice.account
             || turn.turn.options.model != choice.model)
+}
+
+pub(super) fn available(
+    session: &Session,
+    execution: Option<&workflow::Execution>,
+) -> Result<bool, AgentError> {
+    let Some(execution) = execution else {
+        return Ok(false);
+    };
+    let Some(choice) = execution.secondary_model()? else {
+        return Ok(false);
+    };
+    let data = session.data.lock().map_err(|_| AgentError::internal())?;
+    Ok(data
+        .turns
+        .last()
+        .is_some_and(|turn| different_choice(turn, &choice)))
 }
 
 pub(super) async fn recover(
@@ -27,7 +53,7 @@ pub(super) async fn recover(
     execution: Option<&workflow::Execution>,
     error: &AgentError,
 ) -> Result<bool, AgentError> {
-    if error.code != "provider_retry_exhausted" || *signal.borrow() {
+    if !allows_switch(error) || *signal.borrow() {
         return Ok(false);
     }
     let Some(execution) = execution else {
@@ -57,16 +83,24 @@ pub(super) async fn recover(
     {
         return Ok(false);
     }
-    session.update_async(|data| switch(data, &choice)).await?;
+    let quota = error.code == "provider_quota";
+    session
+        .update_async(|data| switch(data, &choice, quota))
+        .await?;
     execution.set_effective_model(&choice)?;
     Ok(true)
 }
 
-fn switch(data: &mut SessionData, choice: &ModelChoice) {
+fn switch(data: &mut SessionData, choice: &ModelChoice, quota: bool) {
     let current = data.turns.last_mut().expect("active turn");
     let previous = &current.turn.options;
+    let reason = if quota {
+        "atingiu o limite de uso informado pelo provedor"
+    } else {
+        "ficou indisponível durante a recuperação"
+    };
     let notice = format!(
-        "O modelo {} esgotou as tentativas de recuperação. Continuando com o modelo secundário {} e preservando o progresso desta tarefa.",
+        "O modelo {} {reason}. Continuando com o modelo secundário {} e preservando o progresso desta tarefa.",
         previous.model, choice.model,
     );
     let source = ModelChoice {
@@ -83,7 +117,7 @@ fn switch(data: &mut SessionData, choice: &ModelChoice) {
             "from": source,
             "to": choice,
         },
-        "content":"The primary provider exhausted its retries. Continue the same task using the confirmed conversation and tool receipts. Do not repeat completed actions. Verify uncertain effects before retrying them.",
+        "content":"The primary provider could not continue due to a connection or usage-limit failure. Continue the same task using the confirmed conversation and tool receipts. Do not repeat completed actions. Verify uncertain effects before retrying them.",
     }));
     choice.apply(&mut current.turn.options);
     current.turn.context_window = None;
@@ -171,6 +205,9 @@ mod tests {
             "storage",
             "context_overflow",
             "provider_refusal",
+            "provider_blocked",
+            "provider_auth",
+            "provider_output_limit",
             "permission_denied",
             "provider_transport",
         ] {
@@ -184,10 +221,16 @@ mod tests {
                 "{code}"
             );
         }
+        assert!(eligible(
+            &before,
+            &secondary(),
+            &AgentError::new("provider_quota", "Confirmed usage limit"),
+            false,
+        ));
         assert!(!eligible(&before, &secondary(), &exhausted, true));
         assert!(eligible(&before, &secondary(), &exhausted, false));
         session
-            .update_async(|data| switch(data, &secondary()))
+            .update_async(|data| switch(data, &secondary(), false))
             .await
             .unwrap();
         let (persisted, _) = journal::read_only(&session.journal).unwrap();
@@ -265,7 +308,7 @@ mod tests {
         let mut fallback = secondary();
         fallback.service_tier = Some(workflow::settings::ServiceTier::Priority);
         session
-            .update(true, |data| switch(data, &fallback))
+            .update(true, |data| switch(data, &fallback, false))
             .unwrap();
         let (persisted, _) = journal::read_only(&session.journal).unwrap();
         assert_eq!(

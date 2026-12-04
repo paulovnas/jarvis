@@ -908,7 +908,11 @@ async fn receive(
                 super::request_id(&response),
             ));
         }
-        return Err(super::http_failure(&response, upstream_code.as_deref()));
+        return Err(super::http_error_metadata(
+            super::failure(response.status().as_u16()),
+            &response,
+            upstream_code.as_deref(),
+        ));
     }
     let mut parser = Sse::default();
     let mut output = Output::default();

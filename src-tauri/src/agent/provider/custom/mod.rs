@@ -1,8 +1,6 @@
 use super::{
-    cancelled, context_overflow, go_policy_error, http_failure, overflow_error, protocol_error,
-    request_id, request_parameter, upstream_code, with_provider_metadata, with_request_parameter,
-    AgentError, CodexCredential, Delta, ModelCapabilities, Response, Sse, TurnOptions, Usage,
-    MAX_STREAM,
+    blocked_error, cancelled, http_failure, output_limit_error, protocol_error, AgentError,
+    CodexCredential, Delta, ModelCapabilities, Response, Sse, TurnOptions, Usage, MAX_STREAM,
 };
 use crate::openai_codex::custom::{AuthMode, Config, Model, Protocol};
 use serde_json::{json, Value};
@@ -358,58 +356,7 @@ async fn receive(
         response = request.send() => response.map_err(|error| super::connection_error(error, "Não foi possível conectar ao endpoint Custom. Confira a URL e sua conexão."))?,
     };
     if !response.status().is_success() {
-        let status = response.status().as_u16();
-        let endpoint = response.url().clone();
-        let read = async {
-            let mut bytes = vec![];
-            while let Ok(Some(chunk)) = response.chunk().await {
-                if bytes.len() + chunk.len() > 64 * 1024 {
-                    break;
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            let value = serde_json::from_slice::<Value>(&bytes).ok();
-            (
-                value.as_ref().is_some_and(context_overflow),
-                value.as_ref().and_then(upstream_code),
-                value.as_ref().and_then(request_parameter),
-                value
-                    .as_ref()
-                    .and_then(|value| go_policy_error(&endpoint, value)),
-            )
-        };
-        let (overflow, upstream_code, parameter, region_error) = tokio::select! {
-            _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
-            value = tokio::time::timeout(Duration::from_secs(5), read) => value.unwrap_or((false, None, None, None)),
-        };
-        if overflow {
-            return Err(with_provider_metadata(
-                overflow_error(),
-                Some(status),
-                upstream_code.as_deref(),
-                request_id(&response),
-            ));
-        }
-        if matches!(status, 401 | 403) {
-            return Err(with_provider_metadata(
-                AgentError::new("provider_auth", "O endpoint recusou o acesso. Verifique a chave e o tipo de autenticação do provedor Custom."),
-                Some(status),
-                upstream_code.as_deref(),
-                request_id(&response),
-            ));
-        }
-        if let Some(error) = region_error.filter(|_| status == 400) {
-            return Err(with_provider_metadata(
-                error,
-                Some(status),
-                upstream_code.as_deref(),
-                request_id(&response),
-            ));
-        }
-        return Err(with_request_parameter(
-            http_failure(&response, upstream_code.as_deref()),
-            parameter.as_deref(),
-        ));
+        return Err(http_failure(&mut response, &mut signal, true).await);
     }
     let mut parser = Sse::default();
     let mut completions = completions::Stream::default();
@@ -451,8 +398,13 @@ async fn receive(
                 return Err(super::with_response_request_id(failed(&event), &response));
             }
             if protocol == Protocol::OpenaiCompletions {
-                completions.event(&event, &mut on_delta)?;
-            } else if messages.event(&event, &mut on_delta)? {
+                completions
+                    .event(&event, &mut on_delta)
+                    .map_err(|error| super::with_response_request_id(error, &response))?;
+            } else if messages
+                .event(&event, &mut on_delta)
+                .map_err(|error| super::with_response_request_id(error, &response))?
+            {
                 return messages.finish(scope);
             }
         }

@@ -129,6 +129,14 @@ impl Stream {
                 if self.stop.is_some() {
                     return Err(protocol_error());
                 }
+                if reason == "length" {
+                    return Err(output_limit_error());
+                }
+                if reason == "content_filter" {
+                    return Err(blocked_error(
+                        "O provedor interrompeu a resposta pelo filtro de conteúdo.",
+                    ));
+                }
                 if !matches!(reason, "stop" | "tool_calls") {
                     return Err(AgentError::new("provider_incomplete", "A resposta foi interrompida pelo provedor. Revise o limite de saída do modelo."));
                 }

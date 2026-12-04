@@ -14,6 +14,8 @@ it("identifies the bundled interactive browser without separate installation act
   expect(screen.getByText("CEF 151.8.1")).toBeVisible();
   expect(screen.getByText("Incluído")).toBeVisible();
   expect(screen.getByText("Disponível")).toBeVisible();
+  expect(screen.getByText("Navegação nas abas do chat.")).toBeVisible();
+  expect(screen.queryByText(/Impeccable Live/)).not.toBeInTheDocument();
   expect(screen.getByText("O Chromium acompanha o Jarvis e é atualizado com o aplicativo.")).toBeVisible();
   for (const action of ["Instalar", "Reparar", "Reinstalar", "Atualizar"]) expect(screen.queryByRole("button", { name: new RegExp(action) })).not.toBeInTheDocument();
   expect(screen.queryByRole("list", { name: "Verificações do Chromium" })).not.toBeInTheDocument();

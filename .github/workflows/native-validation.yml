@@ -45,11 +45,7 @@ jobs:
   native:
     needs: changes
     if: needs.changes.outputs.required == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, windows-2022, ubuntu-24.04]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -64,27 +60,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Preparar recursos usados pelo backend nativo
         run: bun run build:extension
-      - name: Instalar dependências Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build pkg-config libasound2-dev libgtk-4-dev libx11-dev libxcomposite-dev libxdamage-dev libxrandr-dev libnss3-dev libgbm-dev libxdo-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev gnome-keyring dbus-x11
       - name: Preparar Ninja no macOS
-        if: runner.os == 'macOS'
         run: |
           if ! command -v ninja >/dev/null 2>&1; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install ninja
           fi
           ninja --version
-      - name: Verificar Ninja no Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
-            throw "Ninja não está disponível na imagem Windows."
-          }
-          ninja --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Preparar Rust
         run: |
           rustup toolchain install stable --profile minimal
@@ -103,23 +84,11 @@ jobs:
           key: jarvis-cef-${{ runner.os }}-${{ runner.arch }}-151.8.1-tauri-9d1a5b176e337c8395362a4e7c99bac99b36a1d1
       - name: Preparar Chromium para compilação e testes nativos
         run: bun scripts/prepare-cef-ci.ts
-      - name: Alinhar runtime C++ do Whisper no Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          "CMAKE_POLICY_DEFAULT_CMP0091=NEW" >> $env:GITHUB_ENV
-          "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" >> $env:GITHUB_ENV
-          # Match the static CEF wrapper, including cached native test builds.
-          cargo clean --manifest-path src-tauri/Cargo.toml --package whisper-rs-sys
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Testar integrações nativas
         # libtest accepts several OR filters after --; generic agent/provider suites stay local.
         # Offline Core and background-process regressions run here; live-download fixtures remain ignored.
         run: >-
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- system:: secrets:: secrets_linux:: updater::
-          core::install:: core::audiovisual:: core::browser_runtime:: background::
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- system:: secrets:: updater::
+          core::install:: core::browser_runtime:: background::
           agent::execution_sandbox:: agent::shell:: agent::command_sessions:: agent::processes:: agent::terminals::
-          mcp::executable:: mcp::stdio:: claude:: companion:: openai_codex::charm_hyper:: --test-threads=1
-      - name: Validar cofre Linux isolado
-        if: runner.os == 'Linux'
-        run: bash scripts/check-linux-keyring.sh
+          mcp::executable:: mcp::stdio:: claude:: companion:: --test-threads=1

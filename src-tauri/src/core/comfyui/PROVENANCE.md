@@ -10,9 +10,8 @@ Jarvis adapters for alpha preservation and local background removal.
   Source archive SHA256: `a5ccb341db71f1af757a18468b7bab1f823689cbc1fd242c211e22f07557c1a2`.
   GPL-3.0-or-later; the entire upstream source and LICENSE accompany the private runtime.
   This compatibility pin supports Torch 2.2.2 on Intel Macs.
-- Python 3.11.16: Astral python-build-standalone 20260929, platform checksums
-  shared with the Audiovisual installer. Each component has independent Python
-  and site-packages. Only immutable download/wheel caches may be shared.
+- Python 3.11.16 comes from Astral python-build-standalone 20260929. ComfyUI
+  installs its own Python environment with pinned platform checksums.
 - Background removal: ONNX Runtime 1.20.1 (MIT),
   U2-Net `u2netp.onnx`, Apache-2.0.
   https://github.com/xuebinqin/U-2-Net

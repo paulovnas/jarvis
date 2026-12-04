@@ -90,7 +90,7 @@ describe("model catalog refresh", () => {
     const refreshed = { ...account, showFiveHourUsage: true, showWeeklyUsage: false };
     expect(mergeModelCatalogRefresh([configured], [refreshed]).accounts[0]).toMatchObject({ showFiveHourUsage: false, showWeeklyUsage: true });
   });
-  it.each(["opencode-go", "charm-hyper"])("refreshes %s catalogs and retains their per-model visibility settings", providerKind => {
+  it.each(["opencode-go"])("refreshes %s catalogs and retains their per-model visibility settings", providerKind => {
     const go = { ...account, alias: `${providerKind}-pessoal`, providerKind, disabledModels: ["compact"] };
     const model = { id: "glm", name: "GLM", reasoningLevels: [], defaultReasoningLevel: null };
     const result = mergeModelCatalogRefresh([go], [{ ...go, models: [model] }]);

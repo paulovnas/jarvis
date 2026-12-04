@@ -482,6 +482,65 @@ async fn http_request(socket: &mut TcpStream) -> Value {
 }
 
 #[tokio::test]
+async fn early_websocket_overload_uses_the_http_retry_budget_and_retains_full_input() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let mut socket = accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        let ws_request: Value =
+            serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap())
+                .unwrap();
+        let failure = json!({
+            "type": "error", "status_code": 503,
+            "error": {"code":"server_is_overloaded","headers":{"Retry-After-Ms":"2500"}},
+        });
+        let sent = std::time::Instant::now();
+        socket
+            .send(Message::Text(failure.to_string().into()))
+            .await
+            .unwrap();
+        let (mut http, _) = listener.accept().await.unwrap();
+        assert!(sent.elapsed() >= Duration::from_millis(2400));
+        let request = http_request(&mut http).await;
+        let sse = format!("data: {}\n\n", done("http-after-overload"));
+        http.write_all(format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}",
+            sse.len(),
+        ).as_bytes()).await.unwrap();
+        (ws_request, request)
+    });
+    let fixture = tests::Fixture::new();
+    let session = tests::session(&fixture);
+    let (credential, model) = credential(port);
+    let options = options(&model);
+    session
+        .reserve("Preserve the task".into(), options.clone())
+        .unwrap();
+    let turn = turn(&session, credential, &model);
+    let (_cancel, signal) = watch::channel(false);
+    let mut retry = None;
+    let output = tokio::time::timeout(
+        Duration::from_secs(8),
+        turn.stream(&step(&session, &turn, &options), signal, |delta| {
+            if let Delta::Retry(Some(status)) = delta {
+                retry = Some(status);
+            }
+            Ok(())
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(output.text, "OK");
+    assert_eq!(retry.unwrap().attempt, 1);
+    let (ws_request, http_request) = server.await.unwrap();
+    assert_eq!(ws_request["input"], http_request["input"]);
+    assert!(http_request.get("previous_response_id").is_none());
+}
+
+#[tokio::test]
 async fn websocket_fallback_reuses_http_across_turns_with_authoritative_full_input() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

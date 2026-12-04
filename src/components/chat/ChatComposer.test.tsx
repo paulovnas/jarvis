@@ -53,50 +53,6 @@ describe("ChatComposer model reasoning", () => {
     expect(screen.getByRole("textbox", { name: "Mensagem" })).toHaveTextContent("Rascunho preservado");
     expect(props.onSendMessage).not.toHaveBeenCalled();
   });
-  it("toggles Live next to dictation with the selected model without submitting or clearing the draft", async () => {
-    const user = userEvent.setup();
-    const toggle = vi.fn();
-    const send = vi.fn();
-    const live = { status: { conversationId: "c1", state: "off" as const, url: null, tabId: null, error: null, setupNeeded: null, phase: "idle" as const, actionId: null, tasks: [] }, active: false, loaded: true, busy: false, toggle, resume: vi.fn(), editTask: vi.fn(), removeTask: vi.fn(), resumeTask: vi.fn(), cancelAction: vi.fn() };
-    const fastModels = models.map(group => ({ ...group, providerKind: "openai-codex", models: group.models.map(model => ({ ...model, supportsFast: true })) }));
-    const props = { draftKey: "c1", modelGroups: fastModels, onSendMessage: send, initialOptions: { ...chatOptions, account: "pessoal", model: "compact", reasoning: "xhigh", serviceTier: "priority" as const } };
-    const view = await renderComposer(<ChatComposer {...props} designLive={live} liveUrl="http://localhost:5173/" />);
-    const field = screen.getByRole("textbox", { name: "Mensagem" });
-    await user.type(field, "Meu rascunho");
-    await user.click(screen.getByRole("button", { name: "Ativar Impeccable Live" }));
-    expect(toggle).toHaveBeenCalledWith({ executor: "jarvis", account: "pessoal", model: "compact", reasoning: "xhigh", serviceTier: "priority", mode: "build", workflow: "designer", approvalMode: "yolo", manualValidation: false }, "http://localhost:5173/");
-    expect(send).not.toHaveBeenCalled();
-    expect(field).toHaveTextContent("Meu rascunho");
-    view.rerender(<ChatComposer {...props} modelGroups={[]} designLive={{ ...live, active: true, status: { ...live.status, state: "ready" } }} />);
-    const stop = screen.getByRole("button", { name: "Desligar Impeccable Live" });
-    expect(stop).toHaveAttribute("aria-pressed", "true");
-    expect(stop).toBeEnabled();
-    await user.click(stop);
-    expect(toggle).toHaveBeenLastCalledWith(undefined, undefined);
-  });
-  it("keeps only the Live toggle in the composer and preserves the draft when switching models", async () => {
-    const user = userEvent.setup();
-    const resume = vi.fn();
-    const toggle = vi.fn();
-    const send = vi.fn();
-    const live = { status: { conversationId: "c1", state: "setup" as const, phase: "blocked" as const, actionId: "event-1", url: "http://localhost:3001/public/apresentacao", tabId: "page-1", error: "A conexão Live foi interrompida.", setupNeeded: { error: "event_failed" }, tasks: [] }, active: true, loaded: true, busy: false, toggle, resume, editTask: vi.fn(), removeTask: vi.fn(), resumeTask: vi.fn(), cancelAction: vi.fn() };
-    const chatModels = { data: { "standard/builder": { account: "pessoal", model: "compact", reasoning: "xhigh" } }, error: null, saving: false, save: vi.fn(), refresh: vi.fn() };
-    const props = { draftKey: "c1", modelGroups: models, onSendMessage: send, chatModels, designLive: live, liveUrl: "http://localhost:3001/public/apresentacao" };
-    const view = await renderComposer(<ChatComposer {...props} />);
-    const field = screen.getByRole("textbox", { name: "Mensagem" });
-    await user.type(field, "Preserve meu rascunho");
-    expect(screen.queryByRole("status", { name: "Estado do Impeccable Live" })).not.toBeInTheDocument();
-    expect(resume).not.toHaveBeenCalled();
-    view.rerender(<ChatComposer {...props} chatModels={{ ...chatModels, data: { "standard/builder": { account: "pessoal", model: "flexible", reasoning: "high" } } }} />);
-    expect(screen.queryByRole("button", { name: "Retomar Live" })).not.toBeInTheDocument();
-    expect(resume).not.toHaveBeenCalled();
-    expect(field).toHaveTextContent("Preserve meu rascunho");
-    expect(send).not.toHaveBeenCalled();
-    expect(toggle).not.toHaveBeenCalled();
-    view.rerender(<ChatComposer {...props} modelGroups={[]} />);
-    expect(screen.queryByRole("button", { name: "Retomar Live" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Desligar Impeccable Live" })).toBeEnabled();
-  });
   it("recalls full sent text from this chat and lets the user edit and resend it", async () => {
     const user = userEvent.setup();
     const send = vi.fn().mockResolvedValue(true);
@@ -104,6 +60,7 @@ describe("ChatComposer model reasoning", () => {
     const snapshot = { ...emptyChat(), turns: [{ ...savedTurn(), user: fullText }] };
     await renderComposer(<ChatComposer draftKey="c1" historySnapshot={snapshot} modelGroups={models} onSendMessage={send} />);
     const field = screen.getByRole("textbox", { name: "Mensagem" });
+    expect(screen.queryByRole("button", { name: /ditar|microfone|impeccable live/i })).not.toBeInTheDocument();
     await user.click(field);
     await user.keyboard("{ArrowUp}");
     await waitFor(() => expect(field.textContent).toBe(fullText.replace("\n", "")));
@@ -242,20 +199,11 @@ describe("ChatComposer model reasoning", () => {
     expect(saveChat).toHaveBeenCalledWith("designer/designer", { executor: "jarvis", account: "pessoal", model: "compact", reasoning: "xhigh" });
     expect(save).not.toHaveBeenCalled();
   });
-  it("selects Video with its own model and preserves its secondary when changing the primary", async () => {
-    const user = userEvent.setup(); const send = vi.fn().mockResolvedValue(true); const save = vi.fn(); const saveChat = vi.fn().mockResolvedValue(true);
-    const fallback = { account: "pessoal", model: "plain", reasoning: null };
-    await renderComposer(<ChatComposer modelGroups={models} onSendMessage={send} agentModels={{ data: { "video/video": { account: "pessoal", model: "flexible", reasoning: "high", fallback } }, error: null, saving: false, save, refresh: vi.fn() }} chatModels={{ data: {}, error: null, saving: false, save: saveChat, refresh: vi.fn() }} />);
+  it("does not offer the retired Video workflow", async () => {
+    const user = userEvent.setup();
+    await renderComposer(<ChatComposer modelGroups={models} onSendMessage={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Selecionar fluxo" }));
-    await user.click(await screen.findByRole("option", { name: "Vídeo" }));
-    expect(screen.getByRole("button", { name: "Selecionar modelo de IA" })).toHaveTextContent("Flexible · Alto");
-    await user.type(screen.getByRole("textbox"), "Crie um vídeo de abertura{Enter}");
-    expect(send).toHaveBeenCalledWith("Crie um vídeo de abertura", expect.objectContaining({ workflow: "video", model: "flexible", reasoning: "high" }));
-    expect(send.mock.calls[0][1]).not.toHaveProperty("manualValidation");
-    const reasoning = await openModel(user, /Compact/);
-    await user.click(within(reasoning).getByRole("menuitem", { name: "Extra alto" }));
-    expect(saveChat).toHaveBeenCalledWith("video/video", { executor: "jarvis", account: "pessoal", model: "compact", reasoning: "xhigh", fallback });
-    expect(save).not.toHaveBeenCalled();
+    expect(screen.queryByRole("option", { name: "Vídeo" })).not.toBeInTheDocument();
   });
   it("offers final manual validation only for coordinated flows and sends the enabled choice", async () => {
     const user = userEvent.setup(); const send = vi.fn().mockResolvedValue(true);

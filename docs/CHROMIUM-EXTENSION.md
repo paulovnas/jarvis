@@ -2,7 +2,7 @@
 
 Jarvis includes Chromium Embedded Framework (CEF) in the application bundle. Its runtime and helper processes update with Jarvis; they are not a separately installed Core component. The application requires macOS 13 or later on Apple Silicon, matching the embedded Chromium framework. Windows users do not need WebView2 or a separately installed Chrome browser.
 
-New browser tabs open inside the chat. Their session is separate from the user's personal browser, and Impeccable Live runs only in the integrated tab. Connecting an external extension does not redirect navigation or add Live controls to external pages. **Configurações → Navegador** has no global browser-mode selector; its browser selection applies only to extension installation.
+New browser tabs open inside the chat. Their session is separate from the user's personal browser. Connecting an external extension does not redirect navigation. **Configurações → Navegador** has no global browser-mode selector; its browser selection applies only to extension installation.
 
 ## Install the optional external extension
 
@@ -21,7 +21,7 @@ Keep the browser open for automatic reconnection. One browser profile can be pai
 
 Choose an external tab for the chat or explicitly ask the agent to inspect it. Discovery lists available tabs without adopting them; attachment binds the chosen tab to one conversation. The connection provides page snapshots, screenshots, console messages, network summaries and scoped DevTools where supported. Console and network capture starts at attachment and is not retroactive.
 
-External inspection does not replace integrated navigation. To edit a page with Impeccable Live, open it in the integrated chat browser and enable Live there.
+External inspection does not replace integrated navigation.
 
 ## Check the bundled runtime
 

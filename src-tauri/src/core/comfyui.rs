@@ -1,6 +1,6 @@
 //! Managed, offline, CPU-only ComfyUI graphs. Each operation has one cancellable
 //! private process and a host-owned staging directory, never an HTTP server.
-use super::{audiovisual, error, install, installed, ComponentId, CoreError, DownloadProgress};
+use super::{error, install, installed, python_runtime, ComponentId, CoreError, DownloadProgress};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -30,7 +30,7 @@ struct Metadata {
 fn metadata() -> Metadata {
     Metadata {
         version: VERSION.into(),
-        python: audiovisual::PYTHON_VERSION.into(),
+        python: python_runtime::PYTHON_VERSION.into(),
         comfyui: COMFY_VERSION.into(),
         revision: REVISION.into(),
         model: MODEL_SHA256.into(),
@@ -49,7 +49,7 @@ pub(crate) fn runtime(home: &Path) -> Result<Runtime, CoreError> {
 pub(super) fn python_path(package: &Path) -> PathBuf {
     // Only the platform path/install helpers are shared with audio, never its
     // installation record, inference environment, packages or generation path.
-    audiovisual::python_path(package)
+    python_runtime::python_path(package)
 }
 impl Runtime {
     fn at(package: &Path) -> Self {
@@ -138,7 +138,7 @@ pub(super) fn validate(package: &Path, version: &str) -> Result<(), CoreError> {
         .map_err(|_| error("Registro ComfyUI inválido."))?;
     if version != VERSION
         || record.version != VERSION
-        || record.python != audiovisual::PYTHON_VERSION
+        || record.python != python_runtime::PYTHON_VERSION
         || record.comfyui != COMFY_VERSION
         || record.revision != REVISION
         || record.model != MODEL_SHA256
@@ -167,7 +167,7 @@ pub(super) fn validate(package: &Path, version: &str) -> Result<(), CoreError> {
 }
 pub(super) async fn verify(package: &Path, version: &str) -> Result<(), CoreError> {
     validate(package, version)?;
-    if !audiovisual::matches_file(&package.join(MODEL), MODEL_SIZE, MODEL_SHA256).await? {
+    if !python_runtime::matches_file(&package.join(MODEL), MODEL_SIZE, MODEL_SHA256).await? {
         return Err(error(
             "Checksum do modelo de imagem divergente. Repare ComfyUI no Core.",
         ));
@@ -193,8 +193,8 @@ async fn cached_download(
     progress: &(impl Fn(DownloadProgress) + Sync),
 ) -> Result<PathBuf, CoreError> {
     let target = cache.join(digest);
-    if !audiovisual::matches_file(&target, size, digest).await? {
-        audiovisual::download_checked(client, url, digest, Some(size), size, &target, progress)
+    if !python_runtime::matches_file(&target, size, digest).await? {
+        python_runtime::download_checked(client, url, digest, Some(size), size, &target, progress)
             .await?;
     }
     Ok(target)
@@ -206,7 +206,7 @@ pub(super) async fn install(
     stage: &(impl Fn(&str) + Sync),
     progress: &(impl Fn(DownloadProgress) + Sync),
 ) -> Result<Vec<String>, CoreError> {
-    audiovisual::check_platform().await?;
+    python_runtime::check_platform().await?;
     let client = reqwest::Client::builder()
         .user_agent("Jarvis-ComfyUI/1.0")
         .connect_timeout(Duration::from_secs(8))
@@ -215,21 +215,21 @@ pub(super) async fn install(
         .map_err(|_| error("Não foi possível iniciar o download de imagem."))?;
     let cache = super::root(home).join("cache/comfyui");
     fs::create_dir_all(&cache)?;
-    let (platform, digest) = audiovisual::python_asset().map_err(|_| {
+    let (platform, digest) = python_runtime::python_asset().map_err(|_| {
         error("ComfyUI gerenciado requer macOS Intel/Apple Silicon, Windows x64 ou Linux x64.")
     })?;
     let archive = destination.join("python.tar.gz");
     let name = format!(
         "cpython-{}+{}-{platform}-install_only.tar.gz",
-        audiovisual::PYTHON_VERSION,
-        audiovisual::PYTHON_RELEASE
+        python_runtime::PYTHON_VERSION,
+        python_runtime::PYTHON_RELEASE
     );
     stage("Preparando Python privado de imagem");
-    audiovisual::download_checked(
+    python_runtime::download_checked(
         &client,
         &format!(
             "https://github.com/astral-sh/python-build-standalone/releases/download/{}/{name}",
-            audiovisual::PYTHON_RELEASE
+            python_runtime::PYTHON_RELEASE
         ),
         digest,
         None,
@@ -327,6 +327,11 @@ pub(super) async fn install(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    pub(crate) async fn install_smoke_component(home: &std::path::Path, id: super::ComponentId) {
+        super::install::install(home, id, |stage| eprintln!("{}: {stage}", id.key()), |_| {})
+            .await
+            .unwrap();
+    }
     use super::*;
     pub(crate) fn fixture(package: &Path) {
         fs::create_dir_all(package).unwrap();

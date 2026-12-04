@@ -13,7 +13,7 @@ export function BrowserRuntimeRow({ runtime }: { runtime: BrowserRuntime }) {
       <Globe aria-hidden="true" className="size-4 shrink-0 text-primary" />
       <div className="min-w-0 flex-1 basis-48">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><h3 className="text-sm font-medium">Navegador Chromium</h3><Badge variant="outline" className="text-[10px]">Incluído</Badge><span className="font-mono text-[10px] text-muted-foreground">CEF {runtime.version}</span></div>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">Navegação nas abas do chat e edição visual com Impeccable Live.</p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">Navegação nas abas do chat.</p>
         <p className="text-xs leading-5 text-muted-foreground">O Chromium acompanha o Jarvis e é atualizado com o aplicativo.</p>
       </div>
       <div className="ml-auto flex items-center gap-2">

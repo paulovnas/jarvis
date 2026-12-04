@@ -32,6 +32,15 @@ pub enum Role {
 }
 
 impl Flow {
+    pub(super) fn require_available(self) -> Result<(), AgentError> {
+        if self == Self::Video {
+            return Err(invalid(
+                "O fluxo de vídeo não está mais disponível. Escolha outro fluxo.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::agent) fn id(self) -> &'static str {
         match self {
             Self::Standard => "standard",
@@ -143,12 +152,7 @@ impl Role {
     pub(super) fn writes(self) -> bool {
         matches!(
             self,
-            Self::Builder
-                | Self::Designer
-                | Self::Video
-                | Self::ImageGenerator
-                | Self::Writer
-                | Self::Github
+            Self::Builder | Self::Designer | Self::ImageGenerator | Self::Writer | Self::Github
         )
     }
     pub(in crate::agent) fn label(self) -> &'static str {
@@ -168,18 +172,21 @@ impl Role {
     }
     pub(super) fn spawns(self, flow: Flow, role: Self) -> bool {
         if role == Self::ImageGenerator {
-            return self != Self::ImageGenerator;
+            return !matches!(self, Self::ImageGenerator | Self::Video);
         }
         flow.delegations().contains(&(self, role))
     }
     pub(super) fn allows(self, flow: Flow, tool: &str, broad: bool) -> bool {
+        if self == Self::Video || tool.starts_with("video_") {
+            return false;
+        }
         if super::catalog::permissions::required(tool)
             && (tool.starts_with("computer_") || tool.starts_with("browser_"))
         {
             return true;
         }
         if crate::agent::computer::mutating(tool) {
-            return broad && matches!(self, Self::Builder | Self::Designer | Self::Video);
+            return broad && matches!(self, Self::Builder | Self::Designer);
         }
         if tool == "jarvis_propose_project_instructions" {
             return broad
@@ -192,7 +199,6 @@ impl Role {
                     self,
                     Self::Builder
                         | Self::Designer
-                        | Self::Video
                         | Self::Github
                         | Self::Orchestrator
                         | Self::Custom
@@ -232,7 +238,7 @@ impl Role {
                 || tool == crate::agent::knowledge::TOOL;
         }
         if tool.starts_with("graft_") {
-            return self != Self::Video;
+            return true;
         }
         if tool == "generate_image" {
             return true;
@@ -240,23 +246,14 @@ impl Role {
         if tool == crate::agent::progress::TOOL_NAME
             || tool == crate::agent::knowledge::TOOL
             || tool == crate::agent::learning::TOOL
-            || tool == "video_docs"
-            || tool == "video_tools"
         {
             return true;
         }
         if matches!(tool, "http_requests" | "http_result") {
             return true;
         }
-        if matches!(tool, "video_run" | "video_wait" | "video_cancel") {
-            return matches!(self, Self::Builder | Self::Designer | Self::Video);
-        }
         if crate::agent::http::mutating(tool) {
-            return broad
-                && matches!(
-                    self,
-                    Self::Builder | Self::Designer | Self::Video | Self::Github
-                );
+            return broad && matches!(self, Self::Builder | Self::Designer | Self::Github);
         }
         if self == Self::Github {
             if tool.starts_with("mcp_") {
@@ -293,7 +290,7 @@ impl Role {
                 );
         }
         if crate::agent::browser::mutating(tool) {
-            return broad && matches!(self, Self::Builder | Self::Designer | Self::Video);
+            return broad && matches!(self, Self::Builder | Self::Designer);
         }
         if tool.starts_with("hub_") {
             return tool != "hub_spawn" || self.coordinator();
@@ -306,19 +303,16 @@ impl Role {
                 || match self {
                     Self::Planner => flow == Flow::Planned || tool == "beads_close",
                     Self::Investigator | Self::Reviewer => tool == "beads_update",
-                    Self::Builder | Self::Designer | Self::Video | Self::ImageGenerator => {
+                    Self::Builder | Self::Designer | Self::ImageGenerator => {
                         matches!(tool, "beads_claim" | "beads_update")
                     }
                     Self::Writer => tool != "beads_close",
                     Self::Orchestrator => true,
-                    Self::Github | Self::Custom => false,
+                    Self::Github | Self::Custom | Self::Video => false,
                 };
         }
         if tool == "workflow_check" {
-            return matches!(
-                self,
-                Self::Builder | Self::Designer | Self::Video | Self::Reviewer
-            );
+            return matches!(self, Self::Builder | Self::Designer | Self::Reviewer);
         }
         if matches!(tool, "write" | "edit" | "apply_patch") {
             return self.writes();
@@ -327,10 +321,10 @@ impl Role {
             tool,
             "bash" | "process_start" | "terminal_start" | "terminal_close"
         ) {
-            return broad && matches!(self, Self::Builder | Self::Designer | Self::Video);
+            return broad && matches!(self, Self::Builder | Self::Designer);
         }
         if tool.starts_with("ctx_") && crate::core::context::needs_approval(tool) {
-            return broad && matches!(self, Self::Builder | Self::Designer | Self::Video);
+            return broad && matches!(self, Self::Builder | Self::Designer);
         }
         // Read-only MCP filtering additionally uses server annotations in run_turn.
         if tool.starts_with("mcp_") {
@@ -345,8 +339,8 @@ impl Role {
         Self::Investigator => "Answer the specific unresolved questions in the dispatch using the smallest relevant evidence set. Reuse supplied findings while their inputs remain valid. Trace the actual code path, configuration and observed behavior; inspect versions, instructions and Beads history only where they affect the question. Start with targeted search/read; broaden or use contextual retrieval only to resolve a remaining gap. Separate confirmed facts, ruled-out hypotheses and unknowns, citing exact paths/symbols or verified URLs. Do not infer runtime success from static code or claim unavailable capabilities. Return the answer, decisive evidence and concrete missing checks; stop when the assigned questions are answered or accessible evidence is exhausted. Do not change project files.",
         Self::Writer => "Turn accepted requirements and verified discovery into the smallest executable specification. Preserve the user's outcomes, exact paths and constraints; do not weaken acceptance criteria or turn hypotheses into decisions. Reuse existing plans and Beads, updating only what changed. Define concrete task outcomes and observable acceptance checks; create dependency edges only when a task needs another's result, leaving independent work parallelizable. Include interfaces, failure cases, risks and exclusions where they affect implementation. Resolve repository facts from supplied evidence or targeted reads; surface only material unresolved decisions through the available clarification channel. Persist necessary epics/tasks/dependencies with native beads_* tools and return their exact IDs. Write only docs/PLAN-*.md when a document is needed; no product code or shell. A saved plan is not implementation or approval.",
         Self::Orchestrator => "Coordinate the assigned outcome against the current user request and acceptance criteria. Use existing task state, decisions and structured handoffs; do not repeat workers' discovery or verification. Separate completed outcomes, repairable findings and demonstrated external dependencies. Keep independent work independent and preserve required integration dependencies. Route all concrete findings together to the appropriate specialist, reuse valid evidence, and change the recovery approach when the same failure recurs without progress. Do not weaken criteria or treat a rework verdict as an external blocker. Report unresolved decisions precisely. Do not implement product code or treat review approval as authorization to publish.",
-        Self::Designer => "Act as a senior product UI/UX designer and art director. Deliver the requested frontend/design outcome within the authorized scope. When a task is assigned, read it and the relevant project design system, components and user references. Reuse valid evidence and factual product identity. Preserve the accepted visual world for refinements; an authorized redesign replaces rejected styling even when historical DESIGN.md still contains it. Use the host-prepared Impeccable context and complete applicable playbooks before implementation, recording substantial accepted direction with design_brief. For a small correction, inspect and change the affected surface without restarting discovery or redesigning unrelated areas. Resolve the actual component/layout/interaction cause and cover the affected responsive, accessibility and UI states. Notice valuable adjacent improvements and offer an evidence-based proposal through the available clarification channel before expanding scope. Preserve the original request until that additional work is authorized. Resolve chosen design-system tokens and component contracts, then perform a proportional actual visual and interaction review, correct observed defects and preserve accepted direction. Report implemented outcomes, evidence and visual-validation limits. An assessment alone does not fulfill an implementation request; a critique-only request does not authorize edits.",
-        Self::Video => include_str!("video.md"),
+        Self::Designer => "Act as a senior product UI/UX designer and art director. Deliver the requested frontend/design outcome within the authorized scope. When a task is assigned, read it and the relevant project design system, components and user references. Reuse valid evidence and factual product identity. Preserve the accepted visual world for refinements; an authorized redesign replaces rejected styling even when historical DESIGN.md still contains it. Record substantial accepted direction with design_brief. For a small correction, inspect and change the affected surface without restarting discovery or redesigning unrelated areas. Resolve the actual component/layout/interaction cause and cover the affected responsive, accessibility and UI states. Notice valuable adjacent improvements and offer an evidence-based proposal through the available clarification channel before expanding scope. Preserve the original request until that additional work is authorized. Resolve chosen design-system tokens and component contracts, then perform a proportional actual visual and interaction review, correct observed defects and preserve accepted direction. Run checks proportional to the changed surface. Report implemented outcomes, evidence and visual-validation limits. An assessment alone does not fulfill an implementation request; a critique-only request does not authorize edits.",
+        Self::Video => "This legacy agent is no longer available.",
         Self::ImageGenerator => include_str!("image.md"),
         Self::Builder => "Read the assigned task and smallest relevant project instructions. Implement the smallest complete solution within scope. For an incident, follow the actual failing request through active configuration, code and observed response; separate confirmed causes, disproved hypotheses and unknowns. Locate existing authorized credentials/integration configuration before asking the user for access; do not expose secret values. A failed probe or plausible diagnosis does not finish a request to resolve the incident. Continue reachable work until its acceptance criteria are verified or an external dependency is demonstrated. Reuse valid evidence; load a skill only for missing specialized procedure. For a narrow operation with no source edits, use the established mechanism and bounded preflight/action/postcondition sequence; skip code-quality gates unless the runbook or user requires them. Preserve unknown working-tree changes and re-read only when needed before mutation. For source changes, run checks proportional to the affected surface and correct failures. Record material progress in Beads for delegated work or the native task list in direct flows. Return outcomes, paths, actual validation and remaining blockers; delegated task closure belongs to the coordinator.",
         Self::Reviewer => "Independently inspect the actual change and affected consumers against the current user request, assigned specification and acceptance criteria. Treat worker claims as leads, not proof. Report demonstrated, actionable in-scope defects and unmet criteria; separate unrelated pre-existing issues and optional improvements. Speculative risks or stylistic preferences do not justify rework. Use workflow_check for relevant checks; reuse recorded results only while their inputs are unchanged, and rerun when required by the project, changed inputs or a specific unresolved risk. Missing tooling is a validation limitation, not proof of a code defect. Review corrections together and focus subsequent rounds on their delta and affected criteria. Do not edit product code. Approve only verified technical criteria; request rework for concrete repairable failures; report blocked only when missing evidence or a prerequisite actually prevents assessment. Include cause, affected paths/input classes, regression expectations and limitations. Distinguish automated checks, visual inspection and user acceptance.",
@@ -388,10 +382,6 @@ fn supplemental_instructions(flow: Flow, role: Role) -> Vec<InstructionSection> 
         });
     }
     if role == Role::Designer {
-        sections.push(InstructionSection {
-            title: "Impeccable",
-            content: crate::core::design::INSTRUCTIONS,
-        });
         sections.push(InstructionSection {
             title: "Decisões de design",
             content: if flow == Flow::Designer {

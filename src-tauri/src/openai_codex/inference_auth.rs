@@ -5,9 +5,40 @@ impl CodexCredential {
     pub(crate) fn needs_refresh(&self) -> Result<bool, ProviderError> {
         Ok(self.custom.is_none() && self.expires <= current_time_millis()?.saturating_add(60_000))
     }
+
+    pub(crate) fn matches_account(&self, record: &ProviderAccountRecord) -> bool {
+        let kind = if self.project_id.is_some() {
+            "antigravity"
+        } else if self.account_id.starts_with("opencode-go:") {
+            "opencode-go"
+        } else if self.custom.is_some() {
+            "custom"
+        } else {
+            "openai-codex"
+        };
+        record.provider_kind == kind && record.account_id == self.account_id
+    }
 }
 
 impl OpenAiCodexState {
+    #[cfg(test)]
+    pub(crate) fn with_test_refresh_endpoint(
+        alias: &str,
+        credential: &CodexCredential,
+        token_url: String,
+    ) -> Self {
+        let store = std::sync::Arc::new(InMemorySecretStore::default());
+        store.store(alias, credential).unwrap();
+        Self {
+            manager: std::sync::Arc::new(OAuthManager::new(
+                OAuthEndpoints::test(OPENAI_CODEX_AUTHORIZE_URL, token_url),
+                Vec::new(),
+                std::time::Duration::from_secs(5),
+                store,
+            )),
+        }
+    }
+
     pub(crate) fn renew_inference_credential(
         &self,
         state: &persistence::AppState,
@@ -45,11 +76,9 @@ impl OpenAiCodexState {
                 "Reconecte a conta nas configurações para enviar mensagens.",
             )
         })?;
-        if record.account_id != current.account_id
-            || stored.account_id != current.account_id
+        if !current.matches_account(record)
+            || !stored.matches_account(record)
             || stored.project_id != current.project_id
-            || record.provider_kind == "custom"
-            || (record.provider_kind == "antigravity") != current.project_id.is_some()
         {
             return Err(ProviderError::new(
                 "account_mismatch",
@@ -59,7 +88,7 @@ impl OpenAiCodexState {
         // A quota probe or another worker may already have rotated this token.
         if stored.needs_refresh()? || (force && stored.access == current.access) {
             stored = refresh_credential(&self.manager.endpoints, &stored)?;
-            if stored.account_id != current.account_id || stored.project_id != current.project_id {
+            if !stored.matches_account(record) || stored.project_id != current.project_id {
                 return Err(ProviderError::new("account_mismatch", "A renovação retornou outra conta. Reconecte a conta desejada nas configurações."));
             }
             self.manager

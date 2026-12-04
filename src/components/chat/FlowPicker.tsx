@@ -45,7 +45,7 @@ export function FlowPicker({ value, onChange, disabled, projectless = false, cus
     if (open) syncActiveDescendant(searchRef.current, listRef.current);
   }, [highlighted, open, search, filter]);
   const savedFlows: PickerOption[] = customFlows.map(flow => { const { Icon, color } = workflowAppearance(flow.appearance, flowAppearance); return { value: `custom:${flow.id}`, title: flow.name, description: flow.description || `${flow.steps.length} etapas personalizadas`, icon: Icon, color }; });
-  const nativeAgents: PickerOption[] = builtinAgents.filter(agent => agent.usage === "mixed").map(agent => { const { Icon, color } = workflowAppearance(agent.appearance, agentAppearance); return { value: `agent:${agent.id}`, title: agent.name, description: agent.description, icon: Icon, color }; });
+  const nativeAgents: PickerOption[] = builtinAgents.filter(agent => agent.usage === "mixed" && agent.id !== "builtin:video").map(agent => { const { Icon, color } = workflowAppearance(agent.appearance, agentAppearance); return { value: `agent:${agent.id}`, title: agent.name, description: agent.description, icon: Icon, color }; });
   const customIndividualAgents: PickerOption[] = customAgents.filter(agent => agent.usage === "solo" || agent.usage === "mixed").map(agent => { const { Icon, color } = workflowAppearance(agent.appearance, agentAppearance); return { value: `agent:${agent.id}`, title: agent.name, description: agent.description || "Agente personalizado para uso direto", icon: Icon, color }; });
   const groups = [
     { title: "Fluxos Jarvis", kind: "flows", options: [...BUILTIN_FLOWS] },

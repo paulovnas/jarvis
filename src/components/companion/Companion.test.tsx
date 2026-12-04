@@ -7,7 +7,6 @@ import { companionChatSchema, type CompanionItem, type CompanionSnapshot } from 
 import type { AccountUsage } from "@/core/provider-usage";
 import { Companion } from "./Companion";
 import type { RobotProps } from "./Robot";
-import { idleVoice, voiceSession, voiceSettings } from "@/test/voice-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -24,8 +23,6 @@ const base: CompanionItem = {
   revision: 1, tasks: [],
 };
 let snapshot: CompanionSnapshot;
-let voiceRevision = 0;
-let voiceState = { ...idleVoice };
 const account: AccountUsage & { providerKind: string } = {
   alias: "openai-codex-pessoal", providerKind: "openai-codex", fetchedAt: 1_000_000, email: null, plan: null, error: null, resetCredits: null,
   windows: [{ id: "window-1", group: "Codex", thirdParty: false, label: "5h", durationSeconds: 18_000, remainingPercent: 72, resetsAt: 1_200_000 }],
@@ -59,8 +56,6 @@ describe("Desktop companion", () => {
   beforeEach(() => {
     accounts = [account];
     snapshot = { items: [{ ...base }], truncated: false };
-    // The voice store survives remounts and rejects older native revisions.
-    voiceState = { ...idleVoice, revision: ++voiceRevision };
     events.clear(); stop.mockClear();
     vi.spyOn(Date, "now").mockReturnValue(1_000_000);
     vi.stubGlobal("PointerEvent", MouseEvent);
@@ -73,9 +68,6 @@ describe("Desktop companion", () => {
     call.mockReset().mockImplementation(async (command, args) => {
       if (command === "get_companion_snapshot") return snapshot;
       if (command === "get_companion_usage") return accounts;
-      if (command === "get_companion_speech_volume") return 1;
-      if (command === "get_voice_settings") return voiceSettings({ session: voiceState, speechReady: false });
-      if (command === "set_companion_speech_volume") return (args as { volume: number }).volume;
       if (command === "set_companion_expanded") {
         const isExpanded = (args as { expanded: boolean }).expanded;
         expandedState = isExpanded;
@@ -90,9 +82,6 @@ describe("Desktop companion", () => {
     });
   });
   afterEach(() => {
-    // End native audio even when an assertion or timeout interrupts the fixture.
-    voiceState = { ...idleVoice, revision: ++voiceRevision };
-    act(() => { events.get("voice:state")?.(voiceState); });
     cleanup();
     vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();
   });
@@ -162,35 +151,6 @@ describe("Desktop companion", () => {
     await act(async () => finishResize?.({ ...geometryFor(true, 400), width: 640, height: 600, compactX: 176, dragAxis: "none" }));
     expect(panel.style.height).toBe("160px");
     expect(screen.getByRole("heading", { name: base.title })).toBeVisible();
-  });
-
-  it("opens an announcement only after audio is ready and keeps it visible throughout speech", async () => {
-    const original = call.getMockImplementation();
-    const preparing = voiceSession({ id: "notice-audio", target: "companion-notice", owner: "companion", mode: "announcement", phase: "preparing", revision: ++voiceRevision });
-    call.mockImplementation(async (command, args) => {
-      if (command === "get_voice_settings") return voiceSettings({ session: voiceState });
-      if (command === "start_voice_session") { voiceState = preparing; return preparing; }
-      return original?.(command, args);
-    });
-    render(<Companion />);
-    await screen.findByRole("button", { name: /Abrir assistente Jarvis, 1 atividade/ });
-    await waitFor(() => expect(events.has("voice:state")).toBe(true));
-    await act(async () => {});
-    snapshot = { ...snapshot, items: [{ ...base, status: "completed", activeSince: null, attentionId: "turn-1/completed" }] };
-    act(() => events.get("companion:changed")?.({}));
-    await waitFor(() => expect(call).toHaveBeenCalledWith("start_voice_session", expect.objectContaining({ mode: "announcement" })));
-    expect(screen.queryByRole("status", { name: "Aviso do Jarvito" })).not.toBeInTheDocument();
-    expect(call).not.toHaveBeenCalledWith("set_companion_bubble", { visible: true });
-    vi.useFakeTimers();
-    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
-    expect(screen.queryByRole("status", { name: "Aviso do Jarvito" })).not.toBeInTheDocument();
-    await act(async () => { voiceState = { ...preparing, phase: "speaking", revision: ++voiceRevision }; events.get("voice:state")?.(voiceState); });
-    expect(screen.getByRole("status", { name: "Aviso do Jarvito" })).toBeInTheDocument();
-    await act(async () => { await vi.advanceTimersByTimeAsync(35_000); });
-    expect(screen.getByRole("status", { name: "Aviso do Jarvito" })).toBeInTheDocument();
-    await act(async () => { voiceState = { ...preparing, phase: "idle", revision: ++voiceRevision }; events.get("voice:state")?.(voiceState); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_400); });
-    expect(screen.queryByRole("status", { name: "Aviso do Jarvito" })).not.toBeInTheDocument();
   });
 
   it("shows task counts and states in the activity card and updates them without opening the main app", async () => {
@@ -380,87 +340,14 @@ describe("Desktop companion", () => {
     expect(within(panel).getByRole("switch", { name: "Sons de interação" })).not.toBeChecked();
   });
 
-  it("offers independent sound and speech mute controls in the header popover", async () => {
-    const original = call.getMockImplementation();
-    call.mockImplementation(async (command, args) => command === "set_companion_sound" || command === "set_companion_speech"
-      ? (args as { enabled: boolean }).enabled : original?.(command, args));
-    const user = await expanded();
-    await user.click(screen.getByRole("button", { name: "Sons e fala do Jarvito" }));
-    const sound = await screen.findByRole("switch", { name: "Silenciar sons" });
-    const speech = screen.getByRole("switch", { name: "Silenciar Jarvito" });
-    expect(sound).not.toBeChecked(); expect(speech).not.toBeChecked();
-    await user.click(speech);
-    await waitFor(() => expect(speech).toBeChecked());
-    expect(sound).not.toBeChecked();
-    expect(call).toHaveBeenCalledWith("set_companion_speech", { enabled: false });
-    expect(call).not.toHaveBeenCalledWith("set_companion_sound", { enabled: false });
-    await user.click(sound);
-    await waitFor(() => expect(sound).toBeChecked());
-    expect(speech).toBeChecked();
-  });
-
-  it("hides muted voice volume and restores the saved adjustment when Jarvito is unmuted", async () => {
-    measureSliders();
-    const original = call.getMockImplementation();
-    call.mockImplementation(async (command, args) => command === "get_companion_speech_volume" ? 0.42
-      : command === "set_companion_speech_volume" ? Math.fround((args as { volume: number }).volume)
-      : command === "set_companion_speech" ? (args as { enabled: boolean }).enabled : original?.(command, args));
-    const user = await expanded();
-    await user.click(screen.getByRole("button", { name: "Sons e fala do Jarvito" }));
-    const slider = await screen.findByRole("slider", { name: "Volume da voz" });
-    expect(slider).toHaveAttribute("aria-valuenow", "42");
-    expect(slider).toHaveAttribute("min", "0"); expect(slider).toHaveAttribute("max", "100");
-    expect(screen.getByText("42%")).toHaveClass("font-mono");
-    expect(slider.closest("[data-slot=slider]")).toHaveClass("cursor-pointer");
-    slider.focus();
-    await user.keyboard("{ArrowRight}");
-    await waitFor(() => expect(call).toHaveBeenCalledWith("set_companion_speech_volume", { volume: 0.43 }));
-    expect(slider).toHaveAttribute("aria-valuenow", "43");
-    expect(screen.getByText("43%")).toBeVisible();
-    const sound = screen.getByRole("switch", { name: "Silenciar sons" });
-    const speech = screen.getByRole("switch", { name: "Silenciar Jarvito" });
-    expect(sound).not.toBeChecked(); expect(speech).not.toBeChecked();
-    expect(call).not.toHaveBeenCalledWith("set_companion_sound", expect.anything());
-    expect(call).not.toHaveBeenCalledWith("set_companion_speech", expect.anything());
-    await user.click(speech);
-    await waitFor(() => expect(speech).toBeChecked());
-    expect(screen.queryByRole("slider", { name: "Volume da voz" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Volume da voz")).not.toBeInTheDocument();
-    expect(screen.queryByText("43%")).not.toBeInTheDocument();
-    expect(sound).not.toBeChecked();
-    await user.click(speech);
-    await waitFor(() => expect(speech).not.toBeChecked());
-    expect(screen.getByRole("slider", { name: "Volume da voz" })).toHaveAttribute("aria-valuenow", "43");
-    expect(screen.getByText("43%")).toBeVisible();
-    expect(call.mock.calls.filter(([command]) => command === "set_companion_speech_volume")).toHaveLength(1);
-  });
-
-  it("restores the confirmed volume and shows feedback if saving fails", async () => {
-    measureSliders();
-    const original = call.getMockImplementation();
-    call.mockImplementation(async (command, args) => {
-      if (command === "get_companion_speech_volume") return 0.4;
-      if (command === "set_companion_speech_volume") throw new Error("Disk full");
-      return original?.(command, args);
-    });
-    const user = await expanded();
-    await user.click(screen.getByRole("button", { name: "Sons e fala do Jarvito" }));
-    const slider = await screen.findByRole("slider", { name: "Volume da voz" });
-    slider.focus(); await user.keyboard("{ArrowLeft}");
-    await waitFor(() => expect(call).toHaveBeenCalledWith("set_companion_speech_volume", { volume: 0.39 }));
-    await waitFor(() => expect(slider).toHaveAttribute("aria-valuenow", "40"));
-    expect(slider).not.toBeDisabled();
-    expect(screen.getByText("40%")).toBeVisible();
-    expect(screen.getByRole("alert", { name: "" })).toHaveTextContent("Não foi possível salvar o volume da voz.");
-    expect(screen.getByRole("switch", { name: "Silenciar Jarvito" })).not.toBeChecked();
-  });
-
   it("reserves native window space for the sound popover and restores the compact activity height afterward", async () => {
     measureSliders();
     const user = await expanded();
-    const trigger = screen.getByRole("button", { name: "Sons e fala do Jarvito" });
+    const trigger = screen.getByRole("button", { name: "Sons do Jarvito" });
     await user.click(trigger);
-    await screen.findByRole("slider", { name: "Volume da voz" });
+    expect(await screen.findByRole("switch", { name: "Silenciar sons" })).toBeVisible();
+    expect(screen.queryByText("Volume da voz")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Silenciar Jarvito" })).not.toBeInTheDocument();
     await waitFor(() => expect(call).toHaveBeenCalledWith("set_companion_expanded", { expanded: true, height: 256 }));
     call.mockClear();
     await user.click(trigger);
@@ -1053,10 +940,10 @@ describe("Desktop companion", () => {
     await user.click(await screen.findByRole("button", { name: /Abrir assistente Jarvis/ }));
     await screen.findByRole("region", { name: "Assistente Jarvis" });
     await user.click(menu === "sound"
-      ? screen.getByRole("button", { name: "Sons e fala do Jarvito" })
+      ? screen.getByRole("button", { name: "Sons do Jarvito" })
       : screen.getByRole("combobox", { name: "Conversa ou agente" }));
     const menuIsOpen = () => menu === "sound"
-      ? screen.queryByRole("slider", { name: "Volume da voz" })
+      ? screen.queryByRole("switch", { name: "Silenciar sons" })
       : screen.queryByRole("listbox");
     await waitFor(() => expect(menuIsOpen()).toBeInTheDocument());
     act(() => events.get("companion:collapse-request")?.(null));
@@ -1070,13 +957,15 @@ describe("Desktop companion", () => {
   it("closes sound controls when native geometry compacts the island directly", async () => {
     measureSliders();
     const user = await expanded();
-    await user.click(screen.getByRole("button", { name: "Sons e fala do Jarvito" }));
-    await screen.findByRole("slider", { name: "Volume da voz" });
+    await user.click(screen.getByRole("button", { name: "Sons do Jarvito" }));
+    expect(await screen.findByRole("switch", { name: "Silenciar sons" })).toBeVisible();
+    expect(screen.queryByText("Volume da voz")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Silenciar Jarvito" })).not.toBeInTheDocument();
     act(() => events.get("companion:geometry")?.(geometryFor(false)));
-    await waitFor(() => expect(screen.queryByRole("slider", { name: "Volume da voz" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("switch", { name: "Silenciar sons" })).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: /Abrir assistente Jarvis/ }));
     await screen.findByRole("region", { name: "Assistente Jarvis" });
-    expect(screen.queryByRole("slider", { name: "Volume da voz" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Silenciar sons" })).not.toBeInTheDocument();
   });
 
   it("counts only the parent request as completed while workers finish their stages", async () => {
@@ -1145,7 +1034,6 @@ describe("Desktop companion", () => {
       { alias: "openai-codex-pessoal", displayName: "Conta principal", providerKind: "openai-codex", label: "Conta principal", name: "OpenAI Codex" },
       { alias: "antigravity-pessoal", providerKind: "antigravity", label: "antigravity-pessoal", name: "Antigravity" },
       { alias: "opencode-go-pessoal", providerKind: "opencode-go", label: "opencode-go-pessoal", name: "OpenCode Go" },
-      { alias: "charm-hyper-pessoal", displayName: "Meu Hyper", providerKind: "charm-hyper", label: "Meu Hyper", name: "Charm Hyper" },
       { alias: "Claude Code", providerKind: "claude-code", label: "Claude Code", name: "Claude Code" },
       { alias: "Muse Code", providerKind: "muse-code", label: "Muse Code", name: "Muse Code" },
       { alias: "conta do trabalho", providerKind: "antigravity", label: "conta do trabalho", name: "Antigravity" },
@@ -1159,18 +1047,6 @@ describe("Desktop companion", () => {
       expect(within(section).getByRole("img", { name: provider.name })).toBeVisible();
       expect(within(section).getByText(provider.label)).toBeVisible();
     }
-  });
-
-  it("shows the reported Hypercredits balance without creating time-window quotas", async () => {
-    accounts = [{ ...account, alias: "charm-hyper-pessoal", displayName: "Meu Hyper", providerKind: "charm-hyper", creditBalance: 173, windows: [], resetCredits: null }];
-    const user = await expanded();
-    await user.click(screen.getByRole("tab", { name: "Limites" }));
-    const section = await screen.findByRole("region", { name: "Limites de Meu Hyper" });
-    expect(within(section).getByRole("img", { name: "Charm Hyper" })).toBeVisible();
-    expect(within(section).getByText("Hypercredits")).toBeVisible();
-    expect(within(section).getByText("173")).toBeVisible();
-    expect(within(section).queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(within(section).queryByText("Nenhuma janela informada.")).not.toBeInTheDocument();
   });
 
   it("keeps both periods, resets and quota pace readable for multiple providers", async () => {

@@ -51,7 +51,7 @@ it("offers backup restoration before requiring Core or a provider", async () => 
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
 });
 it("requires essential Core tools but leaves Context7 optional before providers", async () => {
-  const state = coreFixture(); state.items[4].configured = false;
+  const state = coreFixture(); state.items.find(item => item.id === "context7")!.configured = false;
   invokeMock.mockImplementation(async command => {
     if (command === "get_core_status" || command === "check_core_updates") return state;
     if (command === "get_optional_tools_status") return optionalTools;
@@ -61,7 +61,7 @@ it("requires essential Core tools but leaves Context7 optional before providers"
   render(<Onboarding saving={false} onComplete={complete} />);
   expect(screen.getByRole("heading", { name: "Bem-vindo ao Jarvis" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Avançar" }));
-  await screen.findByText("8/8 essenciais");
+  await screen.findByText("6/6 essenciais");
   expect(screen.getByRole("heading", { name: "Graft" })).toBeVisible();
   expect(screen.getByText("Mapeia arquivos, símbolos e dependências do projeto.")).toBeVisible();
   expect(screen.queryByText(/Índice local atualizado sob demanda, sem modelo nem chave/)).not.toBeInTheDocument();
@@ -78,22 +78,6 @@ it("requires essential Core tools but leaves Context7 optional before providers"
   expect(complete).not.toHaveBeenCalled();
 });
 
-it("offers openmontage download cancellation during guided setup", async () => {
-  const state = coreFixture();
-  const audio = state.items.find(item => item.id === "openmontage")!;
-  audio.installed = false; audio.configured = false; audio.installedVersion = null;
-  audio.stage = "Baixando recursos do OpenMontage";
-  state.ready = false;
-  const stopped = structuredClone(state);
-  stopped.items.find(item => item.id === "openmontage")!.stage = null;
-  invokeMock.mockImplementation(async command => command === "cancel_core_installation" ? stopped : state);
-  const user = userEvent.setup();
-  render(<Onboarding saving={false} onComplete={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "Avançar" }));
-  await user.click(await screen.findByRole("button", { name: "Cancelar instalação de OpenMontage" }));
-  expect(invokeMock).toHaveBeenCalledWith("cancel_core_installation", { id: "openmontage" });
-  expect(screen.getByRole("button", { name: "Avançar" })).toBeDisabled();
-});
 it("keeps tool settings visible after connection and sends the named workspace on completion", async () => {
   const accounts = [{ alias: "openai-codex-test", providerKind: "openai-codex", enabled: true, createdAt: 1, accountType: "personal", email: null, modelsAvailable: true, models: [{ id: "gpt-test", name: "Test", reasoningLevels: [], defaultReasoningLevel: null }] }];
   invokeMock.mockImplementation(async command => {

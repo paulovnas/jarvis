@@ -1,7 +1,6 @@
 //! Draft-only generation with sourced context; never creates an agent turn or calls tools.
 use super::{
-    composer_context, knowledge, provider, telemetry, workflow::settings::ModelChoice, AgentError,
-    AgentState, ApprovalMode, Mode, TurnOptions,
+    composer_context, knowledge, provider, telemetry, AgentError, AgentState, TurnOptions,
 };
 use crate::{openai_codex::OpenAiCodexState, persistence::AppState, system};
 use serde_json::json;
@@ -119,24 +118,6 @@ fn validate_text(text: &str) -> Result<(), AgentError> {
     Ok(())
 }
 
-fn options(choice: &ModelChoice) -> TurnOptions {
-    TurnOptions {
-        executor: choice.executor,
-        account: choice.account.clone(),
-        model: choice.model.clone(),
-        reasoning: choice.reasoning.clone(),
-        service_tier: choice.service_tier,
-        model_selection: None,
-        mode: Mode::Build,
-        workflow: None,
-        custom_workflow_id: None,
-        custom_agent_id: None,
-        approval_mode: ApprovalMode::Manual,
-        manual_validation: false,
-        automatic_publication: None,
-    }
-}
-
 #[tauri::command]
 pub async fn refine_chat_prompt(
     app: tauri::AppHandle,
@@ -187,7 +168,7 @@ pub async fn refine_chat_prompt(
                     error("Escolha um modelo em Configurações → Geral → Refinar prompt.")
                 })?;
             system::validate_prompt_refinement_model(&choice).map_err(error)?;
-            let options = options(&choice);
+            let options = TurnOptions::auxiliary_text(&choice);
             let auth = oauth.inference_credential(
                 &state,
                 &home,
@@ -281,8 +262,8 @@ mod tests {
 
     #[test]
     fn draft_generation_uses_the_configured_model_and_reasoning_without_agent_side_effects() {
-        let choice: ModelChoice = serde_json::from_value(json!({"account":"refinement-provider", "model":"refinement-model", "reasoning":"high"})).unwrap();
-        let options = serde_json::to_value(options(&choice)).unwrap();
+        let choice = serde_json::from_value(json!({"account":"refinement-provider", "model":"refinement-model", "reasoning":"high"})).unwrap();
+        let options = serde_json::to_value(TurnOptions::auxiliary_text(&choice)).unwrap();
         assert_eq!(options["account"], "refinement-provider");
         assert_eq!(options["model"], "refinement-model");
         assert_eq!(options["reasoning"], "high");

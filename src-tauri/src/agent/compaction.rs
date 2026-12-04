@@ -949,9 +949,9 @@ mod tests {
             .options
             .clone();
         let mut credential =
-            CodexCredential::new("fixture", "", i64::MAX, "charm-hyper:fixture", None, None);
+            CodexCredential::new("fixture", "", i64::MAX, "custom:fixture", None, None);
         credential.custom = Some(Config {
-            base_url: crate::openai_codex::charm_hyper::BASE_URL.into(),
+            base_url: "https://models.example.test/v1".into(),
             protocol: Protocol::OpenaiCompletions,
             auth_mode: AuthMode::Bearer,
             token_field: TokenField::MaxTokens,

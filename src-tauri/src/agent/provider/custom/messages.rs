@@ -111,6 +111,12 @@ impl Stream {
                     return Err(protocol_error());
                 }
                 if let Some(reason) = event["delta"]["stop_reason"].as_str() {
+                    if reason == "max_tokens" {
+                        return Err(output_limit_error());
+                    }
+                    if reason == "refusal" {
+                        return Err(blocked_error("O provedor recusou esta resposta."));
+                    }
                     self.stop = Some(reason.into());
                 }
                 if let Some(usage) = &mut self.usage {

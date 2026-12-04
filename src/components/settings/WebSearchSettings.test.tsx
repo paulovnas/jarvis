@@ -16,7 +16,7 @@ const account = (alias: string, providerKind = "openai-codex"): ProviderAccount 
 });
 
 describe("WebSearchSettings", () => {
-  it.each(["opencode-go", "charm-hyper"])("selects only %s Vision models confirmed by its live catalog", async providerKind => {
+  it.each(["opencode-go"])("selects only %s Vision models confirmed by its live catalog", async providerKind => {
     const gateway = { ...account(`${providerKind}-pessoal`, providerKind), visionModels: ["qwen-vl"], models: [
       { id: "gpt-text", name: "Texto", reasoningLevels: [], defaultReasoningLevel: null },
       { id: "qwen-vl", name: "Qwen Vision", reasoningLevels: [], defaultReasoningLevel: null },
@@ -53,6 +53,13 @@ describe("WebSearchSettings", () => {
     await user.click(select);
     await user.click(await screen.findByRole("option", { name: "Desligado" }));
     await waitFor(() => expect(select).toHaveTextContent("Desligado"));
+  });
+  it("mostra a seleção de imagem salva por uma versão anterior quando o checkout não oferece o modelo", async () => {
+    invokeMock.mockResolvedValue({ accountAlias: "codex", model: "gpt-image-2", inheritChat: false });
+    render(<WebSearchSettings kind="image_generation" accounts={[account("codex"), account("google", "antigravity")]} />);
+    expect(await screen.findByRole("combobox", { name: "Provedor de Gerar imagens" })).toHaveTextContent("codex · Indisponível");
+    expect(screen.getByRole("combobox", { name: "Modelo de Gerar imagens" })).toHaveTextContent("gpt-image-2 · Indisponível");
+    expect(screen.getByRole("alert")).toHaveTextContent("O modelo gpt-image-2 não está disponível");
   });
   it("disponibiliza Vision Custom pela capacidade declarada, sem presumir pelo nome", async () => {
     const custom = customAccountFixture(); const user = userEvent.setup();

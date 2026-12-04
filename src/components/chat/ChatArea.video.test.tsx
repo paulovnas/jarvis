@@ -1,12 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type EventCallback } from "@tauri-apps/api/event";
-import { act, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { populatedLibrary } from "@/test/library-fixtures";
 import { emptyChat, savedTurn } from "@/test/chat-fixtures";
 import { clearChatStore } from "@/core/chat-store";
-import { readChat, type ChatSnapshot } from "@/core/chat";
+import { type ChatSnapshot } from "@/core/chat";
 import { useChat } from "@/hooks/use-chat";
 import { useProjectFiles } from "@/hooks/use-project-files";
 import { ChatArea } from "./ChatArea";
@@ -30,31 +29,13 @@ beforeEach(() => {
   });
 });
 
-it("shows the confirmed generated video in a chat tab and returns to Chat for approval", async () => {
-  render(<VideoChat />);
-  await screen.findByRole("textbox");
-  await emit("video:ready", { projectId: "p2", conversationId: "c1", path: "render.mp4" });
-  expect(screen.queryByRole("tab", { name: "render.mp4" })).not.toBeInTheDocument();
-  await emit("video:ready", { projectId: "p1", conversationId: "c1", path: "render.mp4" });
-  expect(await screen.findByLabelText("Vídeo render.mp4")).toHaveAttribute("controls");
-  expect(screen.getByRole("tab", { name: "render.mp4" })).toHaveAttribute("aria-selected", "true");
-  const pendingApproval = { tool: { id: "approval", name: "write", args: { path: "index.html", content: "content" }, status: "pending" as const, output: "", durationMs: 0 }, policy: null };
-  const next = readChat({ ...emptyChat(), revision: 2, pendingApproval }, "c1");
-  await emit("agent:event", { conversationId: "c1", baseRevision: 1, revision: 2, events: [{ type: "stateChanged", state: { ...next, pendingAuthoring: null } }] });
-  expect(await screen.findByRole("button", { name: "Autorizar uma vez" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByRole("tab", { name: "render.mp4" })).toBeEnabled();
-});
-
-it("recovers a missed completed render event once and respects a later closed tab", async () => {
-  const user = userEvent.setup();
+it("keeps historical video receipts without automatically opening a production", async () => {
   const turn = savedTurn();
   turn.steps[0].tools = [{ ...turn.steps[0].tools[0], name: "video_wait", output: JSON.stringify({ sessionId: "render-1", status: "completed", exitCode: 0, action: "render", path: "render.mp4" }) }];
   snapshot = { ...emptyChat(), turns: [turn] };
   render(<VideoChat />);
-  expect(await screen.findByLabelText("Vídeo render.mp4")).toHaveAttribute("controls");
-  await user.click(screen.getByRole("button", { name: "Fechar arquivo render.mp4" }));
-  expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
-  await emit("agent:event", { conversationId: "c1", baseRevision: 1, revision: 2, events: [{ type: "stateChanged", state: { ...readChat({ ...snapshot, revision: 2 }, "c1"), pendingAuthoring: null } }] });
-  await waitFor(() => expect(screen.queryByRole("tab", { name: "render.mp4" })).not.toBeInTheDocument());
+  await screen.findByRole("textbox");
+  await emit("video:ready", { projectId: "p1", conversationId: "c1", path: "render.mp4" });
+  expect(screen.queryByRole("tab", { name: "render.mp4" })).not.toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalledWith("get_project_video", expect.anything());
 });

@@ -142,12 +142,25 @@ fn complete(protocol: Protocol) -> String {
 // Each scripted response consumes one complete request. Bounded reads and accepts
 // ensure a broken retry implementation fails the test instead of hanging it.
 fn server(replies: Vec<(u16, String)>) -> (String, JoinHandle<Vec<Value>>) {
+    server_with_headers(
+        replies
+            .into_iter()
+            .map(|(status, body)| (status, "", body))
+            .collect(),
+        &[],
+    )
+}
+
+fn server_with_headers(
+    replies: Vec<(u16, &'static str, String)>,
+    expected_auth: &'static [&'static str],
+) -> (String, JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let worker = std::thread::spawn(move || {
         let mut requests = vec![];
-        for (status, body) in replies {
+        for (status, extra, body) in replies {
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
             let mut stream = loop {
                 match listener.accept() {
@@ -174,6 +187,9 @@ fn server(replies: Vec<(u16, String)>) -> (String, JoinHandle<Vec<Value>>) {
                 bytes.extend_from_slice(&chunk[..count]);
                 if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
                     let headers = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
+                    if let Some(value) = expected_auth.get(requests.len()) {
+                        assert!(headers.lines().any(|line| line == *value));
+                    }
                     let length = headers
                         .lines()
                         .find_map(|line| line.strip_prefix("content-length:"))
@@ -192,12 +208,187 @@ fn server(replies: Vec<(u16, String)>) -> (String, JoinHandle<Vec<Value>>) {
             }
             requests.push(serde_json::from_slice(&bytes[offset..offset + length]).unwrap());
             if status != 0 {
-                write!(stream, "HTTP/1.1 {status} Test\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                write!(stream, "HTTP/1.1 {status} Test\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}", body.len()).unwrap();
             }
         }
         requests
     });
     (url, worker)
+}
+
+#[test]
+fn server_wait_supports_http_dates_and_milliseconds_with_a_bound() {
+    let now = std::time::UNIX_EPOCH + Duration::from_secs(784_111_775);
+    assert_eq!(
+        retry_after(Some("Sun, 06 Nov 1994 08:49:37 GMT"), Some("1750"), now),
+        Some(Duration::from_secs(2)),
+    );
+    assert_eq!(
+        retry_after(Some("1"), Some("1750"), now),
+        Some(Duration::from_millis(1750))
+    );
+    assert_eq!(retry_after(Some("86401"), Some("invalid"), now), None);
+}
+
+#[tokio::test]
+async fn known_permanent_provider_errors_end_after_one_request() {
+    let policy_frame = sse(&[json!({
+        "type":"error", "error":{"code":"invalid_access_program","message":"private sample"}
+    })]);
+    let quota_frame = sse(&[json!({
+        "type":"error", "error":{"type":"usage_limit_reached","resets_at":1796418000}
+    })]);
+    for (status, headers, body, code) in [
+        (
+            403,
+            "X-Request-Id: synthetic-403\r\n",
+            r#"{"detail":{"code":"invalid_workspace_selected","message":"private sample"}}"#.into(),
+            "provider_blocked",
+        ),
+        (
+            429,
+            "",
+            r#"{"error":{"code":"project_spend_limit_exceeded","message":"private sample"}}"#
+                .into(),
+            "provider_quota",
+        ),
+        (
+            429,
+            "X-RateLimit-Limit-Requests: 0\r\n",
+            String::new(),
+            "provider_quota",
+        ),
+        (
+            503,
+            "X-Should-Retry: false\r\n",
+            String::new(),
+            "provider_unavailable",
+        ),
+        (200, "", policy_frame, "provider_blocked"),
+        (200, "", quota_frame, "provider_quota"),
+    ] {
+        let (url, server) = server_with_headers(vec![(status, headers, body)], &[]);
+        let auth = credential(url, Protocol::OpenaiResponses);
+        let options = options();
+        let (_stop, signal) = watch::channel(false);
+        let mut inference = request(&auth, &options);
+        inference.secondary_available = true;
+        let error = inference
+            .run(signal, |_| Ok(()), Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, code);
+        assert!(!retryable(&error));
+        assert!(!error.message.contains("private sample"));
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn configured_secondary_shortens_only_consecutive_stalls_or_long_server_waits() {
+    let failure = json!({"type":"error","error":{"type":"api_error","message":"synthetic"}});
+    let empty = sse(std::slice::from_ref(&failure));
+    let partial = sse(&[
+        json!({"type":"response.output_text.delta","delta":"Partial"}),
+        failure,
+    ]);
+    let waiting = sse(&[json!({
+        "type":"error",
+        "error":{"code":"server_is_overloaded","headers":{"Retry-After-Ms":"45000"}}
+    })]);
+    for (bodies, expected, delay) in [
+        (vec![empty.clone(); 3], "provider_retry_exhausted", None),
+        (
+            vec![waiting],
+            "provider_retry_exhausted",
+            Some(Duration::from_secs(45)),
+        ),
+        (
+            vec![
+                empty.clone(),
+                empty.clone(),
+                partial,
+                empty.clone(),
+                empty,
+                complete(Protocol::OpenaiResponses),
+            ],
+            "ok",
+            None,
+        ),
+    ] {
+        let expected_requests = bodies.len();
+        let (url, server) = server(bodies.into_iter().map(|body| (200, body)).collect());
+        let auth = credential(url, Protocol::OpenaiResponses);
+        let options = options();
+        let (_stop, signal) = watch::channel(false);
+        let mut inference = request(&auth, &options);
+        inference.secondary_available = true;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            inference.run(signal, |_| Ok(()), Duration::ZERO),
+        )
+        .await
+        .unwrap();
+        if expected == "ok" {
+            assert_eq!(result.unwrap().text, "Concluído");
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(error.code, expected);
+            assert_eq!(error.retry_after, delay);
+        }
+        assert_eq!(server.join().unwrap().len(), expected_requests);
+    }
+}
+
+#[tokio::test]
+async fn explicit_output_limits_keep_partial_text_and_do_not_repeat_inference() {
+    for (protocol, events) in [
+        (
+            Protocol::OpenaiResponses,
+            vec![
+                json!({"type":"response.output_text.delta","delta":"Partial"}),
+                json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}),
+            ],
+        ),
+        (
+            Protocol::OpenaiCompletions,
+            vec![
+                json!({"choices":[{"index":0,"delta":{"content":"Partial"},"finish_reason":"length"}]}),
+            ],
+        ),
+        (
+            Protocol::AnthropicMessages,
+            vec![
+                json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Partial"}}),
+                json!({"type":"content_block_stop","index":0}),
+                json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":1}}),
+            ],
+        ),
+    ] {
+        let (url, server) = server(vec![(200, sse(&events))]);
+        let auth = credential(url, protocol);
+        let options = options();
+        let (_stop, signal) = watch::channel(false);
+        let mut text = String::new();
+        let error = request(&auth, &options)
+            .run(
+                signal,
+                |delta| {
+                    if let Delta::Text(value) = delta {
+                        text.push_str(&value);
+                    }
+                    Ok(())
+                },
+                Duration::ZERO,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "provider_output_limit");
+        assert_eq!(text, "Partial");
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
 }
 
 fn request<'a>(credential: &'a CodexCredential, options: &'a TurnOptions) -> Request<'a> {
@@ -212,6 +403,8 @@ fn request<'a>(credential: &'a CodexCredential, options: &'a TurnOptions) -> Req
         input: vec![json!({"role":"user","content":"Continue"})],
         tools: vec![],
         telemetry: super::super::super::telemetry::trace("session", "retry-test"),
+        secondary_available: false,
+        initial_failure: None,
     }
 }
 
@@ -252,12 +445,13 @@ async fn generation_deltas_reconcile_usage_across_wire_protocols() {
 async fn auth_recovery_replays_only_inference_once_and_never_retries_forbidden() {
     for statuses in [vec![401, 200], vec![401, 401], vec![403]] {
         let protocol = Protocol::OpenaiResponses;
-        let (url, server) = server(
+        let (url, server) = server_with_headers(
             statuses
                 .iter()
                 .map(|status| {
                     (
                         *status,
+                        "",
                         if *status == 200 {
                             complete(protocol)
                         } else {
@@ -266,29 +460,70 @@ async fn auth_recovery_replays_only_inference_once_and_never_retries_forbidden()
                     )
                 })
                 .collect(),
+            &[
+                "authorization: bearer previous-access",
+                "authorization: bearer updated-access",
+            ],
         );
-        let credential = credential(url, protocol);
+        let mut credential = CodexCredential::new(
+            "previous-access",
+            "synthetic-refresh",
+            i64::MAX,
+            "original",
+            None,
+            None,
+        );
+        credential.test_responses_endpoint = Some(format!("{url}/responses"));
         let options = options();
         let home = tempfile::tempdir().unwrap();
-        // Synthetic transport exercises the shared retry loop without real OAuth secrets.
-        // Token rotation itself is verified by the OAuth endpoint tests.
+        let state = crate::persistence::AppState::default();
+        let alias = "openai-codex-test";
+        state
+            .with_connection(home.path(), |db| {
+                crate::persistence::insert_provider_account(db, alias, "original", None)
+            })
+            .unwrap();
+        let (token_url, token_server) = if statuses[0] == 401 {
+            let (url, server) = crate::openai_codex::oauth_tests::fake_token_server(
+                r#"{"access_token":"updated-access","refresh_token":"updated-refresh","expires_in":3600}"#.into(),
+                "200 OK",
+            );
+            (url, Some(server))
+        } else {
+            (format!("{url}/no-refresh-expected"), None)
+        };
         let auth = auth::Authentication::new(
-            crate::persistence::AppState::default(),
-            crate::openai_codex::OpenAiCodexState::default(),
+            state.clone(),
+            crate::openai_codex::OpenAiCodexState::with_test_refresh_endpoint(
+                alias,
+                &credential,
+                token_url,
+            ),
             home.path().to_path_buf(),
-            "synthetic".into(),
+            alias.into(),
             credential.clone(),
         );
         let mut inference = request(&credential, &options);
         inference.authentication = Some(&auth);
         let (_send, signal) = watch::channel(false);
         let result = inference.run(signal, |_| Ok(()), Duration::ZERO).await;
-        assert_eq!(result.is_ok(), statuses.last() == Some(&200));
+        if statuses.last() == Some(&200) {
+            assert_eq!(result.unwrap().text, "Concluído");
+        } else {
+            assert_eq!(result.unwrap_err().code, "provider_auth");
+        }
+        if let Some(token_server) = token_server {
+            assert!(token_server
+                .join()
+                .unwrap()
+                .contains("grant_type=refresh_token"));
+        }
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), statuses.len());
         if requests.len() == 2 {
             assert_eq!(requests[0], requests[1]);
         }
+        state.close();
     }
 }
 

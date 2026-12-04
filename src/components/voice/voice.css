@@ -1,7 +1,0 @@
-.voice-dictation-status { display: flex; min-width: 0; align-items: center; gap: 7px; padding-block: 4px; color: var(--primary); font-size: 11px; line-height: 18px; }
-.voice-dictation-hint { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 10px; }
-.voice-dictation-status[data-phase="listening"] { color: var(--color-onedark-green); }
-.voice-meter { display: inline-flex; flex: none; align-items: center; height: 14px; gap: 2px; }
-.voice-meter > span { display: block; width: 2px; height: 14px; background: currentColor; border-radius: 2px; transition: transform 100ms ease-out; }
-@media (max-width: 480px) { .voice-dictation-hint { display: none; } }
-@media (prefers-reduced-motion: reduce) { .voice-meter > span { transition: none; } }

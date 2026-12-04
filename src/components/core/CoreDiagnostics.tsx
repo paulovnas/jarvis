@@ -11,22 +11,21 @@ import { CoreReinstallDialog } from "@/components/core/CoreReinstallDialog";
 import { BrowserRuntimeRow } from "@/components/core/BrowserRuntimeRow";
 import { DiagnosticEvidence } from "@/components/core/DiagnosticEvidence";
 import { Context7Configuration } from "@/components/settings/CoreSettings";
-import { OpenMontageConfiguration } from "@/components/settings/OpenMontageConfiguration";
 import { CORE_DETAILS } from "@/core/core-presentation";
-import { ACTIVE_CORE_IDS, activeCore, type CoreId } from "@/core/core-components";
+import { ACTIVE_CORE_IDS, activeCoreItem, type CoreId } from "@/core/core-components";
 import type { CoreController } from "@/hooks/use-core";
 
 export default function CoreDiagnostics({ core, onClose }: { core: CoreController; onClose: () => void }) {
   const [reinstall, setReinstall] = useState<CoreId | null>(null);
   const [configuring, setConfiguring] = useState(false);
-  const [configuringVideo, setConfiguringVideo] = useState(false);
   const [expanded, setExpanded] = useState<CoreId | null>(null);
   const started = useRef(false);
   const { snapshot, busy, diagnose, repair, install } = core;
-  useEffect(() => { if (snapshot && !started.current && !busy && snapshot.items.some(item => activeCore(item.id) && !item.diagnostics.length)) { started.current = true; void diagnose(); } }, [snapshot, busy, diagnose]);
-  const target = snapshot?.items.find(item => item.id === reinstall);
-  const hasPendingError = snapshot?.items.some(item => item.error) === true || snapshot?.browserRuntime?.state === "unavailable";
-  const blocking = busy && !snapshot?.items.some(item => item.stage === "Analisando componente");
+  useEffect(() => { if (snapshot && !started.current && !busy && snapshot.items.filter(activeCoreItem).some(item => !item.diagnostics.length)) { started.current = true; void diagnose(); } }, [snapshot, busy, diagnose]);
+  const items = snapshot?.items.filter(activeCoreItem) ?? [];
+  const target = items.find(item => item.id === reinstall);
+  const hasPendingError = items.some(item => item.error) || snapshot?.browserRuntime?.state === "unavailable";
+  const blocking = busy && !items.some(item => item.stage === "Analisando componente");
   return <>
     <Dialog open onOpenChange={open => { if (!open && !blocking) onClose(); }}>
       <DialogContent showCloseButton={!blocking} className="dark instrument-panel flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
@@ -37,7 +36,7 @@ export default function CoreDiagnostics({ core, onClose }: { core: CoreControlle
           <Card className="instrument-panel gap-0 py-0"><CardContent className="divide-y divide-border p-0">
             {!snapshot && <RowsSkeleton label="Carregando diagnóstico" count={ACTIVE_CORE_IDS.length} />}
             {snapshot?.browserRuntime && <BrowserRuntimeRow runtime={snapshot.browserRuntime} />}
-            {snapshot?.items.filter(item => activeCore(item.id)).map(item => {
+            {items.map(item => {
               const { icon: Icon, color, summary, description } = CORE_DETAILS[item.id];
               const ready = item.installed && item.configured && !item.healthError;
               const missing = !item.installed && !item.installedVersion;
@@ -74,7 +73,6 @@ export default function CoreDiagnostics({ core, onClose }: { core: CoreControlle
                 {open && <CollapsibleContent className="ml-7 space-y-3 pt-3">
                   <p className="max-w-prose text-xs leading-5 text-muted-foreground">{description}</p>
                   {passed.length > 0 && <ul aria-label={`Verificações concluídas de ${item.name}`} className="space-y-1.5">{passed.map(check => <li key={check.label} className="flex items-center gap-2 text-xs text-muted-foreground"><Check aria-hidden="true" className="size-3 shrink-0" />{check.label}</li>)}</ul>}
-                  {item.id === "openmontage" && item.installed && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfiguringVideo(true)} className="cursor-pointer"><KeyRound className="size-3" />Configurar OpenMontage</Button>}
                 </CollapsibleContent>}
               </Collapsible>;
             })}
@@ -85,7 +83,6 @@ export default function CoreDiagnostics({ core, onClose }: { core: CoreControlle
       </DialogContent>
     </Dialog>
     <Context7Configuration open={configuring} onOpenChange={setConfiguring} onSaved={core.refresh} />
-    <OpenMontageConfiguration open={configuringVideo} onOpenChange={setConfiguringVideo} onSaved={core.refresh} />
     <CoreReinstallDialog name={target?.name} open={reinstall !== null} busy={busy} onOpenChange={open => { if (!open) setReinstall(null); }} onConfirm={() => { if (reinstall) void repair(reinstall, true); setReinstall(null); }} />
   </>;
 }

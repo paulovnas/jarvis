@@ -259,7 +259,7 @@ async fn native_comfyui_processing_pipeline() {
     assert!(home.is_absolute());
     fs::create_dir_all(home).unwrap();
     if crate::core::comfyui::runtime(home).is_err() {
-        crate::core::audiovisual::tests::install_smoke_component(
+        crate::core::comfyui::tests::install_smoke_component(
             home,
             crate::core::ComponentId::Comfyui,
         )

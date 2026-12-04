@@ -967,8 +967,10 @@ pub(crate) fn provider_kind(credential: &crate::openai_codex::CodexCredential) -
 
 pub(crate) fn failure_class(error: &super::AgentError) -> FailureClass {
     match error.code.as_str() {
-        "provider_auth" => FailureClass::Authentication,
-        "provider_limit" | "provider_output_limit" | "context_overflow" => FailureClass::RateLimit,
+        "provider_auth" | "provider_reauthentication_required" => FailureClass::Authentication,
+        "provider_limit" | "provider_quota" | "provider_output_limit" | "context_overflow" => {
+            FailureClass::RateLimit
+        }
         "provider_network" | "provider_transport_interrupted" => FailureClass::Network,
         "provider_timeout" => FailureClass::Timeout,
         "provider_unavailable" | "provider_failed" => FailureClass::Unavailable,
@@ -980,7 +982,7 @@ pub(crate) fn failure_class(error: &super::AgentError) -> FailureClass {
         }
         "invalid_tool_arguments" | "tool_arguments" => FailureClass::ToolArguments,
         "session_storage" => FailureClass::Storage,
-        "denied" | "approval_denied" | "policy_denied" => FailureClass::Policy,
+        "denied" | "approval_denied" | "policy_denied" | "provider_blocked" => FailureClass::Policy,
         code if code.starts_with("tool_") || code.ends_with("_error") => {
             FailureClass::ToolExecution
         }

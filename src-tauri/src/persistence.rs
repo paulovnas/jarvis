@@ -148,6 +148,59 @@ const MIGRATIONS: &[Migration] = &[
 ];
 
 #[test]
+fn known_v35_is_opened_without_downgrading_or_losing_rows() {
+    let mut db = Connection::open_in_memory().unwrap();
+    for migration in MIGRATIONS {
+        let sql = if migration.version == 33 {
+            migration
+                .sql
+                .replace("'charm-hyper'))", "'charm-hyper', 'openrouter'))")
+        } else {
+            migration.sql.to_owned()
+        };
+        db.execute_batch(&sql).unwrap();
+    }
+    db.execute_batch("ALTER TABLE image_generation_config ADD COLUMN model TEXT; INSERT INTO provider_accounts(alias,provider_kind,account_id) VALUES('kept','openrouter','id'); PRAGMA user_version=35;").unwrap();
+    initialize_database(&mut db).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        35
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT provider_kind FROM provider_accounts WHERE alias='kept'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "openrouter"
+    );
+
+    db.execute_batch("ALTER TABLE image_generation_config DROP COLUMN model;")
+        .unwrap();
+    assert!(initialize_database(&mut db).is_err());
+    db.execute_batch(
+        "ALTER TABLE image_generation_config ADD COLUMN model TEXT; PRAGMA user_version=36;",
+    )
+    .unwrap();
+    assert!(initialize_database(&mut db).is_err());
+}
+
+#[test]
+fn v35_without_expected_provider_constraint_is_rejected() {
+    let mut db = Connection::open_in_memory().unwrap();
+    for migration in MIGRATIONS {
+        db.execute_batch(migration.sql).unwrap();
+    }
+    db.execute_batch(
+        "ALTER TABLE image_generation_config ADD COLUMN model TEXT; PRAGMA user_version=35;",
+    )
+    .unwrap();
+    assert!(initialize_database(&mut db).is_err());
+}
+
+#[test]
 fn display_name_migration_preserves_long_aliases_credentials_and_model_bindings() {
     let mut db = Connection::open_in_memory().unwrap();
     for migration in MIGRATIONS.iter().take(30) {
@@ -531,6 +584,31 @@ fn open_database(path: &Path) -> Result<Connection, PersistenceError> {
     Ok(connection)
 }
 
+fn known_v35_schema(connection: &Connection) -> Result<bool, PersistenceError> {
+    let provider_sql: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='table' AND name='provider_accounts'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let expected_check = "check(provider_kindin('openai-codex','antigravity','custom','opencode-go','charm-hyper','openrouter'))";
+    let provider_matches = provider_sql.is_some_and(|sql| {
+        let compact: String = sql
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect();
+        compact.contains(expected_check)
+    });
+    let model_matches: bool = connection.query_row(
+        r#"SELECT EXISTS(SELECT 1 FROM pragma_table_info('image_generation_config') WHERE name='model' AND upper(type)='TEXT' AND "notnull"=0 AND pk=0 AND dflt_value IS NULL)"#,
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(provider_matches && model_matches)
+}
+
 pub(crate) fn initialize_database(connection: &mut Connection) -> Result<(), PersistenceError> {
     // Install the busy handler before migrations or any other lock-taking
     // statement. It protects startup from short-lived locks held by backup,
@@ -544,7 +622,8 @@ pub(crate) fn initialize_database(connection: &mut Connection) -> Result<(), Per
     let mut current_version =
         connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let latest_version = MIGRATIONS.last().map_or(0, |migration| migration.version);
-    if current_version > latest_version {
+    if current_version > latest_version && !(current_version == 35 && known_v35_schema(connection)?)
+    {
         return Err(PersistenceError::new(format!(
             "Database schema version {current_version} is newer than the supported version {latest_version}"
         )));
@@ -677,12 +756,60 @@ pub(crate) fn list_provider_accounts(
     connection: &Connection,
 ) -> Result<Vec<ProviderAccountRecord>, PersistenceError> {
     let mut statement = connection.prepare(
-        "SELECT alias, provider_kind, account_id, created_at, enabled, show_usage, show_third_party_usage, usage_alert_window, usage_alert_threshold, show_five_hour_usage, show_weekly_usage, display_name
-         FROM provider_accounts
-         ORDER BY created_at, alias",
+        "SELECT p.alias, p.provider_kind, p.account_id, p.created_at, p.enabled, p.show_usage,
+                p.show_third_party_usage, p.usage_alert_window, p.usage_alert_threshold,
+                p.show_five_hour_usage, p.show_weekly_usage, p.display_name,
+                CASE WHEN json_valid(c.config) THEN CAST(json_extract(c.config, '$.baseUrl') AS TEXT) END
+         FROM provider_accounts AS p
+         LEFT JOIN custom_provider_configs AS c ON c.alias = p.alias
+         WHERE p.provider_kind IN ('openai-codex', 'antigravity', 'custom', 'opencode-go', 'openrouter')
+         ORDER BY p.created_at, p.alias",
     )?;
-    let rows = statement.query_map([], provider_account_from_row)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    let rows = statement.query_map([], |row| {
+        Ok((
+            provider_account_from_row(row)?,
+            row.get::<_, Option<String>>(12)?,
+        ))
+    })?;
+    let mut accounts = Vec::new();
+    for row in rows {
+        let (mut account, endpoint) = row?;
+        let endpoint = endpoint.and_then(|value| reqwest::Url::parse(&value).ok());
+        if endpoint
+            .as_ref()
+            .is_some_and(crate::openai_codex::custom::is_retired_endpoint)
+        {
+            continue;
+        }
+        // Installations from 2.0.7 have a named OpenRouter kind. Its saved
+        // configuration is compatible with the existing Custom adapter.
+        if account.provider_kind == "openrouter" {
+            if endpoint.as_ref().and_then(reqwest::Url::host_str) != Some("openrouter.ai") {
+                continue;
+            }
+            account.provider_kind = "custom".into();
+        }
+        accounts.push(account);
+    }
+    Ok(accounts)
+}
+
+#[test]
+fn retired_hyper_accounts_are_excluded_even_when_saved_as_custom() {
+    let mut db = Connection::open_in_memory().unwrap();
+    initialize_database(&mut db).unwrap();
+    db.execute_batch(
+        r#"INSERT INTO provider_accounts(alias, provider_kind, account_id)
+           VALUES ('charm-hyper-old', 'charm-hyper', 'native'),
+                  ('renamed', 'custom', 'custom-hyper'), ('kept', 'custom', 'custom-other');
+           INSERT INTO custom_provider_configs(alias, config)
+           VALUES ('renamed', '{"baseUrl":"https://hyper.charm.land/v1"}'),
+                  ('kept', '{"baseUrl":"https://models.example.test/v1"}');"#,
+    )
+    .unwrap();
+    let accounts = list_provider_accounts(&db).unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].alias, "kept");
 }
 
 pub(crate) fn list_provider_model_exclusions(

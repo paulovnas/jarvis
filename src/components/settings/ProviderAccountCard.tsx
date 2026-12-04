@@ -60,7 +60,7 @@ export function ProviderAccountCard({ account, onDisconnect, onEnabledChange, on
     return () => { active = false; };
   }, [open]);
   const custom = account.providerKind === "custom";
-  const keyProvider = account.providerKind === "opencode-go" || account.providerKind === "charm-hyper";
+  const keyProvider = account.providerKind === "opencode-go";
   const summaryId = useId();
   const activeModels = enabledModels(account);
   const activeModelIds = new Set(activeModels.map(model => model.id));
@@ -140,7 +140,6 @@ export function ProviderAccountCard({ account, onDisconnect, onEnabledChange, on
               <Switch aria-label={`Limites de ${displayName} na statusbar`} checked={account.showUsage !== false} disabled={saving} onCheckedChange={show => onUsageChange?.(account.alias, show, account.showThirdPartyUsage === true)} className="cursor-pointer" />
             </label>
             {account.providerKind !== "antigravity" && <ProviderUsageWindowSettings
-              accountAlias={account.providerKind === "charm-hyper" ? account.alias : undefined}
               providerName={displayName}
               showFiveHourUsage={account.showFiveHourUsage}
               showWeeklyUsage={account.showWeeklyUsage}

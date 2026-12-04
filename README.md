@@ -10,8 +10,6 @@
 <p align="center">
   <a href="https://github.com/paulovnas/jarvis/releases"><img src="https://img.shields.io/github/v/release/paulovnas/jarvis?include_prereleases&label=vers%C3%A3o&color=61afef&style=flat-square" alt="Versão do Jarvis" /></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-969eac?style=flat-square&logo=apple&logoColor=white" alt="Disponível para macOS com Apple Silicon" />
-  <img src="https://img.shields.io/badge/Windows-x64-61afef?style=flat-square&logo=windows&logoColor=white" alt="Disponível para Windows x64" />
-  <img src="https://img.shields.io/badge/Linux-x64-98c379?style=flat-square&logo=linux&logoColor=white" alt="Disponível para Linux x64" />
   <img src="https://img.shields.io/badge/idioma-pt--BR-98c379?style=flat-square" alt="Interface em português do Brasil" />
 </p>
 
@@ -38,7 +36,6 @@ O Jarvis evolui continuamente. Relate problemas e sugestões nas [issues do proj
 | **Agentes e fluxos** | Agentes nativos e personalizados, uso individual ou em fluxos, permissões por ferramenta e editor visual em canvas. Alterações de agentes e fluxos feitas pela IA exigem aprovação. |
 | **Planejamento** | Tasks para agentes diretos e planos persistentes com épicos, tarefas, dependências, comentários e validações nos fluxos Planejado e Completo. |
 | **Ambiente** | Explorer, visualização de arquivos, diff das alterações, terminal configurável, processos persistentes, navegador integrado, LSP e patch transacional. |
-| **Vídeos** | Composições editáveis com Hyperframes, validação e renderização MP4 pelo agente Gerador de vídeos, reprodução em uma aba do chat e ações para salvar ou abrir externamente. |
 | **Imagens** | Gerador de imagens especializado, variações com o provedor configurado e preparação local no ComfyUI: tamanho, remoção de fundo e exportação PNG, JPG ou WEBP. Resultados podem ser ampliados e salvos pelo chat. |
 | **Detalhes do projeto** | Métricas de uso, atividade dos agentes, Kanban e opções próprias de publicação para cada projeto. |
 | **Desktop** | Notificações do sistema, badges de mensagens não lidas, prevenção de repouso, atalhos controlados, backup de configurações e atualização automática do aplicativo e dos recursos. Assistente flutuante opcional no macOS, Windows e Linux com X11. |
@@ -82,7 +79,6 @@ Os fluxos nativos cobrem diferentes níveis de coordenação:
 | --- | --- |
 | **Padrão** | Trabalhar diretamente com o Construtor em implementações e ajustes gerais. |
 | **Designer** | Investigar, projetar e implementar interfaces com foco em experiência e acabamento visual. |
-| **Vídeo** | Criar e editar vídeos com o Gerador de vídeos, desde a composição até o MP4 pronto para reprodução. |
 | **Imagens** | Criar e preparar assets estáticos com o Gerador de imagens e workflows do ComfyUI. |
 | **Planejado** | Criar um plano persistente e delegar a execução aos agentes adequados. |
 | **Completo** | Coordenar planejamento, investigação, documentação, design, construção e revisão. |
@@ -93,7 +89,7 @@ Nos fluxos Planejado e Completo, o Inspector acompanha o agente em atividade, o 
 
 ## Core
 
-O Core reúne dez componentes: nove essenciais ao Jarvis e o Context7, opcional. Hyperframes, Audiovisual, ComfyUI e Graft fazem parte da instalação guiada. Versões, integridade, atualizações, diagnóstico, reparo e cancelamento de downloads ficam em **Configurações → Ferramentas → Core**. Os pacotes gerenciados e seus runtimes privados são armazenados em `~/.jarvis`.
+O Core reúne ferramentas essenciais e o Context7, opcional. Versões, integridade, atualizações, diagnóstico, reparo e cancelamento de downloads ficam em **Configurações → Ferramentas → Core**. Os pacotes gerenciados e seus runtimes privados são armazenados em `~/.jarvis`.
 
 | Componente | Papel no Jarvis |
 | --- | --- |
@@ -101,14 +97,9 @@ O Core reúne dez componentes: nove essenciais ao Jarvis e o Context7, opcional.
 | [Graft](https://github.com/trailhq/Graft) | Localiza código, símbolos, APIs e dependências em um grafo estrutural privado, atualizado sob demanda. Trabalha com o Context-mode, que conserva os resultados extensos e o histórico. Não usa modelo, chave ou serviço externo. |
 | [Ponytail](https://github.com/DietrichGebert/ponytail) | Fornece diretrizes de execução e revisão de código para reduzir ruído e retrabalho. |
 | [Beads](https://github.com/gastownhall/beads) | Mantém épicos, tarefas, dependências e comentários persistentes por projeto. |
-| [Impeccable](https://github.com/pbakaus/impeccable) | Integra skills, verificações de qualidade e direção de produto ao Designer. O modo Live abre o projeto local em uma aba do chat para pedir ajustes diretamente na interface. |
 | [Context7](https://github.com/upstash/context7) | Opcional: consulta documentação e exemplos atualizados de bibliotecas. A chave fica no armazenamento seguro do sistema. |
 | [Servidores LSP](https://github.com/typescript-language-server/typescript-language-server) | Localiza definições, referências, símbolos e diagnósticos em projetos TypeScript, JavaScript e Python. Rust e Go usam a toolchain do projeto quando disponível. |
-| [Hyperframes](https://github.com/heygen-com/hyperframes) | Cria e renderiza vídeos a partir de HTML/CSS e animações GSAP. O Jarvis instala Node, Chrome e FFmpeg em um ambiente privado, sem exigir configuração manual. |
-| **Audiovisual** | Gera narração em PT-BR com Kokoro e música com MusicGen localmente. O tempo varia conforme CPU/GPU; a instalação inicial baixa vários GB. Os pesos MusicGen usam licença CC-BY-NC: para projetos comerciais, forneça uma trilha com licença adequada. |
 | [ComfyUI](https://github.com/Comfy-Org/ComfyUI) | Executa workflows locais de preparação de imagens, redimensionamento, remoção de fundo e exportação PNG/JPG/WEBP. Usa um ambiente Python privado e a imagem produzida pelo provedor configurado, sem exigir créditos da ComfyUI ou modelos locais de difusão. |
-
-Para criar vídeos, configure o modelo do agente **Gerador de vídeos**. Ele também pode participar de fluxos personalizados. A composição, a narração, a música e seus assets ficam dentro do projeto, junto com o MP4 final. Renderizações podem ser acompanhadas e canceladas. A instalação automática suporta macOS Intel/Apple Silicon, Linux x64 e Windows x64. O Core audiovisual requer macOS 13 ou superior; no Linux, glibc 2.27 ou superior. No Linux, o Chrome ainda depende das bibliotecas do sistema necessárias ao Chromium.
 
 Para criar imagens, selecione o fluxo **Imagens** ou o agente **Gerador de imagens**. Ele também pode participar de fluxos personalizados e é acionado como subagente quando outro agente precisa gerar uma imagem. Seu modelo de raciocínio, configurado em **Workflow → Imagens**, interpreta o pedido e coordena o trabalho; o provedor de geração continua sendo o escolhido em **Provedores → Ferramentas → Gerar imagens**. A integração preserva essa configuração.
 
@@ -153,27 +144,21 @@ O botão **Publicar** no Inspector pede que a IA prepare uma proposta com os arq
 
 ## Primeiros passos
 
-Baixe a versão mais recente em [Releases](https://github.com/paulovnas/jarvis/releases):
-
-- **macOS Apple Silicon, versão 13 ou superior:** abra o `.dmg` e copie o Jarvis para **Aplicativos**.
-- **Linux x64, com GTK 4.14 ou superior:** instale o `.deb` pelo gerenciador de pacotes ou torne o `.AppImage` executável. O Chromium já está incluído no aplicativo.
-- **Windows x64:** execute o instalador `-setup.exe`. O Chromium já está incluído no aplicativo. O Windows pode exibir um aviso de editor desconhecido enquanto o projeto não possui assinatura Authenticode.
+As novas versões são para **macOS 13 ou superior com Apple Silicon**. Baixe o `.dmg` em [Releases](https://github.com/paulovnas/jarvis/releases), abra-o e copie o Jarvis para **Aplicativos**. Instaladores anteriores de Windows e Linux estão no histórico de releases.
 
 O onboarding conduz cinco etapas:
 
 1. Conhecer os recursos principais e, se necessário, restaurar um backup antes de configurar a máquina.
-2. Instalar os oito componentes essenciais do Core. O Context7 continua disponível como uma integração opcional de documentação.
+2. Instalar os seis componentes essenciais do Core. O Context7 continua disponível como uma integração opcional de documentação.
 3. Verificar **Git** e **GitHub CLI**. Os dois são opcionais; quando ausentes, o Jarvis oferece Homebrew no macOS, WinGet no Windows ou instruções oficiais compatíveis com o sistema. Com Git instalado, também informa se nome e e-mail estão prontos para commits; com GitHub CLI, informa se a conta está autenticada.
 4. Conectar ao menos um provedor e configurar as ferramentas de IA.
 5. Dar um nome ao workspace padrão e adicionar a pasta do primeiro projeto.
 
 Git é necessário para versionamento e publicação. Configure `git config --global user.name` e `git config --global user.email` antes do primeiro commit; um projeto também pode definir essa identidade localmente. O GitHub CLI é necessário somente para criar ou mesclar pull requests pelo Jarvis; autentique-o com `gh auth login` antes do primeiro uso.
 
-Não é necessário instalar Bun, Node.js, Python, Rust, Cargo, Visual Studio, Chrome, WebView2 ou Playwright para usar o Jarvis. O navegador integrado usa o Chromium Embedded Framework (CEF), incluído no aplicativo e atualizado junto com ele. Sua sessão é separada do navegador pessoal; o Impeccable Live funciona nessa aba integrada. O Core mantém seus próprios runtimes para outras ferramentas, incluindo a renderização de vídeos. Toolchains adicionais pertencem ao projeto aberto: o Jarvis os detecta quando um comando de build, teste ou linguagem realmente precisar deles. No Windows, PowerShell 7, Git Bash e WSL são opções de terminal, não pré-requisitos.
+Não é necessário instalar Bun, Node.js, Python, Rust, Cargo, Visual Studio, Chrome, WebView2 ou Playwright para usar o Jarvis. O navegador integrado usa o Chromium Embedded Framework (CEF), incluído no aplicativo e atualizado junto com ele. O navegador integrado usa uma sessão própria. O Core mantém seus próprios runtimes para outras ferramentas. Toolchains adicionais pertencem ao projeto aberto: o Jarvis os detecta quando um comando de build, teste ou linguagem realmente precisar deles. No Windows, PowerShell 7, Git Bash e WSL são opções de terminal, não pré-requisitos.
 
-O macOS pode pedir autorização adicional porque as versões atuais ainda não possuem notarização Apple. Use **Ajustes do Sistema → Privacidade e Segurança** se necessário. Atualmente não são distribuídos pacotes para macOS Intel, Windows ARM64 ou Linux ARM64.
-
-**Linux x64:** use uma sessão desktop com o cofre Secret Service desbloqueado (GNOME Keyring ou serviço compatível). Atualizações automáticas exigem um AppImage e uma pasta com permissão de escrita; atualizações do DEB usam o gerenciador de pacotes. Consulte o [guia de preparação e validação Linux](docs/PLAN-VALIDACAO-LINUX.md) para os pré-requisitos e o escopo testado.
+O macOS pode pedir autorização adicional porque as versões atuais ainda não possuem notarização Apple. Use **Ajustes do Sistema → Privacidade e Segurança** se necessário.
 
 ## Conversas e experiência desktop
 
@@ -218,7 +203,7 @@ Versões beta recebem novas betas e versões estáveis; instalações estáveis 
 
 O projeto usa **Tauri v2 e Rust** no backend, com **React 19, TypeScript estrito, Tailwind CSS v4, shadcn/ui e Bun** na interface.
 
-Instale [Bun](https://bun.sh/), [Rust](https://www.rust-lang.org/tools/install), Git, CMake e Ninja. No macOS, também são necessárias as ferramentas do Xcode; no Windows, as ferramentas C++ do Visual Studio. No Linux, use GTK 4.14 ou superior e as bibliotecas X11, NSS, GBM e áudio listadas em [native-validation.yml](.github/workflows/native-validation.yml).
+No macOS, instale [Bun](https://bun.sh/), [Rust](https://www.rust-lang.org/tools/install), Git, CMake, Ninja e as ferramentas de linha de comando do Xcode.
 
 O launcher `bun run tauri` prepara o CLI e o bundler da revisão Tauri com suporte a CEF fixada pelo projeto. Use esse comando para desenvolvimento e empacotamento: o aplicativo precisa do Chromium e dos seus processos auxiliares no bundle completo. Preserve as revisões do runtime, dos plugins e do CLI, junto com `Cargo.lock`; a primeira preparação pode demorar enquanto as ferramentas são compiladas.
 
@@ -252,17 +237,17 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked
 
 ### Publicar uma versão
 
-Com todas as alterações commitadas e `main` sincronizada com o GitHub:
+Com as alterações commitadas, a publicação exige que a `main` do GitHub aponte para o commit local.
 
 ```bash
 # Validar o fluxo sem alterar arquivos.
-bun run release 0.9.10-beta --dry-run
+bun run release 2.0.8 --dry-run
 
 # Preparar a versão, validar localmente e enviar a tag ao GitHub Actions.
-bun run release 0.9.10-beta
+bun run release 2.0.8
 ```
 
-The release command runs the full quality gates locally for the exact release commit, then schedules DMG, NSIS, DEB and AppImage builds, signature verification and joint publication in Actions. It requires Bun, Git, authenticated GitHub CLI, Rust with Clippy and the native build prerequisites of the development OS; signing keys stay in CI secrets. A separate workflow validates native integrations on macOS, Windows and Linux when their sources or dependencies change, skipping version-only commits. See [docs/RELEASING.md](docs/RELEASING.md) for setup, recovery and artifact details.
+O comando valida o commit local da versão e agenda no Actions o build, a assinatura e a publicação do DMG e do atualizador de **macOS Apple Silicon**. As chaves de assinatura ficam no CI. O workflow de integrações nativas também compila e testa no macOS e ignora commits que alteram apenas a versão. Consulte [docs/RELEASING.md](docs/RELEASING.md) para configuração, recuperação e detalhes dos artefatos.
 
 Release notes are generated before tagging and bundled into every installer. After installation, Jarvis shows the installed version's changelog once the application is ready, including when offline, and remembers dismissal locally. Use `bun run release <version> --notes-file <file.md>` to provide curated Markdown; otherwise GitHub generates the notes. The installer, GitHub release and updater manifest use the same version-specific content. Development launches do not show the changelog dialog.
 

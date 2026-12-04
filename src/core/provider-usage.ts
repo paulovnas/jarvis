@@ -12,7 +12,6 @@ export const accountUsageSchema = z.object({
   alias: z.string(), fetchedAt: z.number().nullable(), email: z.string().nullable(), plan: z.string().nullable(),
   displayName: z.string().refine(value => validateProviderDisplayName(value) === null).nullable().optional(),
   windows: z.array(usageWindowSchema), error: z.string().nullable(),
-  creditBalance: z.number().finite().nonnegative().nullable().optional(),
   resetCredits: z.object({ availableCount: z.number().int().nonnegative(), expirations: z.array(z.number().nullable()), detailsAvailable: z.boolean() }).nullable(),
 });
 export type AccountUsage = z.infer<typeof accountUsageSchema>;
@@ -30,7 +29,7 @@ export function availableUsageAlertWindows(windows: UsageWindow[], includeThirdP
   const order: UsageAlertWindow[] = ["five_hour", "weekly"];
   return order.filter(window => available.has(window));
 }
-export function aliasSuffix(alias: string) { return alias.replace(/^(openai-codex|antigravity|opencode-go|charm-hyper)-/, ""); }
+export function aliasSuffix(alias: string) { return alias.replace(/^(openai-codex|antigravity|opencode-go)-/, ""); }
 export function planLabel(plan: string | null | undefined, accountType: string) {
   if (plan) {
     const value = plan.toLowerCase();

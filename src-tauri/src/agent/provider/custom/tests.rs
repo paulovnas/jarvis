@@ -100,8 +100,6 @@ fn output_fitting_counts_image_parts_without_treating_binary_base64_as_text() {
 }
 
 #[cfg(target_os = "macos")]
-mod go_live;
-
 #[test]
 fn ga4_observation_images_project_real_png_into_all_custom_protocol_requests() {
     use base64::{engine::general_purpose::STANDARD, Engine};

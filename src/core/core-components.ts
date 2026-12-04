@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-export const ACTIVE_CORE_IDS = ["context-mode", "ponytail", "beads", "impeccable", "context7", "lsp", "openmontage", "comfyui", "graft"] as const;
-export const coreIdSchema = z.enum([...ACTIVE_CORE_IDS, "open-design", "hyperframes", "audiovisual"]);
+export const ACTIVE_CORE_IDS = ["context-mode", "ponytail", "beads", "context7", "lsp", "comfyui", "graft"] as const;
+export const coreIdSchema = z.enum([...ACTIVE_CORE_IDS, "impeccable", "open-design", "hyperframes", "audiovisual", "openmontage"]);
 export type CoreId = z.infer<typeof coreIdSchema>;
-export const activeCore = (id: CoreId) => id !== "open-design" && id !== "hyperframes" && id !== "audiovisual";
+type ActiveCoreId = (typeof ACTIVE_CORE_IDS)[number];
 export const optionalCore = (id: CoreId) => id === "context7";
 export const coreDownloadSchema = z.object({
   receivedBytes: z.number().int().nonnegative(), totalBytes: z.number().int().positive().nullable(),
@@ -28,13 +28,13 @@ export const coreSnapshotSchema = z.object({
   })).refine(items => {
     const ids = new Set(items.map(item => item.id));
     if (ids.size !== items.length) return false;
-    const design = ids.has("impeccable") ? "impeccable" : "open-design";
-    const current = ACTIVE_CORE_IDS.map(id => id === "impeccable" ? design : id);
-    const expected = ids.has("openmontage") ? current : [...current.filter(id => id !== "openmontage"), "hyperframes", "audiovisual"];
-    return ids.size === expected.length && expected.every(id => ids.has(id as CoreId));
+    return ACTIVE_CORE_IDS.every(id => ids.has(id));
   }),
-}).refine(value => value.ready === value.items.every(item => optionalCore(item.id) || (item.installed && item.configured && !item.healthError)));
+}).refine(value => value.ready === value.items.filter(activeCoreItem).every(item => optionalCore(item.id) || (item.installed && item.configured && !item.healthError)));
 export type CoreSnapshot = z.infer<typeof coreSnapshotSchema>;
+export function activeCoreItem<Item extends { id: CoreId }>(item: Item): item is Item & { id: ActiveCoreId } {
+  return ACTIVE_CORE_IDS.some(id => item.id === id);
+}
 export function coreError(cause: unknown): string {
   const error = z.object({ message: z.string().min(1) }).safeParse(cause);
   return error.success ? error.data.message : "Não foi possível acessar o Core. Tente novamente.";

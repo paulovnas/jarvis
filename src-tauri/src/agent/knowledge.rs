@@ -690,7 +690,7 @@ pub(crate) fn design_path(
     context_path(root, target, Kind::Design)
 }
 
-/// Impeccable product context uses the same PRD as project knowledge.
+/// Product context uses the same PRD as project knowledge.
 pub(crate) fn product_path(
     root: &Path,
     target: Option<&str>,
@@ -744,26 +744,6 @@ fn context_path(
     Ok(None)
 }
 
-/// Reuse canonical design sources without also loading competing root copies.
-pub(crate) fn design_paths(root: &Path, scopes: &[String]) -> Vec<std::path::PathBuf> {
-    context_paths(root, scopes, Kind::Design)
-}
-
-pub(crate) fn product_paths(root: &Path, scopes: &[String]) -> Vec<std::path::PathBuf> {
-    context_paths(root, scopes, Kind::Product)
-}
-
-fn context_paths(root: &Path, scopes: &[String], kind: Kind) -> Vec<std::path::PathBuf> {
-    scopes
-        .iter()
-        .take(8)
-        .map(|scope| Some(scope.as_str()))
-        .chain(scopes.is_empty().then_some(None))
-        .filter_map(|target| context_path(root, target, kind).ok().flatten())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
 pub(super) fn scoped_rules(
     root: &Path,
     directories: &[std::path::PathBuf],
@@ -829,9 +809,6 @@ pub(crate) async fn save_project_knowledge(
     let result = tauri::async_runtime::spawn_blocking(move || save(&save_root, document))
         .await
         .map_err(|_| AgentError::internal())??;
-    if result.kind == Kind::Design {
-        crate::core::impeccable_live::refresh_design(&app, &root);
-    }
     let _ = app.emit("project:knowledge-changed", project_id);
     Ok(result)
 }
@@ -852,9 +829,6 @@ pub(crate) async fn link_project_knowledge(
     })
     .await
     .map_err(|_| AgentError::internal())??;
-    if result.kind == Kind::Design {
-        crate::core::impeccable_live::refresh_design(&app, &root);
-    }
     let _ = app.emit("project:knowledge-changed", project_id);
     Ok(result)
 }

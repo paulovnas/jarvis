@@ -194,6 +194,7 @@ pub fn get_agent_instructions(
     flow: Flow,
     role: Role,
 ) -> Result<Vec<contracts::InstructionSection>, AgentError> {
+    flow.require_available()?;
     if !roster(flow).contains(&role) {
         return Err(invalid("Este agente não pertence ao fluxo."));
     }
@@ -220,6 +221,7 @@ pub async fn set_agent_model(
     role: Role,
     choice: ModelChoice,
 ) -> Result<ModelSettings, AgentError> {
+    flow.require_available()?;
     if !roster(flow).contains(&role) {
         return Err(invalid("Este agente não pertence ao fluxo."));
     }
@@ -492,7 +494,6 @@ mod instruction_tests {
         for flow in [
             Flow::Standard,
             Flow::Designer,
-            Flow::Video,
             Flow::ImageGenerator,
             Flow::Planned,
             Flow::Complete,
@@ -519,10 +520,7 @@ mod instruction_tests {
                     assert!(runtime.contains(section.content));
                     assert!(!section.content.contains("runtime-agent-id"));
                 }
-                assert_eq!(
-                    sections.iter().any(|section| section.title == "Impeccable"),
-                    *role == Role::Designer
-                );
+                assert!(sections.iter().all(|section| section.title != "Impeccable"));
                 assert_eq!(
                     sections
                         .iter()
@@ -544,6 +542,7 @@ mod instruction_tests {
         assert!(get_agent_instructions(Flow::Standard, Role::Reviewer).is_err());
         assert!(get_agent_instructions(Flow::Planned, Role::Orchestrator).is_err());
         assert!(get_agent_instructions(Flow::Designer, Role::Builder).is_err());
+        assert!(get_agent_instructions(Flow::Video, Role::Video).is_err());
         assert!(get_agent_instructions(Flow::Publication, Role::Github).is_ok());
     }
 
@@ -618,7 +617,7 @@ mod instruction_tests {
         let designer = contracts::prompt(Flow::Designer, Role::Designer, "design");
         assert!(designer.contains("When a task is assigned"));
         assert!(designer.contains("without restarting discovery or redesigning unrelated areas"));
-        assert!(designer.contains("only when those decisions materially change"));
+        assert!(designer.contains("retain accepted decisions when they materially change"));
         assert!(!designer.contains("native beads_"));
         let github = contracts::prompt(Flow::Publication, Role::Github, "publish");
         assert!(github.contains("Group compatible authorized operations"));

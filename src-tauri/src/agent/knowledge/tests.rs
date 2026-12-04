@@ -82,7 +82,12 @@ fn canonical_design_prefers_registered_knowledge_and_the_most_specific_scope() {
         design_path(&root, Some("b")).unwrap().unwrap(),
         Path::new(&shared.path)
     );
-    assert_eq!(design_paths(&root, &["a".into(), "a/src".into()]).len(), 1);
+    for target in ["a", "a/src"] {
+        assert_eq!(
+            design_path(&root, Some(target)).unwrap().unwrap(),
+            Path::new(&scoped.path)
+        );
+    }
     fs::remove_file(root.join(&shared.path)).unwrap();
     assert!(design_path(&root, Some("b")).is_err());
     assert_eq!(
@@ -130,10 +135,12 @@ fn canonical_product_reuses_prd_scope_and_link_without_touching_competing_produc
             .unwrap(),
         Path::new(&scoped.path)
     );
-    assert_eq!(
-        product_paths(&root, &["app".into(), "app/src".into()]),
-        vec![Path::new(&scoped.path).to_owned()]
-    );
+    for target in ["app", "app/src"] {
+        assert_eq!(
+            product_path(&root, Some(target)).unwrap().unwrap(),
+            Path::new(&scoped.path)
+        );
+    }
     fs::write(root.join("custom-prd.md"), "# Linked product").unwrap();
     link(
         &root,
@@ -430,14 +437,14 @@ async fn native_dispatch_reads_knowledge_and_paginates_all_headings() {
 }
 
 #[test]
-fn unreadable_documents_are_isolated_and_linked_design_is_reused_by_preparation() {
+fn unreadable_documents_are_isolated_and_linked_design_is_resolved() {
     let (_temp, root) = fixture();
     let design = edit(&root, ".", Kind::Design, "# Design\nReusable identity", "");
     fs::write(root.join("identity.md"), "# Palette\nUse the brand").unwrap();
     link(&root, ".", Kind::Design, "identity.md", &design.revision).unwrap();
     assert_eq!(
-        design_paths(&root, &[]),
-        vec![std::path::PathBuf::from("identity.md")]
+        design_path(&root, None).unwrap().unwrap(),
+        Path::new("identity.md")
     );
     edit(&root, ".", Kind::Product, "# Product\nAvailable fact", "");
     fs::write(root.join("identity.md"), "X".repeat(MAX_DOCUMENT + 1)).unwrap();

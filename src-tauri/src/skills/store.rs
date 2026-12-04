@@ -426,8 +426,8 @@ pub(super) fn check(home: &Path) -> Result<(), SkillError> {
     }
     Ok(())
 }
-pub(super) fn update(home: &Path, skill: &Skill) -> Result<(), SkillError> {
-    let Some(mut meta) = metadata(&skill.path)? else {
+fn managed_metadata(home: &Path, skill: &Skill) -> Result<Metadata, SkillError> {
+    let Some(meta) = metadata(&skill.path)? else {
         return Err(error("Esta skill não foi instalada pelo Marketplace."));
     };
     if skill.origin != "jarvis"
@@ -439,6 +439,19 @@ pub(super) fn update(home: &Path, skill: &Skill) -> Result<(), SkillError> {
     {
         return Err(error("Esta skill não é gerenciada pelo Jarvis."));
     }
+    Ok(meta)
+}
+
+pub(super) fn verify_update(home: &Path, skill: &Skill) -> Result<(), SkillError> {
+    let meta = managed_metadata(home, skill)?;
+    if meta.update_available || digest(&skill.path)? != meta.digest {
+        return Err(error("O conteúdo da skill diverge da revisão instalada."));
+    }
+    Ok(())
+}
+
+pub(super) fn update(home: &Path, skill: &Skill) -> Result<(), SkillError> {
+    let mut meta = managed_metadata(home, skill)?;
     if digest(&skill.path)? != meta.digest {
         return Err(error(format!(
             "{} tem alterações locais. Preserve-as antes de atualizar.",

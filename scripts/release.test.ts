@@ -8,7 +8,7 @@ import { TAURI_CEF_REVISION } from "./tauri-cef-cli";
 const state = vi.hoisted(() => ({
   root: "", command: vi.fn<(...args: unknown[]) => string>(),
   optionalRelease: vi.fn<() => { isDraft: boolean } | null>(),
-  head: "", remote: "", tagCommit: null as string | null, tagContents: "", dirty: "", branch: "main",
+  head: "", remote: "", remoteTag: null as string | null, tagCommit: null as string | null, tagContents: "", dirty: "", branch: "main",
 }));
 vi.mock("./release-common", () => ({
   get root() { return state.root; },
@@ -26,6 +26,7 @@ const originalArgv = process.argv;
 const originalExit = process.exitCode;
 const originalSha = "a".repeat(40);
 const releaseSha = "b".repeat(40);
+const tagObject = "c".repeat(40);
 const generatedNotes = "## Novidades\n\n- Ferramentas melhoradas.\n\n## Correções\n\n- Retomada estável.";
 beforeEach(() => {
   vi.resetModules();
@@ -34,7 +35,7 @@ beforeEach(() => {
   writeFileSync(path.join(state.root, "package.json"), JSON.stringify({ version: "0.8.3-beta.1", scripts: { untouched: "value" } }));
   writeFileSync(path.join(state.root, "src-tauri/Cargo.toml"), '[package]\nname = "jarvis"\nversion = "0.8.3-beta.1"\n');
   writeFileSync(path.join(state.root, "src-tauri/Cargo.lock"), '[[package]]\nname = "jarvis"\nversion = "0.8.3-beta.1"\n');
-  state.head = originalSha; state.remote = originalSha; state.tagCommit = null; state.tagContents = ""; state.dirty = ""; state.branch = "main";
+  state.head = originalSha; state.remote = originalSha; state.remoteTag = null; state.tagCommit = null; state.tagContents = ""; state.dirty = ""; state.branch = "main";
   state.optionalRelease.mockReset().mockReturnValue(null);
   state.command.mockReset().mockImplementation((program, input) => {
     const args = input as string[];
@@ -43,8 +44,14 @@ beforeEach(() => {
       if (text === "branch --show-current") return state.branch;
       if (text === "status --porcelain") return state.dirty;
       if (text === "rev-parse HEAD") return state.head;
-      if (text === "rev-parse origin/main" || text === "rev-parse HEAD^") return state.remote;
+      if (text === "rev-parse HEAD^") return originalSha;
+      if (args[0] === "ls-remote") {
+        const refs = [`${state.remote}\trefs/heads/main`];
+        if (state.remoteTag) refs.push(`${state.remoteTag}\trefs/tags/v0.8.4-beta`);
+        return refs.join("\n");
+      }
       if (text.startsWith("tag --list")) return state.tagCommit ? "v0.8.4-beta" : "";
+      if (text === "rev-parse refs/tags/v0.8.4-beta") return tagObject;
       if (text.startsWith("rev-list")) return state.tagCommit ?? "";
       if (text.startsWith("cat-file tag")) return state.tagContents;
       if (text === "log -1 --format=%s") return "chore(release): v0.8.4-beta";
@@ -75,7 +82,9 @@ it("validates the final version commit locally before tagging and dispatching si
   expect(JSON.parse(readFileSync(path.join(state.root, "package.json"), "utf8"))).toEqual({ version: "0.8.4-beta", scripts: { untouched: "value" } });
   expect(state.command).toHaveBeenCalledWith("git", ["push", "--atomic", "origin", `${releaseSha}:refs/heads/main`, "refs/tags/v0.8.4-beta"]);
   expect(state.command).toHaveBeenCalledWith("gh", ["workflow", "run", "release-macos.yml", "--repo", "paulovnas/jarvis", "--ref", "main", "-f", "tag=v0.8.4-beta", "-f", "publish=true"]);
+  expect(state.command).toHaveBeenCalledWith("git", ["ls-remote", "--refs", "origin", "refs/heads/main", "refs/tags/v0.8.4-beta"], true);
   const calls = state.command.mock.calls.map(([program, args]) => `${program} ${(args as string[]).join(" ")}`);
+  expect(calls.some(call => /^git (fetch|pull)\b/.test(call))).toBe(false);
   const ordered = ["gh api", "git commit", "bun install --frozen-lockfile", "bun run check", "cargo clippy", "cargo test", "git tag --no-sign -a", "git push", "gh workflow run"].map(prefix => calls.findIndex(call => call.startsWith(prefix)));
   expect(ordered.every((index, i) => index >= 0 && (i === 0 || index > ordered[i - 1]))).toBe(true);
   expect(state.tagContents).toContain(`Jarvis-Local-Checks-v1: ${releaseSha}`);
@@ -98,17 +107,26 @@ it("dispatches an explicitly selected macOS release after the unchanged local ga
   process.argv.push("--target", "aarch64-apple-darwin");
   await import("./release");
   expect(process.exitCode).toBe(0);
-  expect(state.command).toHaveBeenCalledWith("gh", ["workflow", "run", "release-macos.yml", "--repo", "paulovnas/jarvis", "--ref", "main", "-f", "tag=v0.8.4-beta", "-f", "publish=true", "-f", "target=aarch64-apple-darwin"]);
+  expect(state.command).toHaveBeenCalledWith("gh", ["workflow", "run", "release-macos.yml", "--repo", "paulovnas/jarvis", "--ref", "main", "-f", "tag=v0.8.4-beta", "-f", "publish=true"]);
   expect(state.tagContents).toContain(`Jarvis-Local-Checks-v1: ${releaseSha}`);
   expect(state.command).toHaveBeenCalledWith("cargo", expect.arrayContaining(["clippy", "--all-targets", "-D", "warnings"]), false, expect.objectContaining({ CI: "true" }));
   expect(state.command).toHaveBeenCalledWith("cargo", expect.arrayContaining(["test", "--locked"]), false, expect.objectContaining({ CI: "true" }));
 });
-it("dispatches the combined macOS and Linux release after the local gates", async () => {
-  process.argv.push("--target", "macos-linux");
+it.each(["macos-linux", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"])("rejects release targets outside macOS before changing any files: %s", async target => {
+  process.argv.push("--target", target);
   await import("./release");
-  expect(process.exitCode).toBe(0);
-  expect(state.command).toHaveBeenCalledWith("gh", ["workflow", "run", "release-macos.yml", "--repo", "paulovnas/jarvis", "--ref", "main", "-f", "tag=v0.8.4-beta", "-f", "publish=true", "-f", "target=macos-linux"]);
-  expect(state.tagContents).toContain(`Jarvis-Local-Checks-v1: ${releaseSha}`);
+  expect(process.exitCode).toBe(1);
+  expect(state.command).not.toHaveBeenCalled();
+  expect(console.error).toHaveBeenCalledWith(expect.stringContaining("apenas macOS Apple Silicon"));
+});
+it.each(["main moved", "remote tag differs", "remote tag missing locally"])("preserves local files when remote refs conflict: %s", async conflict => {
+  if (conflict === "main moved") state.remote = "d".repeat(40);
+  else state.remoteTag = "d".repeat(40);
+  if (conflict === "remote tag differs") state.tagCommit = state.head;
+  await import("./release");
+  expect(process.exitCode).toBe(1);
+  expect(readFileSync(path.join(state.root, "package.json"), "utf8")).toContain("0.8.3-beta.1");
+  expect(state.command.mock.calls.some(([program, args]) => program === "git" && ["fetch", "pull", "commit", "push"].includes((args as string[])[0]))).toBe(false);
 });
 it("stops before changing the version when automatic notes generation fails", async () => {
   const original = state.command.getMockImplementation()!;
@@ -150,12 +168,10 @@ it("uses the current launcher to select a validated release source without repea
   for (const check of ["bun run check", "cargo clippy", "cargo test", "check-linux-keyring.sh"]) expect(workflow).not.toContain(check);
   expect(workflow).toContain("bun scripts/release-ci.ts stage");
   const native = readFileSync(path.join(process.cwd(), ".github/workflows/native-validation.yml"), "utf8");
-  for (const required of ["src-tauri/**", "bun.lock", "package.json", "macos-15", "windows-2022", "ubuntu-24.04", "bun scripts/native-validation.ts", "needs.changes.outputs.required == 'true'", "check-linux-keyring.sh"]) expect(native).toContain(required);
+  for (const required of ["src-tauri/**", "bun.lock", "package.json", "runs-on: macos-15", "bun scripts/native-validation.ts", "needs.changes.outputs.required == 'true'"]) expect(native).toContain(required);
   expect(native).toContain("--lib -- system:: secrets::");
-  expect(native).toContain("openai_codex::charm_hyper::");
-  expect(native).toContain("CMAKE_POLICY_DEFAULT_CMP0091=NEW");
-  expect(native).toContain("CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded");
-  expect(native).toContain("cargo clean --manifest-path src-tauri/Cargo.toml --package whisper-rs-sys");
+  expect(native).not.toContain("openai_codex::charm_hyper::");
+  expect(native).not.toMatch(/matrix:|windows-2022|check-linux-keyring|CMAKE_MSVC_RUNTIME_LIBRARY/);
   expect(native).toContain("bun run build:extension");
   expect(native).toContain("github.event_name == 'pull_request' && github.ref || github.sha");
   expect(native).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
@@ -168,27 +184,14 @@ it("allows enough time to upload every signed release artifact", () => {
   expect(publishJob).toBeDefined();
   expect(publishJob).toContain("timeout-minutes: 30");
 });
-it("selects one macOS runner while retaining all three runners in the default release workflow", () => {
+it("builds only for macOS Apple Silicon with no platform choice at dispatch", () => {
   const workflow = readFileSync(path.join(process.cwd(), ".github/workflows/release-macos.yml"), "utf8");
-  expect(workflow).toContain("RELEASE_SELECTION: ${{ inputs.target }}");
-  expect(workflow).toContain("default: all");
-  const matrix = workflow.match(/include: \$\{\{ fromJSON\(inputs\.target == 'aarch64-apple-darwin' && '([^']+)' \|\| inputs\.target == 'macos-linux' && '[^']+' \|\| '([^']+)'\) \}\}/);
-  expect(matrix).not.toBeNull();
-  expect(JSON.parse(matrix![1])).toEqual([{ runner: "macos-15", target: "aarch64-apple-darwin" }]);
-  expect(JSON.parse(matrix![2])).toEqual([
-    { runner: "macos-15", target: "aarch64-apple-darwin" },
-    { runner: "windows-2022", target: "x86_64-pc-windows-msvc" },
-    { runner: "ubuntu-24.04", target: "x86_64-unknown-linux-gnu" },
-  ]);
-});
-it("selects only the macOS and Linux runners for the combined release", () => {
-  const workflow = readFileSync(path.join(process.cwd(), ".github/workflows/release-macos.yml"), "utf8");
-  const matrix = workflow.match(/inputs\.target == 'macos-linux' && '([^']+)'/);
-  expect(matrix).not.toBeNull();
-  expect(JSON.parse(matrix![1])).toEqual([
-    { runner: "macos-15", target: "aarch64-apple-darwin" },
-    { runner: "ubuntu-24.04", target: "x86_64-unknown-linux-gnu" },
-  ]);
+  const [build] = workflow.split("\n  publish:");
+  expect(build).toContain("runs-on: macos-15");
+  expect(build).toContain("RELEASE_TARGET: aarch64-apple-darwin");
+  expect(build).toContain("RELEASE_SELECTION: aarch64-apple-darwin");
+  expect(build).toContain('bun run tauri build --target "$RELEASE_TARGET" --bundles app,dmg');
+  expect(build).not.toMatch(/^ {6}target:|matrix:|inputs\.target|windows-2022|ubuntu-24\.04|--bundles (nsis|deb)/m);
 });
 it("declares Linux desktop and Chromium dependencies for a clean DEB installation", () => {
   const config = JSON.parse(readFileSync(path.join(process.cwd(), "src-tauri/tauri.linux.conf.json"), "utf8")) as { bundle: { linux: { deb: { depends: string[] } } } };
@@ -196,27 +199,16 @@ it("declares Linux desktop and Chromium dependencies for a clean DEB installatio
     expect(config.bundle.linux.deb.depends).toContain(dependency);
   }
 });
-it("uses a pinned portability shim source when packaging the Linux AppImage", () => {
-  const workflow = readFileSync(path.join(process.cwd(), ".github/workflows/release-macos.yml"), "utf8");
-  const linuxBuild = workflow.split("- name: Compilar DEB e AppImage e assinar atualização")[1].split("- name: Verificar e preparar artefatos")[0];
-  expect(linuxBuild).toMatch(/ANYLINUX_LIB_SOURCE: https:\/\/raw\.githubusercontent\.com\/FabianLars\/Anylinux-AppImages\/[a-f0-9]{40}\/useful-tools\/lib\/anylinux\.c/);
-});
-it("prepares matching native Chromium libraries and the pinned bundler for every CI platform", () => {
+it("prepares native Chromium and the pinned bundler before the Mac build and tests", () => {
   const native = readFileSync(path.join(process.cwd(), ".github/workflows/native-validation.yml"), "utf8");
   const release = readFileSync(path.join(process.cwd(), ".github/workflows/release-macos.yml"), "utf8");
   for (const workflow of [native, release]) {
-    expect(workflow).toContain("ubuntu-24.04");
-    expect(workflow).not.toContain("ubuntu-22.04");
-    for (const dependency of ["ninja-build", "libgtk-4-dev", "libx11-dev", "libnss3-dev", "libgbm-dev"]) expect(workflow).toContain(dependency);
     expect(workflow).toContain(`~/.cache/jarvis/cef/${CEF_BINDINGS_VERSION}`);
     expect(workflow).toContain(TAURI_CEF_REVISION);
     const preparation = workflow.indexOf("run: bun scripts/prepare-cef-ci.ts");
     expect(workflow).toContain("if ! command -v ninja >/dev/null 2>&1; then");
     expect(workflow).toContain("HOMEBREW_NO_AUTO_UPDATE=1 brew install ninja");
-    expect(workflow).toContain("Get-Command ninja -ErrorAction SilentlyContinue");
-    expect(workflow).toContain("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }");
     expect(workflow.indexOf("brew install ninja")).toBeLessThan(preparation);
-    expect(workflow.indexOf("Get-Command ninja")).toBeLessThan(preparation);
     expect(preparation).toBeGreaterThan(workflow.indexOf("rustup default stable"));
     expect(preparation).toBeLessThan(workflow.indexOf(workflow === native ? "cargo test --locked" : "run: bun run tauri build"));
   }
@@ -226,27 +218,28 @@ it("prepares matching native Chromium libraries and the pinned bundler for every
   expect(release).not.toContain("bunx tauri");
   expect(readFileSync(path.join(process.cwd(), "src-tauri/src/core/browser_runtime.rs"), "utf8")).toContain(`const CEF_VERSION: &str = "${CEF_BINDINGS_VERSION}"`);
 });
-it("prepares and transports installed release notes for every platform before publication", () => {
+it("transports the validated Mac artifacts and installed notes before publication", () => {
   const workflow = readFileSync(path.join(process.cwd(), ".github/workflows/release-macos.yml"), "utf8");
   const [build, publication] = workflow.split("\n  publish:");
   const prepare = build.indexOf("bun scripts/release-ci.ts prepare");
   expect(prepare).toBeGreaterThan(0);
-  for (const target of ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]) {
-    expect(build.indexOf(`--target ${target}`)).toBeGreaterThan(prepare);
-  }
+  expect(build.indexOf('bun run tauri build --target "$RELEASE_TARGET"')).toBeGreaterThan(prepare);
   expect(build.lastIndexOf("actions/checkout@")).toBeLessThan(prepare);
   expect(build).toContain("path: release-artifacts/");
-  expect(publication).toContain("merge-multiple: true");
+  const artifact = "name: jarvis-${{ env.RELEASE_TARGET }}-${{ github.run_id }}-${{ github.run_attempt }}";
+  expect(build).toContain(artifact);
+  expect(publication).toContain(artifact);
   expect(publication).toContain("path: release-artifacts");
   const download = publication.indexOf("actions/download-artifact@");
   expect(download).toBeGreaterThan(publication.lastIndexOf("actions/checkout@"));
   expect(publication.indexOf("bun scripts/release-ci.ts publish")).toBeGreaterThan(download);
 });
-it("keeps dry-run entirely local and read-only", async () => {
+it("keeps the default Mac dry-run entirely local and read-only", async () => {
   process.argv.push("--dry-run");
   await import("./release");
   expect(process.exitCode).toBe(0);
   expect(state.command).not.toHaveBeenCalled();
+  expect(console.info).toHaveBeenCalledWith(expect.stringContaining("Somente macOS Apple Silicon"));
   expect(readFileSync(path.join(state.root, "package.json"), "utf8")).toContain("0.8.3-beta.1");
 });
 it("shows only the selected macOS packages in a read-only dry-run", async () => {
@@ -318,7 +311,7 @@ it("retries the unchanged local version commit after checks failed before tag cr
 
 it.each([true, false])("reuses only a tag whose validation belongs to the same release commit: %s", async valid => {
   writeFileSync(path.join(state.root, "package.json"), JSON.stringify({ version: "0.8.4-beta" }));
-  state.head = releaseSha; state.remote = releaseSha; state.tagCommit = releaseSha;
+  state.head = releaseSha; state.remote = releaseSha; state.tagCommit = releaseSha; state.remoteTag = tagObject;
   state.tagContents = `Jarvis 0.8.4-beta\n\nNotas preservadas.\n\nJarvis-Local-Checks-v1: ${valid ? releaseSha : originalSha}\n`;
   await import("./release");
   expect(process.exitCode).toBe(valid ? 0 : 1);

@@ -82,6 +82,34 @@ async fn disabled_generation_fails_without_credentials_or_network() {
 }
 
 #[test]
+fn saved_v35_model_stays_visible_until_the_user_updates_the_selection() {
+    let home = tempfile::tempdir().unwrap();
+    let state = AppState::default();
+    account(&state, home.path(), "codex", "openai-codex");
+    account(&state, home.path(), "google", "antigravity");
+    state.with_connection(home.path(), |db| {
+        db.execute_batch("ALTER TABLE image_generation_config ADD COLUMN model TEXT;
+            INSERT INTO image_generation_config(id,account_alias,model) VALUES(1,'codex','gpt-image-2');")
+            .map_err(|_| AgentError::storage())
+    }).unwrap();
+
+    assert_eq!(
+        load(&state, home.path()).unwrap().model.as_deref(),
+        Some("gpt-image-2")
+    );
+    assert!(!enabled(&state, home.path()));
+    assert_eq!(
+        save(&state, home.path(), Some("google".into()))
+            .unwrap()
+            .model
+            .as_deref(),
+        Some(MODEL)
+    );
+    assert!(enabled(&state, home.path()));
+    assert_eq!(save(&state, home.path(), None).unwrap().model, None);
+}
+
+#[test]
 fn request_uses_fixed_model_and_owned_references_only() {
     let credential: CodexCredential = serde_json::from_value(json!({"version":1,"access":"test","refresh":"test","expires":9999999999999u64,"accountId":"test","projectId":"project"})).unwrap();
     let home = tempfile::tempdir().unwrap();

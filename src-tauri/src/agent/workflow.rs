@@ -664,33 +664,13 @@ impl Execution {
                     .custom_agent()
                     .is_ok_and(|agent| agent.native_role == Some(Role::ImageGenerator)))
     }
-    pub(super) fn video_specialist(&self) -> bool {
-        self.role == Role::Video
-            || (self.flow == Flow::Custom
-                && self
-                    .custom_agent()
-                    .is_ok_and(|agent| agent.native_role == Some(Role::Video)))
-    }
     pub(super) fn native_app(&self) -> Option<&tauri::AppHandle> {
         self.hub.env.browser_app.as_ref()
     }
     pub(super) fn publication(&self) -> bool {
         self.flow == Flow::Publication
     }
-    pub(super) fn design_resources(&self) -> bool {
-        self.designer()
-            || (self.flow == Flow::Custom
-                && (self.allowed("design_search") || self.allowed("design_read")))
-    }
-    pub(super) fn design_inspection_only(&self) -> bool {
-        let writes = if self.flow == Flow::Custom {
-            self.custom_agent()
-                .is_ok_and(|agent| agent.capability == catalog::Capability::Commands)
-        } else {
-            self.role.writes()
-        };
-        self.discovery() || !writes || !self.scope.iter().any(|scope| scope == ".")
-    }
+    #[cfg(test)]
     pub(super) fn design_inputs(&self) -> Result<(Vec<String>, String), AgentError> {
         let state = self
             .hub
@@ -1051,18 +1031,10 @@ impl Execution {
         }
         let screenshot_export =
             tool.name == "browser_screenshot" && tool.args["savePath"].is_string();
-        let video_project = tool.name == "video_run";
         let paths_allowed = if screenshot_export {
             dispatch::path_allowed(
                 &self.hub.root.root,
                 &json!({"path":tool.args["savePath"]}),
-                &self.scope,
-                self.role,
-            )
-        } else if video_project {
-            dispatch::path_allowed(
-                &self.hub.root.root,
-                &json!({"path":tool.args["path"]}),
                 &self.scope,
                 self.role,
             )
@@ -1083,9 +1055,7 @@ impl Execution {
         } else {
             dispatch::path_allowed(&self.hub.root.root, &tool.args, &self.scope, self.role)
         };
-        if (screenshot_export
-            || video_project
-            || matches!(tool.name.as_str(), "write" | "edit" | "apply_patch"))
+        if (screenshot_export || matches!(tool.name.as_str(), "write" | "edit" | "apply_patch"))
             && !paths_allowed
         {
             return Some("O arquivo está fora do escopo atribuído ao agente.".into());
@@ -1483,10 +1453,6 @@ fn recovery_inspection_tool(name: &str, mcp_mutating: bool) -> bool {
             | "terminal_list"
             | "terminal_output"
             | "workflow_check"
-            | "design_search"
-            | "design_read"
-            | "video_docs"
-            | "video_tools"
             | "ctx_search"
             | "ctx_stats"
             | "beads_show"
@@ -1521,6 +1487,7 @@ pub(super) fn compaction_context(
     options: &TurnOptions,
 ) -> Result<(String, Vec<Value>), AgentError> {
     let flow = options.workflow.unwrap_or_default();
+    flow.require_available()?;
     if flow == Flow::Custom {
         if let Some(id) = options.custom_agent_id.as_deref() {
             let agent = catalog::read(home)?.resolve_agent(id)?;
@@ -1572,10 +1539,6 @@ pub(super) fn compaction_context(
                 .is_some_and(|name| name.starts_with("hub_"))
         });
     }
-    if role == Role::Designer {
-        definitions.extend(crate::core::design::definitions());
-        definitions.push(super::impeccable::definition());
-    }
     Ok((text, definitions))
 }
 
@@ -1586,6 +1549,7 @@ pub(super) fn validate_options(
     options: &TurnOptions,
     conversation_id: &str,
 ) -> Result<(), AgentError> {
+    options.workflow.unwrap_or_default().require_available()?;
     options.executor.require_available()?;
     let global = library::conversation_project(state, home, conversation_id)?
         == library::companion::GLOBAL_PROJECT_ID;
@@ -1595,13 +1559,7 @@ pub(super) fn validate_options(
             || options.custom_workflow_id.is_some()
             || matches!(
                 options.workflow,
-                Some(
-                    Flow::Planned
-                        | Flow::Complete
-                        | Flow::Designer
-                        | Flow::Video
-                        | Flow::Publication
-                )
+                Some(Flow::Planned | Flow::Complete | Flow::Designer | Flow::Publication)
             ))
     {
         return Err(invalid(
@@ -1671,12 +1629,7 @@ pub(super) fn validate_options(
             (None, Some(_)) => {
                 let agent =
                     custom::resolve_agent(state, oauth, home, options, conversation_id, false)?;
-                if global
-                    && matches!(
-                        agent.native_role,
-                        Some(Role::Designer | Role::Video | Role::Github)
-                    )
-                {
+                if global && matches!(agent.native_role, Some(Role::Designer | Role::Github)) {
                     return Err(invalid(
                         "Este agente precisa de uma conversa vinculada a um projeto.",
                     ));

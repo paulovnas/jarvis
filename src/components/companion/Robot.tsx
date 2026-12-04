@@ -11,14 +11,13 @@ export interface RobotProps {
   dragging?: boolean;
   expanded?: boolean;
   walking?: boolean;
-  gesture?: "none" | "wink" | "surprised" | "sleepy" | "poke" | "dizzy" | "sleep" | "stretch" | "curious" | "listen" | "speak";
-  voiceLevel?: number;
+  gesture?: "none" | "wink" | "surprised" | "sleepy" | "poke" | "dizzy" | "sleep" | "stretch" | "curious";
   lookX?: number;
   lookY?: number;
 }
 
 export function Robot(props: RobotProps) {
-  return <Suspense fallback={<RobotFallback status={props.status} gesture={props.gesture} voiceLevel={props.voiceLevel} renderer="loading" />}>
+  return <Suspense fallback={<RobotFallback status={props.status} gesture={props.gesture} renderer="loading" />}>
     <RiveRobot {...props} />
   </Suspense>;
 }

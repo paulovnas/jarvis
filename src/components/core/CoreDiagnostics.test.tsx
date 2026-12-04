@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
+import { activeCoreItem } from "@/core/core-components";
 import { CORE_DETAILS } from "@/core/core-presentation";
 import type { CoreController } from "@/hooks/use-core";
 import { coreFixture } from "@/test/core-fixtures";
@@ -39,22 +40,26 @@ it("shows bundled Chromium checks separately from package repair actions", () =>
 });
 
 it("directs bundled component recovery to the app instead of installing or repairing an external Core", () => {
-  const core = controller(); const item = core.snapshot!.items[3];
+  const core = controller(); const item = core.snapshot!.items[0];
   item.bundled = true; item.healthError = "Arquivo nativo ausente"; core.snapshot!.ready = false;
   render(<CoreDiagnostics core={core} onClose={vi.fn()} />);
   expect(screen.getByText("Incluído no Jarvis; atualizado com o aplicativo.")).toBeVisible();
   expect(screen.getByText("Atualize ou reinstale o Jarvis para recuperar este componente nativo.")).toBeVisible();
-  for (const action of ["Instalar", "Reparar", "Reinstalar"]) expect(screen.queryByRole("button", { name: `${action} Impeccable` })).not.toBeInTheDocument();
+  for (const action of ["Instalar", "Reparar", "Reinstalar"]) expect(screen.queryByRole("button", { name: `${action} Context-mode` })).not.toBeInTheDocument();
 });
 
 it("describes every component and reuses completed diagnostics until explicitly refreshed", async () => {
   const core = controller();
+  const items = core.snapshot!.items;
+  items.push({ ...items[0], id: "openmontage", name: "OpenMontage", diagnostics: [], error: "Legacy package error" });
   render(<CoreDiagnostics core={core} onClose={vi.fn()} />);
-  for (const item of core.snapshot!.items) {
+  for (const item of items.filter(activeCoreItem)) {
     expect(screen.getByText(CORE_DETAILS[item.id].summary)).toBeVisible();
     expect(screen.queryByText(CORE_DETAILS[item.id].description)).not.toBeInTheDocument();
     expect(screen.queryByText(`Runtime de ${item.name}`)).not.toBeInTheDocument();
   }
+  expect(screen.queryByText("OpenMontage")).not.toBeInTheDocument();
+  expect(screen.queryByText("Core funcional · ação pendente")).not.toBeInTheDocument();
   expect(core.diagnose).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Analisar novamente" }));
   expect(core.diagnose).toHaveBeenCalledOnce();
@@ -112,7 +117,7 @@ it("keeps failed checks and their recovery action visible without expanding pass
   expect(core.repair).toHaveBeenCalledWith("context-mode", false);
 });
 
-it("preserves installation and OpenMontage configuration actions", async () => {
+it("preserves installation actions and hides retired configuration", async () => {
   const core = controller();
   const item = core.snapshot!.items[0];
   item.installed = false; item.installedVersion = null; item.configured = false;
@@ -121,8 +126,7 @@ it("preserves installation and OpenMontage configuration actions", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Instalar Context-mode" }));
   expect(core.install).toHaveBeenCalledWith(["context-mode"]);
   expect(screen.queryByRole("button", { name: "Configurar OpenMontage" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Verificações de OpenMontage" }));
-  expect(screen.getByRole("button", { name: "Configurar OpenMontage" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Verificações de OpenMontage" })).not.toBeInTheDocument();
 });
 
 it("allows closing during diagnosis while preventing duplicate analysis and installation cancellation", () => {

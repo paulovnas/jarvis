@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { RowsSkeleton } from "@/components/layout/LoadingSkeletons";
 import { Progress } from "@/components/ui/progress";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { ACTIVE_CORE_IDS, activeCore, coreError, optionalCore, type CoreId } from "@/core/core-components";
+import { ACTIVE_CORE_IDS, activeCoreItem, coreError, optionalCore, type CoreId } from "@/core/core-components";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/TextInput";
 import { Label } from "@/components/ui/label";
@@ -21,21 +21,19 @@ import { CoreInstallProgress } from "@/components/core/CoreInstallProgress";
 import { CoreReinstallDialog } from "@/components/core/CoreReinstallDialog";
 import { BrowserRuntimeRow } from "@/components/core/BrowserRuntimeRow";
 import { Hint } from "@/components/ui/hint";
-import { OpenMontageConfiguration } from "./OpenMontageConfiguration";
 
 export function CorePanel({ core, setup = false }: { core: CoreController; setup?: boolean }) {
   const { snapshot, error, busy, install, refresh, check, repair } = core;
   const [configuring, setConfiguring] = useState(false);
-  const [configuringVideo, setConfiguringVideo] = useState(false);
   const [diagnostics, setDiagnostics] = useState(false);
   const [reinstall, setReinstall] = useState<CoreId | null>(null);
   const [expanded, setExpanded] = useState<CoreId | null>(null);
   if (!snapshot && !error) return <div className="space-y-3"><Skeleton className="h-5 w-24" /><Card className="settings-group"><CardContent className="p-0"><RowsSkeleton label="Carregando Core" count={ACTIVE_CORE_IDS.length} /></CardContent></Card></div>;
   if (!snapshot) return <div role="alert" className="space-y-3"><p className="text-sm text-destructive">{error}</p><Button variant="outline" onClick={() => void refresh()}>Tentar novamente</Button></div>;
-  const items = snapshot.items.filter(item => activeCore(item.id));
+  const items = snapshot.items.filter(activeCoreItem);
   const essential = items.filter(item => !optionalCore(item.id));
   const missing = essential.filter(item => !item.bundled && !item.installed).map(item => item.id);
-  const reinstallTarget = snapshot.items.find(item => item.id === reinstall);
+  const reinstallTarget = items.find(item => item.id === reinstall);
   return <TooltipProvider delay={150}><section aria-label="Core" className="space-y-4">
     <div className="flex items-center justify-between gap-3">
       <div className="flex items-center gap-2"><Cpu className="size-4 text-primary" /><h2 className="text-sm font-medium">Core</h2><Badge variant="outline" className="font-mono text-[10px] text-muted-foreground">{essential.filter(item => item.installed && item.configured && !item.healthError).length}/{essential.length} essenciais</Badge></div>
@@ -63,7 +61,6 @@ export function CorePanel({ core, setup = false }: { core: CoreController; setup
             {!item.bundled && (canInstall || item.updateAvailable) && <Button size="sm" variant={setup ? "default" : "outline"} disabled={busy} onClick={() => void install([item.id])} aria-label={`${action} ${item.name}`} className="cursor-pointer text-xs"><Download className="size-3" />{action}</Button>}
             {canReinstall && <Button size="sm" variant="outline" disabled={busy} onClick={() => setReinstall(item.id)} aria-label={`Reinstalar ${item.name}`} className="cursor-pointer text-xs"><Wrench className="size-3" />Reinstalar</Button>}
             {item.id === "context7" && item.installed && <Hint content={item.configured ? "Alterar chave" : "Configurar Context7"}><Button size={item.configured ? "icon-sm" : "sm"} variant={item.configured ? "ghost" : "outline"} aria-label={item.configured ? "Alterar chave" : "Configurar Context7"} disabled={busy} onClick={() => setConfiguring(true)} className="cursor-pointer text-xs"><KeyRound className="size-3.5" />{!item.configured && "Configurar Context7"}</Button></Hint>}
-            {item.id === "openmontage" && item.installed && <Hint content="Configurar OpenMontage"><Button size="icon-sm" variant="ghost" aria-label="Configurar OpenMontage" disabled={busy} onClick={() => setConfiguringVideo(true)} className="cursor-pointer"><KeyRound className="size-3.5" /></Button></Hint>}
             <CollapsibleTrigger render={<Button size="icon-sm" variant="ghost" />} aria-label={`Detalhes de ${item.name}`} className="cursor-pointer text-muted-foreground"><ChevronDown aria-hidden="true" className={`size-3.5 ${open ? "rotate-180" : ""}`} /></CollapsibleTrigger>
           </div>
         </div>
@@ -71,7 +68,6 @@ export function CorePanel({ core, setup = false }: { core: CoreController; setup
         {(item.healthError || item.error) && !item.stage && <p role="alert" className="mt-2 text-xs text-destructive">{item.healthError ?? item.error}</p>}
         {open && <CollapsibleContent className="ml-7 space-y-2 pt-3">
           <p className="max-w-prose text-xs leading-5 text-muted-foreground">{description}</p>
-          {item.id === "impeccable" && !item.bundled && <p className="text-xs leading-5 text-muted-foreground">O Impeccable instala o motor local e as skills de design. O download e a preparação podem levar alguns minutos.</p>}
           <Button size="sm" variant="link" aria-label={`Abrir ${item.name} no GitHub`} className="h-auto cursor-pointer px-0 text-xs" onClick={() => void openUrl(item.repository).catch(() => toast.error("Não foi possível abrir o GitHub."))}><ExternalLink className="size-3" />GitHub</Button>
         </CollapsibleContent>}
       </Collapsible>;
@@ -79,7 +75,6 @@ export function CorePanel({ core, setup = false }: { core: CoreController; setup
     {setup && missing.length > 1 && <Button className="w-full" disabled={busy} onClick={() => void install(missing)}><Download className="size-4" />Instalar ferramentas essenciais</Button>}
     {diagnostics && <Suspense fallback={<Skeleton className="h-12 w-full" />}><CoreDiagnostics core={core} onClose={() => setDiagnostics(false)} /></Suspense>}
     <Context7Configuration open={configuring} onOpenChange={setConfiguring} onSaved={refresh} />
-    <OpenMontageConfiguration open={configuringVideo} onOpenChange={setConfiguringVideo} onSaved={refresh} />
     <CoreReinstallDialog name={reinstallTarget?.name} open={reinstall !== null} busy={busy} onOpenChange={open => { if (!open) setReinstall(null); }} onConfirm={() => { if (reinstall) void repair(reinstall, true); setReinstall(null); }} />
   </section></TooltipProvider>;
 }

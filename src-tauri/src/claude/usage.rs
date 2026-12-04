@@ -53,7 +53,6 @@ fn empty() -> AccountUsage {
         plan: None,
         windows: vec![],
         reset_credits: None,
-        credit_balance: None,
         error: None,
     }
 }

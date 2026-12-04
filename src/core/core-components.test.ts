@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { coreFixture } from "@/test/core-fixtures";
-import { ACTIVE_CORE_IDS, activeCore, coreDownloadEventSchema, coreSnapshotSchema } from "./core-components";
+import { ACTIVE_CORE_IDS, activeCoreItem, coreDownloadEventSchema, coreSnapshotSchema } from "./core-components";
 
 it("preserves browser bundle diagnostics without adding it to separately installed Core packages", () => {
   const snapshot = coreFixture();
@@ -12,29 +12,27 @@ it("preserves browser bundle diagnostics without adding it to separately install
   expect(coreSnapshotSchema.safeParse({ ...snapshot, browserRuntime: { ...browserRuntime, state: "installable" } }).success).toBe(false);
 });
 
-it("defaults older Core snapshots to installable components and preserves native bundled metadata", () => {
+it("defaults older Core snapshots to unbundled components", () => {
   const snapshot = coreFixture();
   const legacy = { ...snapshot, items: snapshot.items.map(item => ({ ...item, bundled: undefined })) };
   expect(coreSnapshotSchema.parse(legacy).items.every(item => item.bundled === false)).toBe(true);
-  snapshot.items.find(item => item.id === "impeccable")!.bundled = true;
-  expect(coreSnapshotSchema.parse(snapshot).items.find(item => item.id === "impeccable")!.bundled).toBe(true);
 });
 
-it("accepts the unified OpenMontage Core with only Context7 optional", () => {
+it("accepts historical Core snapshots with only Context7 optional", () => {
   const snapshot = coreFixture();
   const context7 = snapshot.items.find(item => item.id === "context7")!;
   context7.installed = false;
   context7.configured = false;
   context7.installedVersion = null;
   expect(coreSnapshotSchema.safeParse(snapshot).success).toBe(true);
-  expect(snapshot.items).toHaveLength(9);
+  expect(snapshot.items).toHaveLength(7);
   expect(coreDownloadEventSchema.parse({ id: "openmontage", download: { receivedBytes: 4096, totalBytes: null } }).id).toBe("openmontage");
   expect(coreDownloadEventSchema.parse({ id: "audiovisual", download: { receivedBytes: 4096, totalBytes: null } }).id).toBe("audiovisual");
   expect(coreDownloadEventSchema.parse({ id: "comfyui", download: { receivedBytes: 4096, totalBytes: null } }).id).toBe("comfyui");
   expect(coreDownloadEventSchema.parse({ id: "graft", download: { receivedBytes: 4096, totalBytes: null } }).id).toBe("graft");
 });
 
-it.each(["impeccable", "openmontage", "comfyui", "graft"] as const)("requires %s for Core readiness", id => {
+it.each(["comfyui", "graft"] as const)("requires %s for Core readiness", id => {
   const snapshot = coreFixture();
   const item = snapshot.items.find(item => item.id === id)!;
   item.installed = false;
@@ -55,24 +53,25 @@ it("requires a healthy Graft runtime even when its package is installed", () => 
 
 it("rejects incomplete or duplicate component snapshots instead of releasing onboarding", () => {
   const snapshot = coreFixture();
-  expect(coreSnapshotSchema.safeParse({ ...snapshot, items: snapshot.items.filter(item => item.id !== "openmontage") }).success).toBe(false);
+  expect(coreSnapshotSchema.safeParse({ ...snapshot, items: snapshot.items.filter(item => item.id !== "comfyui") }).success).toBe(false);
   expect(coreSnapshotSchema.safeParse({ ...snapshot, items: [...snapshot.items.slice(0, -1), snapshot.items[0]] }).success).toBe(false);
 });
 
-it("preserves complete historical Core snapshots without accepting a partial migration", () => {
+it("preserves historical Core snapshots with retired components", () => {
   const snapshot = coreFixture();
-  const video = snapshot.items.find(item => item.id === "openmontage")!;
-  const legacy = { ...snapshot, items: [...snapshot.items.filter(item => item.id !== "openmontage"), { ...video, id: "hyperframes", name: "Hyperframes" }, { ...video, id: "audiovisual", name: "Audiovisual" }] };
+  const video = snapshot.items[0];
+  const legacy = { ...snapshot, items: [...snapshot.items, { ...video, id: "hyperframes", name: "Hyperframes" }, { ...video, id: "audiovisual", name: "Audiovisual" }] };
   expect(coreSnapshotSchema.safeParse(legacy).success).toBe(true);
-  expect(coreSnapshotSchema.safeParse({ ...snapshot, items: [...snapshot.items, legacy.items[legacy.items.length - 1]] }).success).toBe(false);
+  expect(coreSnapshotSchema.safeParse({ ...snapshot, items: [...snapshot.items, legacy.items[legacy.items.length - 1]] }).success).toBe(true);
 });
 
-it("replaces OpenDesign in active Core resources while preserving historical snapshots", () => {
+it("keeps legacy design snapshots readable without listing their components as active", () => {
   const snapshot = coreFixture();
-  const design = snapshot.items.find(item => item.id === "impeccable")!;
-  const legacy = { ...snapshot, items: snapshot.items.map(item => item.id === "impeccable" ? { ...item, id: "open-design", name: "Open Design" } : item) };
-  expect(ACTIVE_CORE_IDS).toContain("impeccable");
-  expect(activeCore("open-design")).toBe(false);
-  expect(coreSnapshotSchema.safeParse(legacy).success).toBe(true);
-  expect(coreSnapshotSchema.safeParse({ ...snapshot, items: [...snapshot.items, { ...design, id: "open-design" }] }).success).toBe(false);
+  const reference = snapshot.items[0];
+  for (const id of ["impeccable", "open-design"] as const) {
+    const legacy = { ...snapshot, items: [...snapshot.items, { ...reference, id, name: id }] };
+    expect(coreSnapshotSchema.safeParse(legacy).success).toBe(true);
+    expect(activeCoreItem({ id })).toBe(false);
+  }
+  expect(ACTIVE_CORE_IDS).not.toContain("impeccable");
 });

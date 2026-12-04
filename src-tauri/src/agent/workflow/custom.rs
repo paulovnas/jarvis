@@ -154,14 +154,11 @@ pub(super) fn native_designer(agent: &catalog::AgentDefinition) -> bool {
 }
 
 pub(super) fn capability_allows(capability: Capability, name: &str) -> bool {
-    if name == "image_process" {
+    if name == "image_process" || name.starts_with("video_") {
         return false;
     }
     if name == "generate_image" {
         return true;
-    }
-    if matches!(name, "video_run" | "video_wait" | "video_cancel") {
-        return capability == Capability::Commands;
     }
     if crate::agent::http::mutating(name) {
         return capability == Capability::Commands;
@@ -196,7 +193,6 @@ pub(super) fn capability_allows(capability: Capability, name: &str) -> bool {
             | "jarvis_propose_mcp"
             | "jarvis_propose_hook"
             | "jarvis_propose_plugin"
-            | "impeccable"
     ) || crate::core::context::needs_approval(name)
     {
         return capability == Capability::Commands;

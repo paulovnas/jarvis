@@ -16,7 +16,6 @@ import { ChatCleanupSettings } from "./ChatCleanupSettings";
 import { SystemSettings } from "./SystemSettings";
 import { TerminalSettings } from "./TerminalSettings";
 import { BrowserSettings } from "./BrowserSettings";
-import { VoiceSettings } from "@/components/voice/VoiceSettings";
 import { BackupSettings } from "./BackupSettings";
 import { WorkspaceSettings } from "./WorkspaceSettings";
 import { WorkflowSettings } from "./WorkflowSettings";
@@ -30,7 +29,6 @@ import {
   BookOpen,
   ExternalLink,
   Globe,
-  Mic,
   Plus,
   Plug,
   Package,
@@ -75,7 +73,6 @@ const SETTINGS_SECTIONS = [
               { value: "general", label: "Geral", Icon: Settings, iconClassName: "bg-muted-foreground/55", description: "Preferências do aplicativo e organização das conversas." },
               { value: "terminal", label: "Terminal", Icon: TerminalIcon, iconClassName: "bg-secondary", description: "Shell interativo, argumentos e aparência do terminal integrado." },
               { value: "browser", label: "Navegador", Icon: Globe, iconClassName: "bg-primary", description: "Navegação integrada ou controle do seu navegador pela extensão." },
-              { value: "voice", label: "Jarvis Voice", Icon: Mic, iconClassName: "bg-onedark-purple/55", description: "Dite mensagens no chat e ajuste a voz das notificações do Jarvito." },
               { value: "workspaces", label: "Espaços", Icon: Layers, iconClassName: "bg-onedark-cyan/55", description: "Projetos, conversas e armazenamento local." },
               { value: "tools", label: "Ferramentas", Icon: Plug, iconClassName: "bg-onedark-yellow/55", description: "Prepare e acompanhe as ferramentas do ambiente." },
               { value: "agents", label: "Fluxos", Icon: Users, iconClassName: "bg-onedark-green/55", description: "Organize fluxos e agentes para o seu jeito de trabalhar." },
@@ -181,7 +178,7 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
   }, [activeTab, computerNavigation]);
   const [workflowInitialTab, setWorkflowInitialTab] = useState<"flows" | "agents">("flows");
   const setActiveTab = (value: string) => {
-    if (value !== "general" && value !== "terminal" && value !== "browser" && value !== "voice" && value !== "tools" && value !== "providers" && value !== "agents" && value !== "skills" && value !== "mcps" && value !== "hooks" && value !== "plugins" && value !== "workspaces") return;
+    if (value !== "general" && value !== "terminal" && value !== "browser" && value !== "tools" && value !== "providers" && value !== "agents" && value !== "skills" && value !== "mcps" && value !== "hooks" && value !== "plugins" && value !== "workspaces") return;
     setTab(value);
   };
   const [mcpCount, setMcpCount] = useState<number | null>(null);
@@ -565,7 +562,7 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
     try {
       const fetched = accountList(await readResource("refresh_provider_models", { alias }));
       const refreshed = fetched.find(account => account.alias === alias);
-      if (!refreshed || !refreshed.modelsAvailable) {
+      if (!refreshed || !refreshed.modelsAvailable || refreshed.modelsStale) {
         toast.error("Não foi possível atualizar os modelos", { description: "O catálogo anterior foi mantido. Confira a conexão e tente novamente." });
         return;
       }
@@ -690,8 +687,8 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
 
   const renderAdd = () => {
     const computedAlias = `${aliasPrefix}${suffix}`;
-    const providerSelect = <FieldGroup><Field><FieldLabel htmlFor="account-provider">Provedor</FieldLabel><Select value={provider} onValueChange={value => { if (value) { setProvider(value); setConnectionError(null); } }} disabled={starting || savingCustom}><SelectTrigger id="account-provider" className="w-full cursor-pointer"><SelectValue>{providerKindLabels[provider] ?? provider}</SelectValue></SelectTrigger><SelectContent><SelectGroup>{["openai-codex", "antigravity", "opencode-go", "charm-hyper", "custom"].map(kind => <SelectItem key={kind} value={kind} className="cursor-pointer">{providerKindLabels[kind]}</SelectItem>)}</SelectGroup></SelectContent></Select></Field></FieldGroup>;
-    if (provider === "opencode-go" || provider === "charm-hyper") return <><DialogHeader><DialogTitle>Adicionar {providerKindLabels[provider]}</DialogTitle><DialogDescription>Conecte sua conta usando uma chave de API.</DialogDescription></DialogHeader>{providerSelect}<ApiKeyProviderForm key={provider} providerKind={provider} onBusyChange={setSavingCustom} onCancel={() => setView("list")} onSaved={customSaved} /></>;
+    const providerSelect = <FieldGroup><Field><FieldLabel htmlFor="account-provider">Provedor</FieldLabel><Select value={provider} onValueChange={value => { if (value) { setProvider(value); setConnectionError(null); } }} disabled={starting || savingCustom}><SelectTrigger id="account-provider" className="w-full cursor-pointer"><SelectValue>{providerKindLabels[provider] ?? provider}</SelectValue></SelectTrigger><SelectContent><SelectGroup>{["openai-codex", "antigravity", "opencode-go", "custom"].map(kind => <SelectItem key={kind} value={kind} className="cursor-pointer">{providerKindLabels[kind]}</SelectItem>)}</SelectGroup></SelectContent></Select></Field></FieldGroup>;
+    if (provider === "opencode-go") return <><DialogHeader><DialogTitle>Adicionar {providerKindLabels[provider]}</DialogTitle><DialogDescription>Conecte sua conta usando uma chave de API.</DialogDescription></DialogHeader>{providerSelect}<ApiKeyProviderForm key={provider} providerKind={provider} onBusyChange={setSavingCustom} onCancel={() => setView("list")} onSaved={customSaved} /></>;
     if (provider === "custom") return <><DialogHeader><DialogTitle>Adicionar conta</DialogTitle><DialogDescription>Configure seu endpoint e os limites informados pelo provedor.</DialogDescription></DialogHeader>{providerSelect}<CustomProviderForm onBusyChange={setSavingCustom} onCancel={() => setView("list")} onSaved={customSaved} /></>;
     return (
       <>
@@ -859,7 +856,6 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
                 <SettingsPage value="general">{activeTab === "general" && <div className="w-full space-y-6"><SystemSettings accounts={accounts} /><GlobalDirectorySettings /><ChatCleanupSettings /><BackupSettings accounts={accounts} onRestored={summary => { updateSkillCount(summary.skills); updateMcpCount(summary.mcps); }} /></div>}</SettingsPage>
                 <SettingsPage value="terminal">{activeTab === "terminal" && <TerminalSettings />}</SettingsPage>
                 <SettingsPage value="browser">{activeTab === "browser" && <BrowserSettings />}</SettingsPage>
-                <SettingsPage value="voice">{activeTab === "voice" && <VoiceSettings />}</SettingsPage>
                 <SettingsPage value="workspaces">{activeTab === "workspaces" && <WorkspaceSettings />}</SettingsPage>
                 <SettingsPage value="tools">{activeTab === "tools" && <div className="space-y-6"><ComputerUseSettings /><CoreSettings /></div>}</SettingsPage>
                 <SettingsPage value="agents">{activeTab === "agents" && <WorkflowSettings accounts={accounts} initialTab={workflowInitialTab} />}</SettingsPage>
@@ -875,7 +871,7 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
               {view === "waiting" ? renderWaiting() : view === "reauthorize" ? renderReauthorize() : renderAdd()}
             </DialogContent>
           </Dialog>
-          <Dialog open={open && editingCustom !== null} onOpenChange={next => { if (!next && !savingCustom) setEditingCustom(null); }}><DialogContent className={`dark max-h-[85vh] grid-cols-1 overflow-x-hidden overflow-y-auto wrap-anywhere [scrollbar-gutter:stable] ${editingCustom?.providerKind === "custom" ? "sm:max-w-2xl" : "sm:max-w-xl"}`} aria-describedby={undefined}><DialogHeader className="pr-6"><DialogTitle>{editingCustom?.providerKind === "custom" ? "Editar provedor Custom" : `Editar ${providerKindLabels[editingCustom?.providerKind ?? ""]}`}</DialogTitle></DialogHeader>{editingCustom && (editingCustom.providerKind === "opencode-go" || editingCustom.providerKind === "charm-hyper" ? <ApiKeyProviderForm key={editingCustom.alias} account={editingCustom} providerKind={editingCustom.providerKind} onBusyChange={setSavingCustom} onCancel={() => setEditingCustom(null)} onSaved={customSaved} /> : <CustomProviderForm key={editingCustom.alias} account={editingCustom} onBusyChange={setSavingCustom} onCancel={() => setEditingCustom(null)} onSaved={customSaved} />)}</DialogContent></Dialog>
+          <Dialog open={open && editingCustom !== null} onOpenChange={next => { if (!next && !savingCustom) setEditingCustom(null); }}><DialogContent className={`dark max-h-[85vh] grid-cols-1 overflow-x-hidden overflow-y-auto wrap-anywhere [scrollbar-gutter:stable] ${editingCustom?.providerKind === "custom" ? "sm:max-w-2xl" : "sm:max-w-xl"}`} aria-describedby={undefined}><DialogHeader className="pr-6"><DialogTitle>{editingCustom?.providerKind === "custom" ? "Editar provedor Custom" : `Editar ${providerKindLabels[editingCustom?.providerKind ?? ""]}`}</DialogTitle></DialogHeader>{editingCustom && (editingCustom.providerKind === "opencode-go" ? <ApiKeyProviderForm key={editingCustom.alias} account={editingCustom} providerKind={editingCustom.providerKind} onBusyChange={setSavingCustom} onCancel={() => setEditingCustom(null)} onSaved={customSaved} /> : <CustomProviderForm key={editingCustom.alias} account={editingCustom} onBusyChange={setSavingCustom} onCancel={() => setEditingCustom(null)} onSaved={customSaved} />)}</DialogContent></Dialog>
       </SettingsSurface>
 
       {disconnectAlias && <ProviderRemovalDialog key={disconnectAlias} alias={disconnectAlias} accounts={accounts} onClose={() => setDisconnectAlias(null)} onBusyChange={busy => setDisconnecting(busy ? disconnectAlias : null)} onRemoved={handleProviderRemoved} />}

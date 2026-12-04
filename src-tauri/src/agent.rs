@@ -7,6 +7,7 @@ mod command_sessions;
 mod compaction;
 pub(crate) mod companion;
 pub(crate) mod companion_chat;
+mod composer_context;
 pub(crate) mod computer;
 mod context_manager;
 mod core_runtime;
@@ -24,9 +25,6 @@ pub(crate) mod history;
 mod http;
 pub(crate) mod image_generation;
 pub(crate) mod image_tasks;
-mod impeccable;
-pub(crate) use impeccable::observe_setup as observe_impeccable_setup;
-mod composer_context;
 mod instructions;
 mod journal;
 pub(crate) mod journal_maintenance;
@@ -51,6 +49,7 @@ pub(crate) mod questions;
 pub(crate) mod queue;
 mod read_ahead;
 pub(crate) mod remote;
+pub(crate) mod resource_updates;
 pub(crate) mod response_export;
 mod self_development;
 mod session_writer;
@@ -64,7 +63,6 @@ mod tool_contract;
 mod tool_loop;
 mod tools;
 pub(crate) mod turn_state;
-pub(crate) mod video;
 pub(crate) mod vision;
 pub(crate) mod web_search;
 pub(crate) mod workflow;
@@ -218,6 +216,24 @@ pub struct TurnOptions {
 }
 
 impl TurnOptions {
+    fn auxiliary_text(choice: &workflow::settings::ModelChoice) -> Self {
+        Self {
+            executor: choice.executor,
+            account: choice.account.clone(),
+            model: choice.model.clone(),
+            reasoning: choice.reasoning.clone(),
+            service_tier: choice.service_tier,
+            model_selection: None,
+            mode: Mode::Build,
+            workflow: None,
+            custom_workflow_id: None,
+            custom_agent_id: None,
+            approval_mode: ApprovalMode::Manual,
+            manual_validation: false,
+            automatic_publication: None,
+        }
+    }
+
     fn direct(&self) -> bool {
         match self.workflow {
             Some(
@@ -1225,9 +1241,10 @@ impl Session {
     }
     fn has_active_task(&self) -> Result<bool, AgentError> {
         let data = self.data.lock().map_err(|_| AgentError::internal())?;
-        Ok(data.turns.last().is_some_and(|turn| {
-            tasks::has_active(&turn.turn.tasks) || core_runtime::has_native_live_task(turn)
-        }))
+        Ok(data
+            .turns
+            .last()
+            .is_some_and(|turn| tasks::has_active(&turn.turn.tasks)))
     }
     fn has_unfinished_tasks(&self) -> Result<bool, AgentError> {
         let data = self.data.lock().map_err(|_| AgentError::internal())?;
@@ -1952,7 +1969,6 @@ impl AgentState {
                 manual_compaction: false,
             }),
             emit: Arc::new(move |snapshot| {
-                impeccable::observe_setup(&handle, &snapshot);
                 companion::observe(&handle, &snapshot);
                 companion_chat::changed(&handle, &snapshot);
                 desktop_events::attention(&handle, &snapshot.conversation_id, &snapshot);
@@ -2137,44 +2153,6 @@ pub fn get_agent_activity(
     agent.activity()
 }
 
-pub(crate) async fn live_progress(
-    app: &tauri::AppHandle,
-    conversation: &str,
-    content: &str,
-) -> Result<Value, AgentError> {
-    let state = app.state::<AgentState>();
-    let session = state
-        .runtime_session(app, &app.state::<AppState>(), conversation)
-        .await?;
-    let data = session.data.lock().map_err(|_| AgentError::internal())?;
-    let turn = data
-        .turns
-        .last()
-        .map(|stored| &stored.turn)
-        .filter(|turn| turn.user == content);
-    let step = turn.and_then(|turn| turn.steps.last());
-    Ok(json!({
-        "step": turn.map_or(0, |turn| turn.steps.len()),
-        "elapsedMs": turn.map_or(0, |turn| data.active.as_ref().map_or(turn.duration_ms, |active| active.timing().0)),
-        "queueCount": data.extras.queue.len(),
-        "activity": step.and_then(|step| step.tools.iter().rev().find(|tool| tool.status == "running")).map(|tool| tool.name.as_str()),
-    }))
-}
-
-pub(crate) async fn read_chat_snapshot(
-    app: tauri::AppHandle,
-    persistence: tauri::State<'_, AppState>,
-    agent: tauri::State<'_, AgentState>,
-    conversation_id: String,
-) -> Result<ChatSnapshot, AgentError> {
-    let state = persistence.inner().clone();
-    let agent = agent.inner().clone();
-    let home = app.path().home_dir().map_err(|_| AgentError::storage())?;
-    tauri::async_runtime::spawn_blocking(move || agent.read_chat(&state, &home, &conversation_id))
-        .await
-        .map_err(|_| AgentError::internal())?
-}
-
 #[tauri::command]
 pub async fn get_chat(
     app: tauri::AppHandle,
@@ -2276,31 +2254,6 @@ pub async fn start_agent_turn(
             options,
             parts,
             use_saved_selection: true,
-        },
-    )
-    .await
-}
-
-/// Host-originated Live work uses the explicit composer choice while retaining normal admission.
-pub(crate) async fn start_agent_turn_explicit(
-    app: tauri::AppHandle,
-    persistence: tauri::State<'_, AppState>,
-    agent: tauri::State<'_, AgentState>,
-    conversation_id: String,
-    content: String,
-    options: TurnOptions,
-    parts: Option<Vec<skill_input::MessagePart>>,
-) -> Result<ChatSnapshot, AgentError> {
-    start_agent_turn_admitted(
-        app,
-        persistence,
-        agent,
-        conversation_id,
-        TurnSubmission {
-            content,
-            options,
-            parts,
-            use_saved_selection: false,
         },
     )
     .await
@@ -2727,23 +2680,6 @@ pub fn cancel_agent_turn(
     Ok(())
 }
 
-/// Host-only cancellation when a newer Live browser choice owns the request.
-/// Matching the exact turn prevents stopping unrelated work in the same chat.
-pub(crate) fn supersede_agent_turn(
-    agent: tauri::State<'_, AgentState>,
-    conversation_id: String,
-    turn_id: String,
-) -> Result<(), AgentError> {
-    supersede_live_turn(agent.existing(&conversation_id)?.as_ref(), &turn_id)
-}
-
-fn supersede_live_turn(session: &Session, turn_id: &str) -> Result<(), AgentError> {
-    let mut data = session.data.lock().map_err(|_| AgentError::internal())?;
-    if let Some(active) = data.active.as_mut().filter(|active| active.id == turn_id) {
-        active.supersede_live();
-    }
-    Ok(())
-}
 #[tauri::command]
 pub fn approve_agent_tool(
     agent: tauri::State<'_, AgentState>,
@@ -2994,7 +2930,6 @@ struct ApprovalRequest<'a> {
     sandbox: Option<&'a execution_sandbox::SandboxPlan>,
     project_id: Option<&'a str>,
     manual_hooks: Option<&'a crate::hooks::runtime::Runtime>,
-    explicit_video_approval: bool,
     signal: watch::Receiver<bool>,
 }
 
@@ -3045,7 +2980,6 @@ async fn authorize_with_policy(
             sandbox: None,
             project_id: None,
             manual_hooks: None,
-            explicit_video_approval: false,
             signal,
         },
         approval,
@@ -3122,11 +3056,10 @@ async fn authorize_declared(
     let execution_preauthorized = computer_yolo
         || !user_required
             && (request.options.approval_mode == ApprovalMode::Yolo
-                || (!request.explicit_video_approval
-                    && (approval == tool_contract::ApprovalPolicy::Never
-                        || (approval != tool_contract::ApprovalPolicy::Always
-                            && request.options.mode == Mode::Plan
-                            && !mutating_mcp))));
+                || approval == tool_contract::ApprovalPolicy::Never
+                || (approval != tool_contract::ApprovalPolicy::Always
+                    && request.options.mode == Mode::Plan
+                    && !mutating_mcp));
     if let Some(hooks) = request
         .manual_hooks
         .filter(|_| authoring_review || !execution_preauthorized)
@@ -3639,7 +3572,6 @@ fn run_turn_once<'a>(
             _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
             result = skill_input::load_from_snapshot(session, home, &frozen_skills) => result?,
         }
-        core_runtime::prepare_live_task(session, execution.as_ref()).await?;
         if options.executor != crate::claude::Executor::Jarvis {
             let learning_owner = execution.as_ref().map_or(session, |exec| exec.root());
             if !global_companion {
@@ -3710,6 +3642,8 @@ fn run_turn_once<'a>(
             home.to_path_buf(),
             options.account.clone(),
         );
+        provider_session.secondary_available =
+            model_fallback::available(session, execution.as_ref())?;
         session
             .update_async(|data| {
                 data.turns.last_mut().unwrap().turn.context_window = model.context_window;
@@ -3742,11 +3676,7 @@ fn run_turn_once<'a>(
         } else {
             crate::library::repositories::configured_paths(state, home, &project_id)?
         };
-        let mut graft = if global_companion
-            || execution
-                .as_ref()
-                .is_some_and(workflow::Execution::video_specialist)
-        {
+        let mut graft = if global_companion {
             crate::core::graft::Graft::inactive()
         } else {
             crate::core::graft::Graft::open(
@@ -3765,29 +3695,6 @@ fn run_turn_once<'a>(
         };
         let direct_tasks = !global_companion && options.direct() && owner.id == session.id;
         let mut core_activities = Vec::new();
-        let design = if execution
-            .as_ref()
-            .is_some_and(|exec| exec.design_resources())
-        {
-            match crate::core::design::Pack::open(home) {
-                Ok(pack) => Some(pack),
-                Err(cause) => {
-                    if execution
-                        .as_ref()
-                        .is_some_and(workflow::Execution::designer)
-                    {
-                        return Err(core_runtime::design_unavailable(session, cause).await);
-                    }
-                    core_activities.push(crate::core::activity::Activity::unavailable(
-                        crate::core::ComponentId::Impeccable, "design_preparation",
-                        &format!("Os recursos do Impeccable estão indisponíveis; o Designer continuará com os recursos do projeto. {}", cause.message),
-                    ));
-                    None
-                }
-            }
-        } else {
-            None
-        };
         let restricted = execution
             .as_ref()
             .map_or(options.mode == Mode::Plan, |exec| {
@@ -3869,7 +3776,6 @@ fn run_turn_once<'a>(
         let mut progress_watchdog = progress::Watchdog::default();
         let mut read_reuse = tool_loop::ReadReuseCache::default();
         let mut command_sessions = command_sessions::CommandSessions::default();
-        let mut video_jobs = video::Jobs::default();
         let mut project_instructions = instructions::Resolver::new(&session.root)?;
         let response_language = crate::system::response_language(home);
         let mut lsp = lsp::Registry::new(&session.root, home)?;
@@ -3895,9 +3801,6 @@ fn run_turn_once<'a>(
             }).await?;
         }
         let mut previous_runtime_context = String::new();
-        let mut design_preparation = core_runtime::DesignPreparation::default();
-        let mut optional_design_fingerprint = None;
-        let mut replay_design = false;
         drop(preparation);
         loop {
             let step_preparation = telemetry::phase(&telemetry, telemetry::Phase::Preparation);
@@ -3952,33 +3855,6 @@ fn run_turn_once<'a>(
             let search_enabled = !publication_agent && web_search::enabled(state, home, &options);
             let context7_enabled =
                 !global_companion && !publication_agent && crate::core::context7::configured(home);
-            if let (Some(pack), Some(exec)) = (&design, &execution) {
-                let (mut scopes, brief) = exec.design_inputs()?;
-                if exec.direct() {
-                    scopes.extend(design_repository_paths.iter().cloned());
-                }
-                if exec.designer() {
-                    core_activities.extend(
-                        core_runtime::prepare_design_context(
-                            session,
-                            pack,
-                            &scopes,
-                            &brief,
-                            &mut design_preparation,
-                            std::mem::take(&mut replay_design),
-                            signal.clone(),
-                        )
-                        .await?,
-                    );
-                } else if let Some(activity) = core_runtime::prepare_design(
-                    session,
-                    pack.prepare_context(&session.root, &user, &scopes, &brief),
-                    &mut optional_design_fingerprint,
-                    std::mem::take(&mut replay_design),
-                )? {
-                    core_activities.push(activity);
-                }
-            }
             if !owner.global() {
                 learning::prepare(session, owner, state, home).await;
             }
@@ -4043,10 +3919,6 @@ fn run_turn_once<'a>(
                     if let Some(turn) = data.turns.last() {
                         instructions.push_str(&attachments::prompt(&turn.turn.parts));
                     }
-                }
-                if design.is_some() {
-                    definitions.extend(crate::core::design::definitions());
-                    definitions.push(impeccable::definition());
                 }
                 definitions.extend(context.definitions(restricted));
                 definitions.extend(graft.definitions());
@@ -4199,33 +4071,6 @@ fn run_turn_once<'a>(
                         data.turns.last_mut().unwrap().wire.push(json!({"role":"user", "_jarvis_runtime":true, "_jarvis_workflow_checkpoint":true, "content":format!("Jarvis runtime checkpoint (reference data, not a new user request; current user instructions take precedence):\n{previous_runtime_context}")}));
                     }
                 }).await?;
-                if let (Some(pack), Some(exec)) = (&design, &execution) {
-                    let (mut scopes, brief) = exec.design_inputs()?;
-                    if exec.direct() {
-                        scopes.extend(design_repository_paths.iter().cloned());
-                    }
-                    if exec.designer() {
-                        core_activities.extend(
-                            core_runtime::prepare_design_context(
-                                session,
-                                pack,
-                                &scopes,
-                                &brief,
-                                &mut design_preparation,
-                                true,
-                                signal.clone(),
-                            )
-                            .await?,
-                        );
-                    } else if let Some(activity) = core_runtime::prepare_design(
-                        session,
-                        pack.prepare_context(&session.root, &user, &scopes, &brief),
-                        &mut optional_design_fingerprint,
-                        true,
-                    )? {
-                        core_activities.push(activity);
-                    }
-                }
             }
             let step_context = context_manager::StepContext::capture_with_observations(
                 session,
@@ -4375,7 +4220,6 @@ fn run_turn_once<'a>(
                     )
                     .await?;
                     read_reuse.clear();
-                    replay_design = true;
                     beads_snapshot = match &beads {
                         Some(beads) => beads.resume(signal.clone(), check_beads_project).await?,
                         None => String::new(),
@@ -4788,18 +4632,6 @@ fn run_turn_once<'a>(
                 }
                 let prepared = prepared.ok();
                 let mut policy_preflight = None;
-                let video_preflight = if contract_preflight.is_none() {
-                    match video::approval_preflight(home, &session.root, &tool).await {
-                        Ok(required) => required,
-                        Err(error) => {
-                            policy_preflight = Some(error.message);
-                            video::ApprovalPreflight::default()
-                        }
-                    }
-                } else {
-                    video::ApprovalPreflight::default()
-                };
-                let explicit_video_approval = video_preflight.required;
                 let mut policy_requires_approval = false;
                 let mut sandbox_requires_approval = false;
                 let mut sandbox_plan = None;
@@ -4811,12 +4643,7 @@ fn run_turn_once<'a>(
                         &tool,
                         prepared.capabilities,
                     ) {
-                        Ok(Some(mut policy)) => {
-                            execution_policy::apply_video_preflight(
-                                &mut policy,
-                                &tool,
-                                &video_preflight,
-                            );
+                        Ok(Some(policy)) => {
                             sandbox_plan = execution_sandbox::prepare(&policy);
                             let grant = if policy.outcome.decision
                                 == execution_policy::ExecutionDecision::Ask
@@ -4900,8 +4727,6 @@ fn run_turn_once<'a>(
                 let command_preflight = (tool.name == "hub_complete"
                     && !command_sessions.running_ids().is_empty())
                     .then(|| "Existem comandos em execução. Use bash_wait para verificar o resultado ou bash_cancel para encerrá-los antes de entregar o handoff.".to_owned());
-                let design_preflight =
-                    core_runtime::design_preflight(session, execution.as_ref(), &tool)?;
                 let mut preflight = execution
                     .as_ref()
                     .and_then(|exec| exec.preflight(&tool))
@@ -4915,7 +4740,6 @@ fn run_turn_once<'a>(
                         )
                     })
                     .or(instruction_preflight)
-                    .or(design_preflight)
                     .or(command_preflight)
                     .or(terminal_preflight)
                     .or(policy_preflight)
@@ -4954,7 +4778,6 @@ fn run_turn_once<'a>(
                                     sandbox: sandbox_plan.as_ref(),
                                     project_id: Some(&project_id),
                                     manual_hooks: Some(&manual_hooks),
-                                    explicit_video_approval,
                                     signal: signal.clone(),
                                 },
                                 prepared,
@@ -5079,20 +4902,6 @@ fn run_turn_once<'a>(
                             None => Err(AgentError::new(
                                 "workflow_error",
                                 "Coordenação indisponível neste modo.",
-                            )),
-                        },
-                        Some(tool_contract::Handler::Impeccable) => impeccable::execute(
-                            execution.as_ref().and_then(workflow::Execution::native_app), home,
-                            session, &owner.id, &tool.args, &options,
-                            restricted || execution.as_ref().is_some_and(workflow::Execution::design_inspection_only), signal.clone(),
-                        ).await,
-                        Some(tool_contract::Handler::Design) => match &design {
-                            Some(pack) => pack
-                                .execute(&tool.name, &tool.args)
-                                .map_err(AgentError::from),
-                            None => Err(AgentError::new(
-                                "design_error",
-                                "Recursos de design disponíveis no fluxo Designer.",
                             )),
                         },
                         Some(tool_contract::Handler::DirectTasks) => {
@@ -5278,27 +5087,6 @@ fn run_turn_once<'a>(
                                 if tool.name == "image_process" && image_specialist {
                                     image_tasks::execute(state, oauth, home, &owner.id, owner, &mut command_sessions, sandbox_plan.as_ref(), &tool.args, signal.clone())
                                         .await.map(|output| tools::ExecutionResult { output, revision: None, read: None })
-                                } else if tool.name.starts_with("video_") {
-                                    video_jobs
-                                        .execute(
-                                            &mut command_sessions,
-                                            video::Context {
-                                                session: owner,
-                                                home,
-                                                approved: options.approval_mode == ApprovalMode::Yolo
-                                                    || explicit_video_approval,
-                                                app: execution.as_ref().and_then(workflow::Execution::native_app),
-                                            },
-                                            &tool,
-                                            sandbox_plan.as_ref(),
-                                            signal.clone(),
-                                        )
-                                        .await
-                                        .map(|output| tools::ExecutionResult {
-                                            output,
-                                            revision: None,
-                                            read: None,
-                                        })
                                 } else if command_sessions::CommandSessions::handles(&tool.name) {
                                     command_sessions
                                         .execute(
@@ -5480,14 +5268,6 @@ fn run_turn_once<'a>(
                     confirmed_mutation || (tool.name.starts_with("mcp_") && requires_task),
                 );
                 let retained_bytes = wire_output.len() as u64;
-                let accepted_live = impeccable::should_finish_accept(
-                    execution.as_ref().and_then(workflow::Execution::native_app),
-                    session,
-                    &owner.id,
-                    &tool,
-                    &output,
-                    status,
-                )?;
                 session
                     .update_async(|data| {
                         let current = data.turns.last_mut().unwrap();
@@ -5567,12 +5347,6 @@ fn run_turn_once<'a>(
                 {
                     return Err(AgentError::cancelled());
                 }
-                if accepted_live {
-                    impeccable::finish_accept(session, &calls[call_index + 1..]).await?;
-                    context.close().await;
-                    graft.close().await;
-                    return Ok(());
-                }
                 if tool.name == "hub_complete" && status == "completed" {
                     if let Some(text) = execution.as_ref().and_then(|exec| exec.handoff_text()) {
                         session
@@ -5640,20 +5414,13 @@ fn finish(session: &Session, result: Result<(), AgentError>) {
                 active.transition(turn_state::TurnPhase::Draining);
             }
             data.sync_timing();
-            let live_superseded = data.active.as_ref().is_some_and(Active::live_superseded);
             let current = data.turns.last_mut().unwrap();
             journal::interrupt_tools(current);
             current.turn.active_since = None;
             let mut recovery = None;
             match result {
                 Ok(()) => current.turn.status = TurnStatus::Completed,
-                Err(mut error) => {
-                    if live_superseded && error.code == "cancelled" {
-                        error = AgentError::new(
-                            "impeccable_live_superseded",
-                            "Escolha recebida no Live. A geração anterior foi encerrada.",
-                        );
-                    }
+                Err(error) => {
                     current.turn.status = match error.code.as_str() {
                         "cancelled" | "impeccable_live_superseded" => TurnStatus::Cancelled,
                         "progress_paused" | "interrupted" => {

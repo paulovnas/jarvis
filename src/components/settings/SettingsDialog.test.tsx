@@ -164,7 +164,7 @@ describe("SettingsDialog provider accounts", () => {
     await user.keyboard("{ArrowUp}{Enter}");
     expect(general).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Geral", level: 2 })).toBeVisible();
-    expect(within(navigation).getAllByRole("tab")).toHaveLength(12);
+    expect(within(navigation).getAllByRole("tab")).toHaveLength(11);
   });
 
   it("resets a native hook draft on reopening", async () => {
@@ -328,7 +328,6 @@ describe("SettingsDialog provider accounts", () => {
 
   it.each([
     { providerKind: "opencode-go", label: "OpenCode Go", command: "save_opencode_go_provider" },
-    { providerKind: "charm-hyper", label: "Charm Hyper", command: "save_charm_hyper_provider" },
   ])("adds $label by API key, refreshes its models and replaces its key without OAuth", async ({ providerKind, label, command: saveCommand }) => {
     const user = userEvent.setup();
     const go = account(`${providerKind}-pessoal`, { providerKind, models: [{ id: "glm", name: "GLM", reasoningLevels: [], defaultReasoningLevel: null }] });
@@ -346,6 +345,8 @@ describe("SettingsDialog provider accounts", () => {
     await user.click(screen.getByRole("button", { name: "Adicionar conta" }));
     screen.getByRole("combobox", { name: "Provedor" }).focus();
     await user.keyboard("{Enter}");
+    expect(screen.queryByRole("option", { name: "Charm Hyper" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Custom" })).toBeInTheDocument();
     await user.click(await screen.findByRole("option", { name: label }));
     fireEvent.change(screen.getByLabelText("Sufixo do alias"), { target: { value: "pessoal" } });
     fireEvent.change(screen.getByRole("textbox", { name: "Nome de exibição" }), { target: { value: "Minha conta" } });
@@ -393,6 +394,27 @@ describe("SettingsDialog provider accounts", () => {
     expect(changed).toHaveBeenLastCalledWith([expect.objectContaining({ models: [newModel], disabledModels: ["old"] })]);
     expect(invokeMock).not.toHaveBeenCalledWith("reauthorize_provider_account", expect.anything());
   });
+  it("keeps the displayed models when the refresh returns a stale catalog", async () => {
+    const user = userEvent.setup();
+    const saved = { id: "saved", name: "Modelo salvo", reasoningLevels: [], defaultReasoningLevel: null };
+    const stale = { id: "stale", name: "Revisão em cache", reasoningLevels: [], defaultReasoningLevel: null };
+    const provider = account("openai-codex-pessoal", { models: [saved] });
+    const error = vi.spyOn(toast, "error").mockReturnValue("catalog-error");
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "list_provider_accounts") return Promise.resolve([provider]);
+      if (command === "get_provider_model_references") return Promise.resolve({ references: [], bindings: [] });
+      if (command === "refresh_provider_models") return Promise.resolve([{ ...provider, models: [stale], modelsStale: true }]);
+      return Promise.resolve(undefined);
+    });
+    render(<SettingsDialog open onOpenChange={vi.fn()} />);
+    await user.click(screen.getByRole("tab", { name: /Provedores/ }));
+    await user.click(await screen.findByRole("button", { name: `Detalhes de ${provider.alias}` }));
+    await user.click(screen.getByRole("button", { name: "Atualizar modelos" }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith("Não foi possível atualizar os modelos", expect.anything()));
+    expect(screen.getByText("Modelo salvo")).toBeVisible();
+    expect(screen.queryByText("Revisão em cache")).not.toBeInTheDocument();
+    error.mockRestore();
+  });
   it("does not repeat visible settings labels in a tooltip", async () => {
     const user = userEvent.setup();
     invokeMock.mockResolvedValue([]);
@@ -435,13 +457,13 @@ describe("SettingsDialog provider accounts", () => {
     expect(skills).toHaveAttribute("aria-selected", "true");
     expect(providers).not.toHaveAttribute("data-active");
     expect(navigation).toBeVisible();
-    expect(screen.getAllByRole("tab")).toHaveLength(12);
+    expect(screen.getAllByRole("tab")).toHaveLength(11);
     await user.click(screen.getByRole("tab", { name: "Geral" }));
     expect(screen.queryByRole("region", { name: "Core" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Ferramentas" }));
     expect(await screen.findByRole("region", { name: "Core" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Ferramentas" })).toHaveAttribute("aria-selected", "true");
-    await user.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{Enter}");
+    await user.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{Enter}");
     expect(screen.getByRole("tab", { name: "Geral" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Geral", level: 2 })).toBeVisible();
   });
@@ -535,7 +557,7 @@ describe("SettingsDialog provider accounts", () => {
     const user = userEvent.setup();
     render(<SettingsDialog open onOpenChange={vi.fn()} />);
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map(tab => tab.textContent?.replace(/\\d/g, ""))).toEqual(["Geral", "Terminal", "Navegador", "Jarvis Voice", "Espaços", "Ferramentas", "Fluxos", "Provedores", "Skills", "MCPs", "Hooks", "Plugins"]);
+    expect(tabs.map(tab => tab.textContent?.replace(/\\d/g, ""))).toEqual(["Geral", "Terminal", "Navegador", "Espaços", "Ferramentas", "Fluxos", "Provedores", "Skills", "MCPs", "Hooks", "Plugins"]);
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
     expect(within(screen.getByRole("tabpanel", { name: "Geral" })).queryByRole("heading", { name: "Core" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Ferramentas" }));

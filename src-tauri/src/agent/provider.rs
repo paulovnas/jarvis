@@ -145,6 +145,7 @@ pub(super) struct TurnSession {
     pool: TransportPool,
     owner: Weak<()>,
     completed: AtomicBool,
+    pub(super) secondary_available: bool,
 }
 
 impl TurnSession {
@@ -207,6 +208,7 @@ impl TurnSession {
             pool: pool.clone(),
             owner,
             completed: AtomicBool::new(false),
+            secondary_available: false,
         })
     }
 
@@ -221,15 +223,13 @@ impl TurnSession {
         home: std::path::PathBuf,
         alias: String,
     ) {
-        if self.credential.custom.is_none() {
-            self.authentication = Some(auth::Authentication::new(
-                state,
-                oauth,
-                home,
-                alias,
-                self.credential.clone(),
-            ));
-        }
+        self.authentication = Some(auth::Authentication::new(
+            state,
+            oauth,
+            home,
+            alias,
+            self.credential.clone(),
+        ));
     }
 
     pub(super) async fn current_credential(
@@ -278,7 +278,11 @@ impl TurnSession {
         }
         let tools = provider_tools(step.tools().to_vec(), self.credential.custom.is_some());
         let credential = self.current_credential(signal.clone()).await?;
+        let websocket_progress = AtomicBool::new(false);
         let mut forward = |mut delta: Delta| {
+            if retry::has_progress(&delta) {
+                websocket_progress.store(true, Ordering::Relaxed);
+            }
             if let Delta::ToolReady(ready) = &mut delta {
                 if let Some(config) = &self.credential.custom {
                     custom::scope_ready_output(config, step.options(), &mut ready.envelope);
@@ -287,6 +291,7 @@ impl TurnSession {
             on_delta(delta)
         };
         let mut fallback = false;
+        let mut initial_failure = None;
         if self.capabilities.protocol == capabilities::WireProtocol::OpenAiResponses {
             let request = if let Some(config) = &self.credential.custom {
                 custom::incremental_request(
@@ -364,6 +369,21 @@ impl TurnSession {
                     forward(Delta::Reset)?;
                     fallback = true;
                 }
+                Err(error)
+                    if !websocket_progress.load(Ordering::Relaxed)
+                        && tools.iter().all(|tool| tool["type"] == "function")
+                        && (retry::retryable(&error)
+                            || (self
+                                .authentication
+                                .as_ref()
+                                .is_some_and(auth::Authentication::can_refresh)
+                                && auth::unauthorized(&error))) =>
+                {
+                    // Feed an early WebSocket failure to the same recovery
+                    // budget used by HTTPS, including its wait and auth hints.
+                    initial_failure = Some(error);
+                    fallback = true;
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -378,6 +398,8 @@ impl TurnSession {
             input,
             tools,
             telemetry: self.telemetry.clone(),
+            secondary_available: self.secondary_available,
+            initial_failure,
         }
         .run(signal.clone(), &mut forward, Duration::from_secs(2))
         .await;
@@ -638,6 +660,7 @@ fn protocol_error() -> AgentError {
 fn failure(status: u16) -> AgentError {
     match status {
         401 | 403 => AgentError::new("provider_auth", "O provedor recusou o acesso. Verifique a assinatura e reconecte esta conta nas configurações."),
+        402 => quota_error(),
         429 => AgentError::new("provider_limit", "O limite da conta foi atingido. Aguarde a renovação ou selecione outra conta."),
         400 => AgentError::new("provider_request", "O provedor recusou a estrutura desta solicitação. O progresso foi preservado; tente continuar. Se a falha persistir, revise o modelo e o nível de raciocínio."),
         408 | 425 | 500..=599 => AgentError::new("provider_unavailable", &format!("HTTP {status} — {}. O provedor está temporariamente indisponível.", reqwest::StatusCode::from_u16(status).ok().and_then(|code| code.canonical_reason()).unwrap_or("Falha no servidor"))),
@@ -667,11 +690,14 @@ fn upstream_code(value: &Value) -> Option<String> {
 fn error_detail(value: &Value) -> &Value {
     value
         .get("error")
+        .filter(|detail| detail.is_object())
         .or_else(|| {
             value
                 .get("response")
                 .and_then(|response| response.get("error"))
+                .filter(|detail| detail.is_object())
         })
+        .or_else(|| value.get("detail").filter(|detail| detail.is_object()))
         .unwrap_or(value)
 }
 
@@ -816,9 +842,14 @@ fn with_provider_metadata(
         .provider_metadata
         .as_ref()
         .and_then(|metadata| metadata.protocol_reason);
+    let retry_declined = error
+        .provider_metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.retry_declined);
     let mut metadata = crate::diagnostics::ProviderMetadata::new(status, upstream_code, request_id);
     metadata.transport_stage = transport_stage;
     metadata.protocol_reason = protocol_reason;
+    metadata.retry_declined = retry_declined;
     error.provider_metadata = Some(Box::new(metadata));
     error
 }
@@ -832,31 +863,172 @@ fn with_response_request_id(mut error: AgentError, response: &reqwest::Response)
             metadata.request_id = request_id;
         }
     } else {
-        error.provider_metadata = Some(Box::new(crate::diagnostics::ProviderMetadata {
-            http_status: None,
-            upstream_code: None,
-            request_id,
-            transport_stage: None,
-            protocol_reason: None,
-        }));
+        error.provider_metadata = Some(Box::new(crate::diagnostics::ProviderMetadata::new(
+            None,
+            None,
+            request_id.as_deref(),
+        )));
     }
     error
 }
-fn http_failure(response: &reqwest::Response, upstream_code: Option<&str>) -> AgentError {
-    let mut error = failure(response.status().as_u16());
-    error.retry_after = response
-        .headers()
-        .get("retry-after")
-        .and_then(|header| header.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|seconds| *seconds <= 86_400)
+fn retry_after(
+    seconds_or_date: Option<&str>,
+    milliseconds: Option<&str>,
+    now: std::time::SystemTime,
+) -> Option<Duration> {
+    // Keep the existing one-day bound while accepting the two HTTP forms
+    // and the millisecond header emitted by compatible gateways.
+    let seconds = seconds_or_date
+        .and_then(|value| {
+            let value = value.trim();
+            value.parse::<u64>().ok().or_else(|| {
+                let date = time::OffsetDateTime::parse(
+                    value,
+                    &time::format_description::well_known::Rfc2822,
+                )
+                .ok()?;
+                let target = std::time::UNIX_EPOCH.checked_add(Duration::from_secs(
+                    u64::try_from(date.unix_timestamp()).ok()?,
+                ))?;
+                let delay = target.duration_since(now).ok()?;
+                Some(
+                    delay
+                        .as_secs()
+                        .saturating_add(u64::from(delay.subsec_nanos() != 0)),
+                )
+            })
+        })
         .map(Duration::from_secs);
-    with_provider_metadata(
+    let milliseconds = milliseconds
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_millis);
+    [seconds, milliseconds]
+        .into_iter()
+        .flatten()
+        .filter(|delay| *delay <= Duration::from_secs(86_400))
+        .max()
+}
+
+fn quota_error() -> AgentError {
+    AgentError::new(
+        "provider_quota",
+        "O provedor informou que a conta atingiu um limite de uso ou de créditos. Confira os limites da conta ou escolha outro modelo.",
+    )
+}
+
+fn blocked_error(message: &str) -> AgentError {
+    AgentError::new("provider_blocked", message)
+}
+
+fn reported_failure(value: &Value) -> Option<AgentError> {
+    let detail = error_detail(value);
+    let mut codes = [detail["code"].as_str(), detail["type"].as_str()]
+        .into_iter()
+        .flatten();
+    codes.find_map(|code| match code {
+        "insufficient_quota" | "credit_balance_exhausted" | "usage_not_included" | "usage_limit_reached"
+        | "api_key_spend_limit_exceeded" | "project_spend_limit_exceeded"
+        | "organization_spend_limit_exceeded" => Some(quota_error()),
+        "invalid_workspace_selected" => Some(blocked_error(
+            "O provedor recusou o espaço de trabalho desta conta. Reconecte a conta selecionando um espaço com acesso ao modelo.",
+        )),
+        "invalid_access_program" | "unsupported_access_program" | "access_program_not_enabled" => {
+            Some(blocked_error("A conta não tem acesso ao programa necessário para usar este modelo. Confira o acesso no provedor."))
+        }
+        "inference_hook_denied" | "content_policy_violation" | "misalignment_policy_violation"
+        | "cyber_policy" | "bio_policy" => Some(blocked_error(
+            "O provedor bloqueou esta solicitação pelas regras de acesso ou de conteúdo.",
+        )),
+        "invalid_prompt" => Some(failure(400)),
+        _ => None,
+    })
+}
+
+async fn http_failure(
+    response: &mut reqwest::Response,
+    signal: &mut watch::Receiver<bool>,
+    custom: bool,
+) -> AgentError {
+    let status = response.status().as_u16();
+    let read = async {
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > 64 * 1024 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Some(bytes)
+    };
+    let body = tokio::select! {
+        biased;
+        _ = cancelled(signal) => return AgentError::cancelled(),
+        result = tokio::time::timeout(Duration::from_secs(5), read) => result.ok().flatten(),
+    };
+    let body = body.as_deref().unwrap_or_default();
+    let payload = serde_json::from_slice::<Value>(body).ok();
+    let value = payload.as_ref();
+    let headers = response.headers();
+    let no_allowance = status == 429
+        && headers.iter().any(|(name, value)| {
+            name.as_str().starts_with("x-ratelimit-limit-")
+                && value.to_str().is_ok_and(|value| value.trim() == "0")
+        });
+    let error = if let Some(error) = value.and_then(reported_failure) {
+        error
+    } else if value.is_some_and(context_overflow) {
+        overflow_error()
+    } else if no_allowance {
+        quota_error()
+    } else if custom && matches!(status, 401 | 403) {
+        AgentError::new("provider_auth", "O endpoint recusou o acesso. Verifique a chave e o tipo de autenticação do provedor Custom.")
+    } else if status == 400 {
+        let detail = String::from_utf8_lossy(body).to_lowercase();
+        if !custom
+            && (detail.contains("model is not supported")
+                || detail.contains("not supported when using codex with a chatgpt account"))
+        {
+            AgentError::new(
+                "provider_model_unsupported",
+                "O modelo não é compatível com esta conta ChatGPT.",
+            )
+        } else {
+            value
+                .and_then(|value| go_policy_error(response.url(), value))
+                .unwrap_or_else(|| failure(status))
+        }
+    } else {
+        failure(status)
+    };
+    with_request_parameter(
+        http_error_metadata(error, response, value.and_then(upstream_code).as_deref()),
+        value.and_then(request_parameter).as_deref(),
+    )
+}
+
+fn http_error_metadata(
+    mut error: AgentError,
+    response: &reqwest::Response,
+    upstream_code: Option<&str>,
+) -> AgentError {
+    let headers = response.headers();
+    let header = |name: &str| headers.get(name).and_then(|item| item.to_str().ok());
+    error.retry_after = retry_after(
+        header("retry-after"),
+        header("retry-after-ms"),
+        std::time::SystemTime::now(),
+    );
+    let mut error = with_provider_metadata(
         error,
         Some(response.status().as_u16()),
         upstream_code,
         request_id(response),
-    )
+    );
+    if let Some(metadata) = error.provider_metadata.as_mut() {
+        metadata.retry_declined =
+            header("x-should-retry").is_some_and(|value| value.trim() == "false");
+    }
+    error
 }
 fn context_overflow(value: &Value) -> bool {
     let error = error_detail(value);
@@ -877,6 +1049,24 @@ fn overflow_error() -> AgentError {
         "A janela de contexto do modelo foi excedida.",
     )
 }
+
+fn output_limit_error() -> AgentError {
+    AgentError::new(
+        "provider_output_limit",
+        "O modelo atingiu o limite de saída. O progresso recebido foi preservado.",
+    )
+}
+
+fn incomplete_response(response: &Value) -> AgentError {
+    match response["incomplete_details"]["reason"].as_str() {
+        Some("max_output_tokens" | "max_messages") => output_limit_error(),
+        Some("content_filter") => {
+            blocked_error("O provedor interrompeu a resposta pelo filtro de conteúdo.")
+        }
+        _ => protocol_error(),
+    }
+}
+
 fn event_failure(value: &Value) -> AgentError {
     let upstream_code = upstream_code(value);
     let error = error_detail(value);
@@ -885,6 +1075,7 @@ fn event_failure(value: &Value) -> AgentError {
         .or_else(|| error["request_id"].as_str());
     let status = value["status"]
         .as_u64()
+        .or_else(|| value["status_code"].as_u64())
         .or_else(|| error["code"].as_u64())
         .and_then(|code| u16::try_from(code).ok())
         .filter(|code| (400..=599).contains(code));
@@ -904,20 +1095,26 @@ fn event_failure(value: &Value) -> AgentError {
             "authentication_error" | "invalid_api_key" => Some(401),
             "permission_error" | "permission_denied" => Some(403),
             "rate_limit_error" | "rate_limit_exceeded" => Some(429),
-            "overloaded_error" | "server_error" | "internal_error" => Some(503),
+            "overloaded_error"
+            | "server_error"
+            | "internal_error"
+            | "server_is_overloaded"
+            | "policy_capacity_unavailable" => Some(503),
             _ => None,
         })
         .or(status);
-    let failure = mapped_status.map_or_else(
-        || {
-            AgentError::new(
-                "provider_failed",
-                "O provedor não conseguiu concluir esta resposta. O progresso foi preservado.",
-            )
-        },
-        failure,
-    );
-    with_request_parameter(
+    let failure = reported_failure(value).unwrap_or_else(|| {
+        mapped_status.map_or_else(
+            || {
+                AgentError::new(
+                    "provider_failed",
+                    "O provedor não conseguiu concluir esta resposta. O progresso foi preservado.",
+                )
+            },
+            failure,
+        )
+    });
+    let mut result = with_request_parameter(
         with_provider_metadata(
             failure,
             status.or(mapped_status),
@@ -925,7 +1122,31 @@ fn event_failure(value: &Value) -> AgentError {
             request_id,
         ),
         request_parameter(value).as_deref(),
-    )
+    );
+    let now = std::time::SystemTime::now();
+    for headers in [
+        &error["headers"],
+        &value["response"]["headers"],
+        &value["headers"],
+    ] {
+        let header = |name: &str| {
+            headers
+                .as_object()?
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .and_then(|(_, value)| value.as_str())
+        };
+        result.retry_after = result.retry_after.max(retry_after(
+            header("retry-after"),
+            header("retry-after-ms"),
+            now,
+        ));
+        if let Some(metadata) = result.provider_metadata.as_mut() {
+            metadata.retry_declined |=
+                header("x-should-retry").is_some_and(|value| value.trim() == "false");
+        }
+    }
+    result
 }
 fn validate_requested_service_tier(
     credential: &CodexCredential,
@@ -1079,6 +1300,8 @@ pub(super) async fn stream(
         input: provider_input(input),
         tools: provider_tools(tools, credential.custom.is_some()),
         telemetry: telemetry.clone(),
+        secondary_available: false,
+        initial_failure: None,
     }
     .run(signal, on_delta, Duration::from_secs(2))
     .await
@@ -1391,8 +1614,14 @@ fn authenticated_request_with_client(
     session_id: &str,
     body: &Value,
 ) -> Result<reqwest::RequestBuilder, AgentError> {
+    let endpoint = format!("{OPENAI_CODEX_BASE_URL}/codex/responses");
+    #[cfg(test)]
+    let endpoint = credential
+        .test_responses_endpoint
+        .as_deref()
+        .unwrap_or(&endpoint);
     let request = client
-        .post(format!("{OPENAI_CODEX_BASE_URL}/codex/responses"))
+        .post(endpoint)
         .bearer_auth(&credential.access)
         .header("chatgpt-account-id", &credential.account_id)
         .header("OpenAI-Beta", "responses=experimental")
@@ -1426,70 +1655,7 @@ pub(super) async fn receive(
         result = request.send() => result.map_err(|error| connection_error(error, "Não foi possível conectar ao provedor. Verifique a conexão e tente novamente."))?,
     };
     if !response.status().is_success() {
-        if matches!(response.status().as_u16(), 400 | 413) {
-            // Inspect only a bounded error body for the known unsupported-model
-            // case. Never return upstream bodies, which can contain private data.
-            let endpoint = response.url().clone();
-            let read_error = async {
-                let mut bytes = vec![];
-                while let Ok(Some(chunk)) = response.chunk().await {
-                    if bytes.len() + chunk.len() > 64 * 1024 {
-                        break;
-                    }
-                    bytes.extend_from_slice(&chunk);
-                }
-                let detail = String::from_utf8_lossy(&bytes).to_lowercase();
-                let value = serde_json::from_slice::<Value>(&bytes).ok();
-                (
-                    detail.contains("model")
-                        && (detail.contains("model is not supported")
-                            || detail
-                                .contains("not supported when using codex with a chatgpt account")),
-                    value.as_ref().is_some_and(context_overflow),
-                    value.as_ref().and_then(upstream_code),
-                    value.as_ref().and_then(request_parameter),
-                    value
-                        .as_ref()
-                        .and_then(|value| go_policy_error(&endpoint, value)),
-                )
-            };
-            let (unsupported, overflow, upstream_code, parameter, region_error) = tokio::select! {
-                _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
-                result = tokio::time::timeout(Duration::from_secs(5), read_error) => result.unwrap_or((false, false, None, None, None)),
-            };
-            if overflow {
-                return Err(with_provider_metadata(
-                    overflow_error(),
-                    Some(response.status().as_u16()),
-                    upstream_code.as_deref(),
-                    request_id(&response),
-                ));
-            }
-            if unsupported {
-                return Err(with_provider_metadata(
-                    AgentError::new(
-                        "provider_model_unsupported",
-                        "O modelo não é compatível com esta conta ChatGPT.",
-                    ),
-                    Some(response.status().as_u16()),
-                    upstream_code.as_deref(),
-                    request_id(&response),
-                ));
-            }
-            if let Some(error) = region_error.filter(|_| response.status().as_u16() == 400) {
-                return Err(with_provider_metadata(
-                    error,
-                    Some(400),
-                    upstream_code.as_deref(),
-                    request_id(&response),
-                ));
-            }
-            return Err(with_request_parameter(
-                http_failure(&response, upstream_code.as_deref()),
-                parameter.as_deref(),
-            ));
-        }
-        return Err(http_failure(&response, None));
+        return Err(http_failure(&mut response, &mut signal, false).await);
     }
     let mut parser = Sse::default();
     let mut output = StreamOutput::default();
@@ -1571,12 +1737,18 @@ fn stream_event(
         }
         Some("response.reasoning_summary_part.done") => on_delta(Delta::Summary("\n\n".into()))?,
         Some("response.completed" | "response.done") => {
+            if event["response"]["status"] == "incomplete" {
+                return Err(incomplete_response(&event["response"]));
+            }
+            if event["response"]["status"] == "failed" {
+                return Err(event_failure(event));
+            }
             return std::mem::take(output)
                 .finish(event["response"].clone())
-                .map(Some)
+                .map(Some);
         }
         Some("response.failed" | "error") => return Err(event_failure(event)),
-        Some("response.incomplete") => return Err(protocol_error()),
+        Some("response.incomplete") => return Err(incomplete_response(&event["response"])),
         _ => {}
     }
     Ok(None)
@@ -2523,12 +2695,7 @@ mod tests {
         let capabilities = ModelCapabilities::resolve_for_options(&credential, &options);
         let tools: Vec<_> = super::super::tools::definitions(Mode::Build)
             .into_iter()
-            .filter(|tool| {
-                matches!(
-                    tool["name"].as_str(),
-                    Some("video_docs" | "video_run" | "read")
-                )
-            })
+            .filter(|tool| matches!(tool["name"].as_str(), Some("bash" | "read")))
             .collect();
         let mcp = json!({"type":"function","name":"mcp_example","description":"External contract","strict":true,"parameters":{"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":false}});
         let external = json!({"type":"function","name":"custom_example","description":"External optional contract","parameters":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}});
@@ -2546,8 +2713,7 @@ mod tests {
         );
         let sent = body["tools"].as_array().unwrap();
         for (name, optional, required) in [
-            ("video_docs", "file", json!(["topic"])),
-            ("video_run", "pipeline", json!(["action", "path"])),
+            ("bash", "workdir", json!(["command"])),
             ("read", "offset", json!(["path"])),
         ] {
             let tool = sent.iter().find(|tool| tool["name"] == name).unwrap();

@@ -158,6 +158,7 @@ pub(crate) struct ProviderMetadata {
     pub(crate) request_id: Option<String>,
     pub(crate) transport_stage: Option<ProviderTransportStage>,
     pub(crate) protocol_reason: Option<ProviderProtocolReason>,
+    pub(crate) retry_declined: bool,
 }
 
 impl ProviderMetadata {
@@ -172,6 +173,7 @@ impl ProviderMetadata {
             request_id: request_id.and_then(|value| safe_token(value, 160)),
             transport_stage: None,
             protocol_reason: None,
+            retry_declined: false,
         }
     }
 }

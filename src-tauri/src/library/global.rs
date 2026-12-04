@@ -8,13 +8,9 @@ pub(crate) fn is_global(connection: &Connection, id: &str) -> Result<bool, Libra
 pub(crate) fn project_tool(name: &str) -> bool {
     matches!(
         name,
-        "impeccable"
-            | "jarvis_propose_publication"
-            | "jarvis_inspect_publication"
-            | "learn_project"
+        "jarvis_propose_publication" | "jarvis_inspect_publication" | "learn_project"
     ) || name.starts_with("beads_")
         || name.starts_with("project_beads_")
-        || matches!(name, "video_run" | "video_tools")
         || name.starts_with("http_")
         || matches!(name, "terminal_start" | "process_start")
 }
@@ -226,20 +222,13 @@ mod tests {
     #[test]
     fn global_catalog_keeps_portable_tools_and_blocks_project_integrations() {
         let mut catalog = vec![
-            "read_file",
+            "read",
             "generate_image",
             "browser_open",
-            "design_read",
-            "video_docs",
-            "video_wait",
-            "video_cancel",
-            "impeccable",
             "learn_project",
             "jarvis_propose_publication",
             "jarvis_inspect_publication",
             "beads_create",
-            "video_run",
-            "video_tools",
             "http_send",
             "terminal_start",
             "process_start",
@@ -250,18 +239,10 @@ mod tests {
         filter_tools(&mut catalog);
         assert_eq!(
             catalog,
-            vec![
-                "read_file",
-                "generate_image",
-                "browser_open",
-                "design_read",
-                "video_docs",
-                "video_wait",
-                "video_cancel"
-            ]
-            .into_iter()
-            .map(|name| serde_json::json!({"name":name}))
-            .collect::<Vec<_>>()
+            vec!["read", "generate_image", "browser_open"]
+                .into_iter()
+                .map(|name| serde_json::json!({"name":name}))
+                .collect::<Vec<_>>()
         );
     }
 

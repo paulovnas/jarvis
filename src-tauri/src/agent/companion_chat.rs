@@ -1378,12 +1378,6 @@ mod tests {
             ),
             (
                 ExecutionKind::Agent,
-                "builtin:video",
-                Flow::Video,
-                Role::Video,
-            ),
-            (
-                ExecutionKind::Agent,
                 "builtin:image_generator",
                 Flow::ImageGenerator,
                 Role::ImageGenerator,

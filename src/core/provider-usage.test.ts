@@ -9,17 +9,6 @@ it("preserves optional usage display names and rejects invalid new names without
   expect(accountUsageSchema.safeParse({ ...usage, displayName: "x".repeat(19) }).success).toBe(false);
 });
 
-it("accepts a reported Hypercredits balance without creating quota windows", () => {
-  const usage = { alias: "charm-hyper-pessoal", fetchedAt: 1, email: null, plan: null, windows: [], error: null, resetCredits: null };
-  for (const creditBalance of [0, 173, 12.5, null]) {
-    expect(accountUsageSchema.parse({ ...usage, creditBalance })).toEqual({ ...usage, creditBalance });
-  }
-  for (const creditBalance of [-1, Number.NaN, Infinity, "173"]) {
-    expect(accountUsageSchema.safeParse({ ...usage, creditBalance }).success).toBe(false);
-  }
-  expect(aliasSuffix(usage.alias)).toBe("pessoal");
-});
-
 it("keeps the complete alias suffix and formats only available quota data", () => {
   expect(aliasSuffix("openai-codex-paulo-trabalho")).toBe("paulo-trabalho");
   expect(aliasSuffix("antigravity-pessoal")).toBe("pessoal");
@@ -89,7 +78,7 @@ it("derives only alert windows actually returned by the provider", () => {
 });
 
 it("keeps partial rolling recovery separate from renewal and pacing", () => {
-  const rolling = { id: "five_hour", label: "5h", group: "Charm Hyper", thirdParty: false, durationSeconds: 18_000, remainingPercent: 40, resetsAt: null, nextRecoveryAt: 9_000_000 };
+  const rolling = { id: "five_hour", label: "5h", group: "OpenCode Go", thirdParty: false, durationSeconds: 18_000, remainingPercent: 40, resetsAt: null, nextRecoveryAt: 9_000_000 };
   expect(usageWindowSchema.parse(rolling)).toEqual(rolling);
   expect(usageWindowSchema.parse({ ...rolling, nextRecoveryAt: undefined }).nextRecoveryAt).toBeUndefined();
   expect(expectedQuotaRemaining(rolling, 0)).toBeNull();

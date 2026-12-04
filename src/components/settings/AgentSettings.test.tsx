@@ -31,14 +31,11 @@ it("groups the fourteen immutable model profiles by flow and offers useful role-
   const user = userEvent.setup(); render(<AgentSettings accounts={accounts} />);
   const standard = screen.getByRole("region",{ name:"Agentes do fluxo Padrão" });
   const designer = screen.getByRole("region",{ name:"Agentes do fluxo Designer" });
-  const video = screen.getByRole("region",{ name:"Agentes do fluxo Vídeo" });
   const planned = screen.getByRole("region",{ name:"Agentes do fluxo Planejado" });
   const complete = screen.getByRole("region",{ name:"Agentes do fluxo Completo" });
   const publication = screen.getByRole("region",{ name:"Agentes do fluxo GitHub" });
   expect(within(standard).getAllByRole("button",{name:/^Modelo de/})).toHaveLength(1);
   expect(within(designer).getAllByRole("button",{name:/^Modelo de/})).toHaveLength(1);
-  expect(within(video).getByRole("button", { name: "Modelo de Gerador de vídeos no fluxo Vídeo" })).toBeVisible();
-  expect(within(video).getByText(/Ajuda a definir público, mensagem e roteiro/)).toBeVisible();
   expect(within(planned).queryByText("Gerador de vídeos")).not.toBeInTheDocument();
   expect(within(complete).queryByText("Gerador de vídeos")).not.toBeInTheDocument();
   expect(within(planned).getAllByRole("button",{name:/^Modelo de/})).toHaveLength(3);
@@ -160,7 +157,7 @@ it("lets the user retry an instruction load failure without changing the model",
 
 it("gives every agent a distinct accent within each flow", () => {
   render(<AgentSettings accounts={accounts} />);
-  for (const flow of ["Padrão", "Designer", "Vídeo", "Imagens", "Planejado", "Completo", "GitHub"]) {
+  for (const flow of ["Padrão", "Designer", "Imagens", "Planejado", "Completo", "GitHub"]) {
     const group = screen.getByRole("region", { name: `Agentes do fluxo ${flow}` });
     const colors = Object.values(ROLE_LABELS).flatMap(label => {
       const name = within(group).queryByText(label, { selector: "[data-slot=card-title]" });

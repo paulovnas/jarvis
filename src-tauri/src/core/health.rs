@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Serialize)]
 pub struct Check {
-    label: String,
-    pub(super) passed: bool,
+    pub(crate) label: String,
+    pub(crate) passed: bool,
     pub(super) message: String,
 }
 impl Check {
@@ -160,10 +160,7 @@ fn repair_local(home: &Path, id: ComponentId) -> Result<(), CoreError> {
         ComponentId::Context7 => vec![install::node_path(&path)],
         ComponentId::Lsp => vec![install::node_path(&path)],
         ComponentId::Graft => vec![install::node_path(&path)],
-        ComponentId::Impeccable => vec![path.join(design::executable_relative())],
-        ComponentId::Hyperframes => hyperframes::executable_paths(&path)?,
-        ComponentId::Openmontage => openmontage::executable_paths(&path)?,
-        ComponentId::Audiovisual => vec![audiovisual::python_path(&path)],
+        ComponentId::Impeccable => Vec::new(),
         ComponentId::Comfyui => vec![comfyui::python_path(&path)],
         ComponentId::Beads => vec![path.join("bd"), path.join("dolt/bin/dolt")],
         _ => vec![],
@@ -178,16 +175,10 @@ fn repair_local(home: &Path, id: ComponentId) -> Result<(), CoreError> {
         fs::set_permissions(target, permissions)?;
     }
     if id == ComponentId::ContextMode {
-        let mut file = tempfile::NamedTempFile::new_in(&path)?;
-        file.write_all(include_bytes!("context-hook.mjs"))?;
-        file.persist(path.join("jarvis-hook.mjs"))
-            .map_err(|_| error("Não foi possível restaurar os hooks."))?;
+        context::write_adapters(&path, &record.version)?;
     }
     if id == ComponentId::Graft {
         graft::install_assets(&path)?;
-    }
-    if id == ComponentId::Openmontage {
-        openmontage::repair_bridge(&path)?;
     }
     record.validate(home, id)?;
     save_receipt(home, id, record)
@@ -199,12 +190,11 @@ async fn runtime(home: &Path, id: ComponentId, record: &Installation) -> Result<
         ComponentId::ContextMode => context::verify(&path).await,
         ComponentId::Context7 => context7::verify(&path).await,
         ComponentId::Lsp => lsp::verify(&path).await,
-        ComponentId::Hyperframes => hyperframes::verify(&path, &record.version).await,
-        ComponentId::Audiovisual => audiovisual::verify(&path, &record.version).await,
-        ComponentId::Openmontage => openmontage::verify(&path, &record.version).await,
         ComponentId::Comfyui => comfyui::verify(&path, &record.version).await,
         ComponentId::Graft => graft::verify(&path).await,
-        ComponentId::Impeccable => design::verify(&path, &record.version).await,
+        ComponentId::Impeccable => Err(error(
+            "Este componente pertence a uma versão anterior do Jarvis.",
+        )),
         ComponentId::Beads => {
             for executable in [
                 path.join(if cfg!(windows) { "bd.exe" } else { "bd" }),
@@ -257,6 +247,24 @@ async fn inspect(home: &Path, id: ComponentId) -> Vec<Check> {
     checks
 }
 
+pub(crate) async fn verify_update(
+    core: &CoreState,
+    home: &Path,
+    id: ComponentId,
+) -> Result<(Option<String>, Vec<Check>), CoreError> {
+    let _lock = core
+        .install_lock
+        .try_lock()
+        .map_err(|_| error("Aguarde a operação atual do Core."))?;
+    let record = read_manifest(home)?.installations.remove(&id);
+    let checks = inspect(home, id).await;
+    let current = read_manifest(home)?.installations.remove(&id);
+    if record.as_ref().map(|item| &item.directory) != current.as_ref().map(|item| &item.directory) {
+        return Err(error("O componente mudou durante a verificação."));
+    }
+    Ok((current.map(|item| item.version), checks))
+}
+
 fn publish(app: &tauri::AppHandle, snapshot: &Snapshot) {
     if !snapshot.ready {
         app.state::<crate::agent::AgentState>()
@@ -280,7 +288,12 @@ async fn enforce(
     result
 }
 
-fn diagnostic_result(snapshot: &mut Snapshot, id: ComponentId, checks: Vec<Check>) {
+fn diagnostic_result(
+    data: &mut StateData,
+    snapshot: &mut Snapshot,
+    id: ComponentId,
+    checks: Vec<Check>,
+) {
     if let Some(item) = snapshot.items.iter_mut().find(|item| item.id == id) {
         item.installed = checks.first().is_some_and(|check| check.passed);
         item.configured = item.installed
@@ -289,10 +302,20 @@ fn diagnostic_result(snapshot: &mut Snapshot, id: ComponentId, checks: Vec<Check
             .iter()
             .find(|check| !check.passed)
             .map(|check| check.message.clone());
-        item.diagnostics = checks;
+        if item.installed
+            && checks.iter().all(|check| check.passed)
+            && item.installed_version.is_some()
+            && item.installed_version.as_ref() == data.latest.get(&id)
+        {
+            data.errors.remove(&id);
+            item.error = None;
+        }
+        item.diagnostics = checks.clone();
         item.stage = None;
         item.download = None;
     }
+    data.diagnostics.insert(id, checks);
+    data.stages.remove(&id);
     snapshot.ready = snapshot.items.iter().all(|item| {
         !item.id.required() || (item.installed && item.configured && item.health_error.is_none())
     });
@@ -322,10 +345,8 @@ async fn diagnose_components(
         let checks = inspect(home, id).await;
         {
             let mut data = core.data.lock().map_err(|_| error("Core indisponível."))?;
-            data.diagnostics.insert(id, checks.clone());
-            data.stages.remove(&id);
+            diagnostic_result(&mut data, &mut snapshot, id, checks);
         }
-        diagnostic_result(&mut snapshot, id, checks);
         core.refresh_updates(&mut snapshot)?;
         report(&snapshot);
     }
@@ -371,8 +392,16 @@ pub async fn repair_core_component(
     id: ComponentId,
     reinstall: bool,
 ) -> Result<Snapshot, CoreError> {
-    if id == ComponentId::Impeccable && design::native_directory().is_some() {
-        return Err(error("O Impeccable faz parte do Jarvis. Reinstale o aplicativo para restaurar seus recursos nativos."));
+    if matches!(
+        id,
+        ComponentId::Openmontage | ComponentId::Hyperframes | ComponentId::Audiovisual
+    ) {
+        return Err(error("Este componente não está mais disponível."));
+    }
+    if id == ComponentId::Impeccable {
+        return Err(error(
+            "Este componente pertence a uma versão anterior do Jarvis.",
+        ));
     }
     let _activity = crate::updater::begin_activity(&app).map_err(error)?;
     let _lock = core

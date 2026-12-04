@@ -109,10 +109,6 @@ impl Drop for CommandSessions {
 }
 
 impl CommandSessions {
-    pub(super) fn metadata(&self, id: &str) -> Option<&Value> {
-        self.commands.get(id).map(|command| &command.metadata)
-    }
-
     pub(super) fn handles(name: &str) -> bool {
         matches!(name, "bash" | "bash_wait" | "bash_cancel")
     }

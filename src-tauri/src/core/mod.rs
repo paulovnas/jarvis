@@ -1,22 +1,17 @@
 //! Jarvis-owned packages. Installation readiness is independent of provider setup.
 pub mod activity;
-pub(crate) mod audiovisual;
 pub mod beads;
-pub(crate) mod brag;
 mod browser_runtime;
 pub(crate) mod comfyui;
 pub mod context;
 pub mod context7;
-pub mod design;
 pub(crate) mod graft;
 pub mod health;
 pub mod hooks;
-pub(crate) mod hyperframes;
-pub mod impeccable_live;
 mod install;
 pub mod lsp;
-pub mod openmontage;
 pub mod ponytail;
+mod python_runtime;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -45,18 +40,22 @@ pub enum ComponentId {
     Graft,
 }
 impl ComponentId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 7] = [
         Self::ContextMode,
         Self::Ponytail,
         Self::Beads,
-        Self::Impeccable,
         Self::Context7,
         Self::Lsp,
-        Self::Openmontage,
         Self::Comfyui,
         Self::Graft,
     ];
-    pub(super) const LEGACY: [Self; 3] = [Self::OpenDesign, Self::Hyperframes, Self::Audiovisual];
+    pub(super) const LEGACY: [Self; 5] = [
+        Self::OpenDesign,
+        Self::Impeccable,
+        Self::Hyperframes,
+        Self::Audiovisual,
+        Self::Openmontage,
+    ];
     pub fn key(self) -> &'static str {
         match self {
             Self::ContextMode => "context-mode",
@@ -181,18 +180,6 @@ impl Installation {
         if id == ComponentId::Ponytail {
             ponytail::Ponytail::at(&path, &self.version)?;
         }
-        if id == ComponentId::Impeccable {
-            design::Pack::at(&path, &self.version)?;
-        }
-        if id == ComponentId::Hyperframes {
-            hyperframes::validate(&path, &self.version)?;
-        }
-        if id == ComponentId::Audiovisual {
-            audiovisual::validate(&path, &self.version)?;
-        }
-        if id == ComponentId::Openmontage {
-            openmontage::validate(&path, &self.version)?;
-        }
         if id == ComponentId::Comfyui {
             comfyui::validate(&path, &self.version)?;
         }
@@ -207,16 +194,6 @@ impl Installation {
         Ok(path)
     }
     pub fn path(&self, home: &Path) -> Result<PathBuf, CoreError> {
-        if self.directory == design::NATIVE_DIRECTORY {
-            let record =
-                design::native_record().ok_or_else(|| error("Impeccable nativo indisponível."))?;
-            if self.version != record.version || self.files != record.files {
-                return Err(error("Registro do Impeccable nativo inválido."));
-            }
-            return design::native_directory()
-                .map(Path::to_path_buf)
-                .ok_or_else(|| error("Impeccable nativo indisponível."));
-        }
         if !relative(&self.directory)
             || self.files.is_empty()
             || self.files.iter().any(|f| !relative(f))
@@ -245,12 +222,6 @@ impl Installation {
     }
 }
 pub fn installed(home: &Path, id: ComponentId) -> Result<Installation, CoreError> {
-    if id == ComponentId::Impeccable {
-        if let Some(record) = design::native_record() {
-            record.validate(home, id)?;
-            return Ok(record);
-        }
-    }
     let item = read_manifest(home)?
         .installations
         .remove(&id)
@@ -382,12 +353,7 @@ impl CoreState {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let manifest_result = read_manifest(home);
         let manifest_error = manifest_result.as_ref().err().map(|e| e.message.clone());
-        let mut manifest = manifest_result.unwrap_or_default();
-        if let Some(record) = design::native_record() {
-            manifest
-                .installations
-                .insert(ComponentId::Impeccable, record);
-        }
+        let manifest = manifest_result.unwrap_or_default();
         let validations: BTreeMap<_, _> = ComponentId::ALL
             .into_iter()
             .filter_map(|id| {
@@ -410,7 +376,7 @@ impl CoreState {
                 let validation = validations.get(&id);
                 let valid = validation.as_ref().is_some_and(|result| result.is_ok());
                 let latest = data.latest.get(&id).cloned();
-                let bundled = id == ComponentId::Impeccable && design::native_directory().is_some();
+                let bundled = false;
                 let diagnostics = data.diagnostics.get(&id).cloned().unwrap_or_default();
                 let health_error = manifest_error.clone().or_else(|| {
                     diagnostics
@@ -548,9 +514,6 @@ pub async fn check_core_updates(
     core.emit(&app, &home);
     let result = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         for id in ComponentId::ALL {
-            if id == ComponentId::Impeccable && design::native_directory().is_some() {
-                continue;
-            }
             let release = install::component_release(id).await;
             core.data
                 .lock()
@@ -584,12 +547,16 @@ pub async fn install_core_component(
     core: tauri::State<'_, CoreState>,
     id: ComponentId,
 ) -> Result<Snapshot, CoreError> {
-    if id == ComponentId::Impeccable && design::native_directory().is_some() {
-        let home = app
-            .path()
-            .home_dir()
-            .map_err(|_| error("Pasta pessoal indisponível."))?;
-        return core.snapshot_async(&home).await;
+    if matches!(
+        id,
+        ComponentId::Openmontage | ComponentId::Hyperframes | ComponentId::Audiovisual
+    ) {
+        return Err(error("Este componente não está mais disponível."));
+    }
+    if id == ComponentId::Impeccable {
+        return Err(error(
+            "Este componente pertence a uma versão anterior do Jarvis.",
+        ));
     }
     let _activity = crate::updater::begin_activity(&app).map_err(|message| error(&message))?;
     let _lock = core

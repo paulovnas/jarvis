@@ -374,9 +374,6 @@ async fn drive(
                         }
                     };
                     let _ = call.reply.send(result);
-                    if claude_executor::finish_live_accept(bridge).await? {
-                        return Ok(());
-                    }
                 } else if candidates.len() > 1 || call.received.elapsed() >= Duration::from_secs(5)
                 {
                     used.extend(candidates);

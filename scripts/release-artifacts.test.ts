@@ -4,15 +4,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { verifyReleaseArtifacts } from "./release-artifacts";
-import { artifactNames, releaseTargets } from "./release-plan";
+import { artifactNames } from "./release-plan";
 
 const directories: string[] = [];
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 
-it.each(releaseTargets)("verifies %s packages and rejects wrong commits, empty installers and altered signatures", target => {
+it("verifies the Mac packages and rejects wrong commits, absent installers and altered signatures", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "jarvis-release-artifacts-"));
   directories.push(directory);
   const version = "0.9.0-beta";
+  const target = "aarch64-apple-darwin";
   const sha = "release-commit";
   const bytes = Buffer.from("package content");
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -23,18 +24,18 @@ it.each(releaseTargets)("verifies %s packages and rejects wrong commits, empty i
   const comment = "timestamp:1788730000";
   const global = sign(null, Buffer.concat([signed, Buffer.from(comment)]), privateKey);
   const signature = Buffer.from(`untrusted comment: signature\n${Buffer.concat([Buffer.from("ED"), keyId, signed]).toString("base64")}\ntrusted comment: ${comment}\n${global.toString("base64")}\n`).toString("base64");
-  const names = artifactNames(version, target);
+  const names = artifactNames(version);
   for (const name of names.names) writeFileSync(path.join(directory, name), bytes);
   writeFileSync(path.join(directory, names.signature), signature);
   const metadata = path.join(directory, `build-${target}.json`);
   writeFileSync(metadata, JSON.stringify({ version, sha, target }));
-  const verify = () => verifyReleaseArtifacts(directory, version, sha, target, publicText);
-  expect(verify()).toMatchObject({ version, target, archive: names.archive, signature });
-  if (target === "x86_64-unknown-linux-gnu") {
-    rmSync(path.join(directory, names.names[0]));
-    expect(verify).toThrow();
-    writeFileSync(path.join(directory, names.names[0]), bytes);
-  }
+  const verify = () => verifyReleaseArtifacts(directory, version, sha, publicText);
+  expect(verify()).toMatchObject({ version, archive: names.archive, signature });
+  rmSync(path.join(directory, names.dmg));
+  expect(verify).toThrow();
+  writeFileSync(path.join(directory, names.dmg), bytes);
+  writeFileSync(metadata, JSON.stringify({ version, sha, target: "x86_64-unknown-linux-gnu" }));
+  expect(verify).toThrow("outra versão, commit ou arquitetura");
   writeFileSync(metadata, JSON.stringify({ version, sha: "other", target }));
   expect(verify).toThrow("outra versão, commit ou arquitetura");
   writeFileSync(metadata, JSON.stringify({ version, sha, target }));

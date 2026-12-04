@@ -16,10 +16,8 @@ pub(in crate::agent) struct Bridge<'a> {
     mcp_intent: crate::mcp::McpIntent,
     beads: Option<crate::core::beads::Beads>,
     project_beads: Option<crate::core::beads::ProjectBeads>,
-    design: Option<crate::core::design::Pack>,
     lsp: lsp::Registry,
     commands: command_sessions::CommandSessions,
-    video_jobs: video::Jobs,
     instructions: instructions::Resolver,
     repeated: tool_loop::Guard,
     mcp_name_recovery: Option<(ToolCall, Vec<String>)>,
@@ -31,7 +29,6 @@ pub(in crate::agent) struct Bridge<'a> {
     pub prompt: String,
     pub delivered_wire: usize,
     pub request_scope: String,
-    pub accepted_live: bool,
 }
 
 impl<'a> Bridge<'a> {
@@ -89,11 +86,7 @@ impl<'a> Bridge<'a> {
             )
             .await?
         };
-        let graft = if global_companion
-            || execution
-                .as_ref()
-                .is_some_and(workflow::Execution::video_specialist)
-        {
+        let graft = if global_companion {
             crate::core::graft::Graft::inactive()
         } else {
             let repositories = if owner.global() {
@@ -223,61 +216,6 @@ impl<'a> Bridge<'a> {
                 prompt.push_str(crate::core::context7::INSTRUCTIONS);
             }
         }
-        let design = if execution
-            .as_ref()
-            .is_some_and(workflow::Execution::design_resources)
-        {
-            match crate::core::design::Pack::open(home) {
-                Ok(pack) => Some(pack),
-                Err(error) => {
-                    if execution
-                        .as_ref()
-                        .is_some_and(workflow::Execution::designer)
-                    {
-                        return Err(core_runtime::design_unavailable(session, error).await);
-                    }
-                    activities.push(crate::core::activity::Activity::unavailable(
-                        crate::core::ComponentId::Impeccable,
-                        "design_preparation",
-                        &error.message,
-                    ));
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        if let (Some(pack), Some(exec)) = (&design, &execution) {
-            let (mut scope, brief) = exec.design_inputs()?;
-            if exec.direct() {
-                scope.extend(crate::library::repositories::configured_paths(
-                    runtime.state,
-                    home,
-                    owner.project_id()?,
-                )?);
-            }
-            if exec.designer() {
-                activities.extend(
-                    core_runtime::prepare_design_context(
-                        session,
-                        pack,
-                        &scope,
-                        &brief,
-                        &mut core_runtime::DesignPreparation::default(),
-                        false,
-                        signal.clone(),
-                    )
-                    .await?,
-                );
-            } else if let Some(activity) = core_runtime::prepare_design(
-                session,
-                pack.prepare_context(&session.root, &user, &scope, &brief),
-                &mut None,
-                false,
-            )? {
-                activities.push(activity);
-            }
-        }
         if !activities.is_empty() {
             session
                 .update_async(|data| {
@@ -336,10 +274,8 @@ impl<'a> Bridge<'a> {
             mcp_intent: intent,
             beads,
             project_beads,
-            design,
             lsp: lsp::Registry::new(&session.root, home)?,
             commands: command_sessions::CommandSessions::default(),
-            video_jobs: video::Jobs::default(),
             instructions: instructions::Resolver::new(&session.root)?,
             repeated: tool_loop::Guard::default(),
             mcp_name_recovery: None,
@@ -351,7 +287,6 @@ impl<'a> Bridge<'a> {
             prompt,
             delivered_wire: 0,
             request_scope: crate::claude::new_session_id().map_err(super::runtime_error)?,
-            accepted_live: false,
         })
     }
 
@@ -416,10 +351,6 @@ impl<'a> Bridge<'a> {
         }
         if self.project_beads.is_some() {
             definitions.extend(crate::core::beads::project_definitions());
-        }
-        if self.design.is_some() {
-            definitions.extend(crate::core::design::definitions());
-            definitions.push(impeccable::definition());
         }
         definitions.extend(self.context.definitions(self.restricted));
         definitions.extend(self.graft.definitions());
@@ -535,13 +466,10 @@ impl<'a> Bridge<'a> {
         }
         let prepared = contract.preflight(tool)?;
         self.repeated.before_call(tool)?;
-        let design_preflight =
-            core_runtime::design_preflight(self.session, self.execution.as_ref(), tool)?;
         if let Some(reason) = self
             .execution
             .as_ref()
             .and_then(|exec| exec.preflight(tool))
-            .or(design_preflight)
             .or_else(|| publication::blocks_unsupervised_tool(tool))
             .or_else(|| {
                 self.context
@@ -574,14 +502,8 @@ impl<'a> Bridge<'a> {
                 "Use update_tasks para manter uma tarefa em andamento antes de alterar o projeto.",
             ));
         }
-        let mut policy =
+        let policy =
             execution_policy::inspect_tool(&self.session.root, tool, prepared.capabilities)?;
-        let video_preflight =
-            video::approval_preflight(self.runtime.home, &self.session.root, tool).await?;
-        let explicit_video_approval = video_preflight.required;
-        if let Some(policy) = &mut policy {
-            execution_policy::apply_video_preflight(policy, tool, &video_preflight);
-        }
         let sandbox = policy.as_ref().and_then(execution_sandbox::prepare);
         let project_id = self.owner().project_id()?.to_owned();
         let mut policy_ask = false;
@@ -646,7 +568,6 @@ impl<'a> Bridge<'a> {
                 sandbox: sandbox.as_ref(),
                 project_id: Some(&project_id),
                 manual_hooks: Some(&self.manual_hooks),
-                explicit_video_approval,
                 signal: self.signal.clone(),
             },
             prepared,
@@ -681,12 +602,7 @@ impl<'a> Bridge<'a> {
             None => None,
         };
         let result = self
-            .dispatch(
-                tool,
-                prepared.handler,
-                sandbox.as_ref(),
-                explicit_video_approval,
-            )
+            .dispatch(tool, prepared.handler, sandbox.as_ref())
             .await;
         let _ = self.repeated.observe(
             tool,
@@ -775,7 +691,6 @@ impl<'a> Bridge<'a> {
         tool: &ToolCall,
         handler: Handler,
         sandbox: Option<&execution_sandbox::SandboxPlan>,
-        explicit_video_approval: bool,
     ) -> Result<String, AgentError> {
         let home = self.runtime.home;
         let state = self.runtime.state;
@@ -915,31 +830,6 @@ impl<'a> Bridge<'a> {
                 .execute(&tool.name, &tool.args, signal)
                 .await
                 .map_err(AgentError::from),
-            Handler::Impeccable => {
-                impeccable::execute(
-                    self.execution
-                        .as_ref()
-                        .and_then(workflow::Execution::native_app),
-                    home,
-                    self.session,
-                    &self.owner().id,
-                    &tool.args,
-                    &self.options,
-                    self.restricted
-                        || self
-                            .execution
-                            .as_ref()
-                            .is_some_and(workflow::Execution::design_inspection_only),
-                    signal,
-                )
-                .await
-            }
-            Handler::Design => self
-                .design
-                .as_ref()
-                .ok_or_else(AgentError::internal)?
-                .execute(&tool.name, &tool.args)
-                .map_err(AgentError::from),
             Handler::ContextMode => self
                 .context
                 .execute(&tool.name, &tool.args, self.restricted, signal)
@@ -1064,28 +954,6 @@ impl<'a> Bridge<'a> {
                         signal,
                     )
                     .await;
-                }
-                if tool.name.starts_with("video_") {
-                    let owner = self.owner().clone();
-                    return self
-                        .video_jobs
-                        .execute(
-                            &mut self.commands,
-                            video::Context {
-                                session: &owner,
-                                home,
-                                approved: self.options.approval_mode == ApprovalMode::Yolo
-                                    || explicit_video_approval,
-                                app: self
-                                    .execution
-                                    .as_ref()
-                                    .and_then(workflow::Execution::native_app),
-                            },
-                            tool,
-                            sandbox,
-                            signal,
-                        )
-                        .await;
                 }
                 if command_sessions::CommandSessions::handles(&tool.name) {
                     return self
@@ -1250,10 +1118,8 @@ pub(in crate::agent) mod tests {
             mcp_intent: crate::mcp::McpIntent::default(),
             beads: None,
             project_beads: None,
-            design: None,
             lsp: lsp::Registry::new(runtime.home, &session.root).unwrap(),
             commands: command_sessions::CommandSessions::default(),
-            video_jobs: video::Jobs::default(),
             instructions: instructions::Resolver::new(&session.root).unwrap(),
             repeated: tool_loop::Guard::default(),
             mcp_name_recovery: None,
@@ -1265,7 +1131,6 @@ pub(in crate::agent) mod tests {
             prompt: String::new(),
             delivered_wire: 0,
             request_scope: "gateway-test".into(),
-            accepted_live: false,
         }
     }
 
@@ -1560,7 +1425,6 @@ pub(in crate::agent) mod tests {
                 &tool("find_skills", json!({"query":"Late"})),
                 Handler::SkillSearch,
                 None,
-                false,
             )
             .await
             .unwrap();
@@ -1574,7 +1438,6 @@ pub(in crate::agent) mod tests {
                 &tool("read_skill", json!({"id":original})),
                 Handler::SkillRead,
                 None,
-                false,
             )
             .await
             .unwrap();
@@ -1585,7 +1448,6 @@ pub(in crate::agent) mod tests {
                 &tool("read_skill", json!({"id":late})),
                 Handler::SkillRead,
                 None,
-                false,
             )
             .await
             .unwrap();
@@ -1607,7 +1469,6 @@ pub(in crate::agent) mod tests {
                 &tool("find_skills", json!({"query":"Local guidance"})),
                 Handler::SkillSearch,
                 None,
-                false,
             )
             .await
             .unwrap();
@@ -1651,7 +1512,6 @@ pub(in crate::agent) mod tests {
                 &tool("read_skill", json!({"id":original})),
                 Handler::SkillRead,
                 None,
-                false,
             )
             .await
             .is_err());
@@ -1660,7 +1520,6 @@ pub(in crate::agent) mod tests {
                 &tool("find_skills", json!({"query":"Original"})),
                 Handler::SkillSearch,
                 None,
-                false,
             )
             .await
             .unwrap();

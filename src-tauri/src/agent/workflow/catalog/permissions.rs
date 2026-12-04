@@ -2,7 +2,7 @@
 use super::*;
 use crate::agent::{
     attachments, authoring, browser, computer, image_generation, image_tasks, processes,
-    publication, terminals, tools, video, vision, web_search,
+    publication, terminals, tools, vision, web_search,
 };
 
 pub(crate) fn required(name: &str) -> bool {
@@ -118,11 +118,6 @@ fn description(name: &str) -> &'static str {
         "vision" => "Analisar imagens usando Vision.",
         "generate_image" => "Delegar imagens ao especialista com a conta e pipeline configuradas.",
         "image_process" => "Refinar anexos de imagem com a pipeline nativa do ComfyUI.",
-        "video_docs" => "Consultar pipelines, direção e documentação do OpenMontage.",
-        "video_tools" => "Consultar ferramentas, provedores, requisitos e custos do OpenMontage.",
-        "video_run" => "Produzir e revisar vídeos, mídia, narração e música com o OpenMontage.",
-        "video_wait" => "Aguardar o resultado de uma operação de vídeo.",
-        "video_cancel" => "Cancelar uma operação de vídeo em andamento.",
         "read_skill" => "Ler instruções de uma skill ativa.",
         "find_skills" => "Encontrar skills ativas para a tarefa.",
         "ctx_search" => "Recuperar trechos da memória e do conteúdo indexado.",
@@ -161,11 +156,6 @@ fn description(name: &str) -> &'static str {
         "project_beads_list" => "Listar o histórico do Beads existente na pasta do projeto.",
         "project_beads_ready" => "Consultar tarefas disponíveis no Beads do projeto.",
         "project_beads_show" => "Ler uma tarefa do Beads do projeto sem alterá-la.",
-        "design_search" => "Pesquisar referências e procedimentos do Impeccable.",
-        "impeccable" => {
-            "Executar inspeções, recursos de design e iteração visual Live com o Impeccable."
-        }
-        "design_read" => "Consultar templates, sistemas e skills de design.",
         "context7_resolve_library_id" => "Encontrar uma biblioteca no Context7.",
         "context7_query_docs" => "Consultar documentação e exemplos de bibliotecas.",
         "browser_console" => "Consultar erros e mensagens do console.",
@@ -275,15 +265,6 @@ pub(crate) fn builtin_permissions() -> Vec<Permission> {
             "Beads do projeto · leitura",
             crate::core::beads::project_definitions(),
         ),
-        (
-            "Impeccable · Core",
-            [
-                crate::core::design::definitions(),
-                vec![crate::agent::impeccable::definition()],
-            ]
-            .concat(),
-        ),
-        ("OpenMontage · Core", video::definitions(Mode::Build)),
         ("ComfyUI · Core", image_tasks::definitions()),
         ("Context7 · Core", crate::core::context7::definitions()),
         ("Graft · Core", crate::core::graft::definitions()),

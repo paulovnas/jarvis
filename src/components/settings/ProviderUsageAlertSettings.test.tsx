@@ -52,10 +52,10 @@ it("does not offer a five-hour alert when the account did not return that window
   expect(screen.queryByRole("option", { name: "5 horas" })).not.toBeInTheDocument();
 });
 
-it("keeps percentage alerts unavailable for a Hypercredits-only report", () => {
-  const hyper = { ...account, alias: "charm-hyper-pessoal", providerKind: "charm-hyper" };
-  usage.mockReturnValue({ data: { alias: hyper.alias, fetchedAt: 1, email: null, plan: null, creditBalance: 173, error: null, resetCredits: null, windows: [] }, error: false });
-  render(<ProviderUsageAlertSettings account={hyper} saving={false} onChange={vi.fn()} />);
+it("keeps percentage alerts unavailable for a report without windows", () => {
+  const go = { ...account, alias: "opencode-go-pessoal", providerKind: "opencode-go" };
+  usage.mockReturnValue({ data: { alias: go.alias, fetchedAt: 1, email: null, plan: null, error: null, resetCredits: null, windows: [] }, error: false });
+  render(<ProviderUsageAlertSettings account={go} saving={false} onChange={vi.fn()} />);
   expect(screen.getByRole("switch", { name: "Alertar sobre limite" })).toHaveAttribute("aria-disabled", "true");
   expect(screen.queryByRole("combobox", { name: "Janela" })).not.toBeInTheDocument();
   expect(screen.getByText("Esta conta não informou uma janela de 5 horas ou semanal.")).toBeVisible();

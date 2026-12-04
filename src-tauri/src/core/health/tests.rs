@@ -1,5 +1,38 @@
 use super::*;
 
+#[test]
+fn passing_diagnostics_clear_an_old_failure_only_for_the_confirmed_release() {
+    let home = tempfile::tempdir().unwrap();
+    let core = CoreState::default();
+    let id = ComponentId::ContextMode;
+    let mut snapshot = core.snapshot(home.path()).unwrap();
+    let mut data = core.data.lock().unwrap();
+    data.latest.insert(id, "2.2.7".into());
+    data.errors
+        .insert(id, "Previous installation failure".into());
+    snapshot.items[0].error = data.errors.get(&id).cloned();
+    snapshot.items[0].installed_version = Some("1.0.169".into());
+
+    diagnostic_result(
+        &mut data,
+        &mut snapshot,
+        id,
+        vec![Check::result("Execução local", Ok(()), "ok")],
+    );
+    assert!(snapshot.items[0].error.is_some());
+    assert!(data.errors.contains_key(&id));
+
+    snapshot.items[0].installed_version = Some("2.2.7".into());
+    diagnostic_result(
+        &mut data,
+        &mut snapshot,
+        id,
+        vec![Check::result("Execução local", Ok(()), "ok")],
+    );
+    assert!(snapshot.items[0].error.is_none());
+    assert!(!data.errors.contains_key(&id));
+}
+
 fn fixture(home: &Path) -> Manifest {
     let mut manifest = Manifest::default();
     for id in ComponentId::ALL {
@@ -10,28 +43,14 @@ fn fixture(home: &Path) -> Manifest {
         if id == ComponentId::Ponytail {
             ponytail::tests::fixture_package(&path, "1.0.0");
         }
-        if id == ComponentId::Impeccable {
-            design::tests::prepare_fixture(&path, &[]).unwrap();
-        }
-        if id == ComponentId::Hyperframes {
-            hyperframes::tests::fixture(&path, "1.0.0");
-        }
-        if id == ComponentId::Audiovisual {
-            audiovisual::tests::fixture(&path);
-        }
         if id == ComponentId::Comfyui {
             comfyui::tests::fixture(&path);
         }
         if id == ComponentId::Graft {
             graft::fixture(&path);
         }
-        if id == ComponentId::Openmontage {
-            openmontage::tests::fixture(&path);
-        }
         let record = Installation {
-            version: if id == ComponentId::Impeccable {
-                "1.2.3"
-            } else if id == ComponentId::Graft {
+            version: if id == ComponentId::Graft {
                 install::GRAFT_VERSION
             } else {
                 "1.0.0"
@@ -149,7 +168,9 @@ fn diagnostic_progress_keeps_failures_visible_and_final_status_rechecks_integrit
     let core = CoreState::default();
     let mut snapshot = core.snapshot(home.path()).unwrap();
     assert!(snapshot.ready);
+    let mut data = StateData::default();
     diagnostic_result(
+        &mut data,
         &mut snapshot,
         ComponentId::Beads,
         vec![
@@ -173,6 +194,7 @@ fn diagnostic_progress_keeps_failures_visible_and_final_status_rechecks_integrit
         .join("verified");
     fs::remove_file(path).unwrap();
     diagnostic_result(
+        &mut data,
         &mut snapshot,
         ComponentId::Beads,
         vec![

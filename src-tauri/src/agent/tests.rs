@@ -1,7 +1,6 @@
 use super::*;
 use std::fs;
 
-mod impeccable_live_e2e;
 #[cfg(target_os = "linux")]
 mod linux_tool_stack;
 mod mcp_continuation;
@@ -229,7 +228,6 @@ async fn permission_hook_can_deny_without_creating_or_approving_a_human_request(
             sandbox: None,
             project_id: None,
             manual_hooks: Some(&hooks),
-            explicit_video_approval: false,
             signal,
         },
         tool_contract::ApprovalPolicy::AccordingToTurn,
@@ -286,7 +284,6 @@ async fn mandatory_authoring_reviews_emit_permission_hooks_even_in_yolo() {
                     sandbox: None,
                     project_id: None,
                     manual_hooks: Some(&hooks),
-                    explicit_video_approval: false,
                     signal,
                 },
                 tool_contract::ApprovalPolicy::Never,
@@ -1025,93 +1022,6 @@ fn activity_tracks_loaded_sessions_without_exposing_history() {
     let ended = state.activity().unwrap();
     assert!(ended[0].active_turn_id.is_none());
     assert!(ended[0].revision > revision);
-}
-
-#[test]
-fn live_choice_cancels_only_its_exact_turn_and_retains_a_neutral_durable_reason() {
-    let fixture = Fixture::new();
-    let session = session(&fixture);
-    let signal = session
-        .reserve(
-            "Generate scoped Live variants".into(),
-            options(ApprovalMode::Yolo),
-        )
-        .unwrap();
-    let turn_id = session.snapshot().unwrap().active_turn_id.unwrap();
-    supersede_live_turn(&session, "another-turn").unwrap();
-    assert!(!*signal.borrow());
-    supersede_live_turn(&session, &turn_id).unwrap();
-    assert!(*signal.borrow());
-    finish(&session, Err(AgentError::cancelled()));
-    let saved = session.snapshot().unwrap().turns[0].clone();
-    assert_eq!(saved.status, TurnStatus::Cancelled);
-    assert_eq!(
-        saved.error.as_ref().unwrap().code,
-        "impeccable_live_superseded"
-    );
-    assert!(saved
-        .error
-        .as_ref()
-        .unwrap()
-        .message
-        .contains("Escolha recebida"));
-    let (journal, _) = journal::read_only(&session.journal).unwrap();
-    assert_eq!(
-        journal[0].turn.error.as_ref().unwrap().code,
-        "impeccable_live_superseded"
-    );
-    assert!(session.snapshot().unwrap().active_turn_id.is_none());
-
-    let newer = session
-        .reserve("Another user request".into(), options(ApprovalMode::Yolo))
-        .unwrap();
-    supersede_live_turn(&session, &turn_id).unwrap();
-    assert!(!*newer.borrow());
-}
-
-#[test]
-fn live_supersession_does_not_hide_prior_user_cancellation_or_real_failures() {
-    let fixture = Fixture::new();
-    let session = session(&fixture);
-    session
-        .reserve("Generate Live variants".into(), options(ApprovalMode::Yolo))
-        .unwrap();
-    let turn_id = session.snapshot().unwrap().active_turn_id.unwrap();
-    session
-        .data
-        .lock()
-        .unwrap()
-        .active
-        .as_mut()
-        .unwrap()
-        .cancel();
-    supersede_live_turn(&session, &turn_id).unwrap();
-    finish(&session, Err(AgentError::cancelled()));
-    assert_eq!(
-        session.snapshot().unwrap().turns[0]
-            .error
-            .as_ref()
-            .unwrap()
-            .code,
-        "cancelled"
-    );
-
-    session
-        .reserve(
-            "Generate another Live request".into(),
-            options(ApprovalMode::Yolo),
-        )
-        .unwrap();
-    let turn_id = session.snapshot().unwrap().active_turn_id.unwrap();
-    supersede_live_turn(&session, &turn_id).unwrap();
-    finish(
-        &session,
-        Err(AgentError::new("provider_error", "Provider failure")),
-    );
-    let data = session.data.lock().unwrap();
-    let current = &data.turns.last().unwrap().turn;
-    assert_eq!(current.status, TurnStatus::Error);
-    assert_eq!(current.error.as_ref().unwrap().code, "provider_error");
 }
 
 #[tokio::test]
@@ -2329,7 +2239,6 @@ async fn an_approved_decision_creates_a_reusable_project_grant() {
                 sandbox: None,
                 project_id: Some("project"),
                 manual_hooks: None,
-                explicit_video_approval: false,
                 signal,
             },
             tool_contract::ApprovalPolicy::AccordingToTurn,
@@ -2456,7 +2365,6 @@ async fn computer_manual_requires_once_only_user_review_even_in_yolo_and_policy_
                     sandbox: None,
                     project_id: Some("project"),
                     manual_hooks: None,
-                    explicit_video_approval: false,
                     signal,
                 },
                 prepared,
@@ -2542,7 +2450,6 @@ async fn computer_yolo_preauthorizes_native_input_for_jarvis_and_cli_executors()
                     sandbox: None,
                     project_id: Some("project"),
                     manual_hooks: None,
-                    explicit_video_approval: false,
                     signal,
                 },
                 prepared,
@@ -2615,7 +2522,6 @@ async fn yolo_executes_native_sandbox_recovery_without_waiting_for_permission() 
                     sandbox: Some(&sandbox),
                     project_id: Some("project"),
                     manual_hooks: None,
-                    explicit_video_approval: false,
                     signal: signal.clone(),
                 },
                 prepared,
@@ -2678,7 +2584,6 @@ async fn permission_hook_allow_cannot_replace_native_input_user_review() {
                 sandbox: None,
                 project_id: None,
                 manual_hooks: Some(&hooks),
-                explicit_video_approval: false,
                 signal,
             },
             tool_contract::ApprovalPolicy::Never,
@@ -2721,134 +2626,6 @@ async fn yolo_does_not_override_cancellation() {
         .unwrap_err();
     assert_eq!(error.code, "cancelled");
     assert!(session.snapshot().unwrap().pending_approval.is_none());
-}
-
-fn openmontage_approval_arguments() -> impl Iterator<Item = Value> {
-    std::iter::once(
-        json!({"action":"tool","path":"videos/demo","tool":"remote-media","arguments":{}}),
-    )
-    .chain(
-        ["idea", "script", "scene_plan", "assets"].map(
-            |stage| json!({"action":"approve","path":"videos/demo","arguments":{"stage":stage}}),
-        ),
-    )
-}
-
-#[tokio::test]
-async fn openmontage_execution_and_stages_are_preapproved_in_yolo() {
-    for executor in [
-        crate::claude::Executor::Jarvis,
-        crate::claude::Executor::Claude,
-    ] {
-        for args in openmontage_approval_arguments() {
-            let fixture = Fixture::new();
-            let session = session(&fixture);
-            let mut automatic = options(ApprovalMode::Yolo);
-            automatic.executor = executor;
-            let signal = session
-                .reserve("Produzir o vídeo".into(), automatic.clone())
-                .unwrap();
-            let call = ToolCall {
-                id: "video-approval".into(),
-                name: "video_run".into(),
-                args,
-                status: "pending".into(),
-                output: String::new(),
-                duration_ms: 0,
-            };
-            assert!(tokio::time::timeout(
-                Duration::from_secs(1),
-                authorize_declared(
-                    ApprovalRequest {
-                        session: &session,
-                        tool: &call,
-                        options: &automatic,
-                        computer: None,
-                        policy: None,
-                        sandbox: None,
-                        project_id: None,
-                        manual_hooks: None,
-                        explicit_video_approval: true,
-                        signal,
-                    },
-                    tool_contract::ApprovalPolicy::Always,
-                    tool_contract::Handler::Native,
-                ),
-            )
-            .await
-            .expect("YOLO must not wait for OpenMontage execution approval")
-            .unwrap());
-            assert!(session.snapshot().unwrap().pending_approval.is_none());
-        }
-    }
-}
-
-#[tokio::test]
-async fn openmontage_execution_and_stages_wait_for_manual_acceptance_or_denial() {
-    for executor in [
-        crate::claude::Executor::Jarvis,
-        crate::claude::Executor::Claude,
-    ] {
-        for args in openmontage_approval_arguments() {
-            for approved in [false, true] {
-                let fixture = Fixture::new();
-                let session = session(&fixture);
-                let mut manual = options(ApprovalMode::Manual);
-                manual.executor = executor;
-                let signal = session
-                    .reserve("Produzir o vídeo".into(), manual.clone())
-                    .unwrap();
-                let call = ToolCall {
-                    id: "video-approval".into(),
-                    name: "video_run".into(),
-                    args: args.clone(),
-                    status: "pending".into(),
-                    output: String::new(),
-                    duration_ms: 0,
-                };
-                let task_session = session.clone();
-                let task_call = call.clone();
-                let pending = tokio::spawn(async move {
-                    authorize_declared(
-                        ApprovalRequest {
-                            session: &task_session,
-                            tool: &task_call,
-                            options: &manual,
-                            computer: None,
-                            policy: None,
-                            sandbox: None,
-                            project_id: None,
-                            manual_hooks: None,
-                            explicit_video_approval: true,
-                            signal,
-                        },
-                        tool_contract::ApprovalPolicy::AccordingToTurn,
-                        tool_contract::Handler::Native,
-                    )
-                    .await
-                });
-                tokio::time::timeout(Duration::from_secs(2), async {
-                    while session.snapshot().unwrap().pending_approval.is_none() {
-                        tokio::task::yield_now().await;
-                    }
-                })
-                .await
-                .unwrap();
-                assert!(!pending.is_finished());
-                let snapshot = session.snapshot().unwrap();
-                assert_eq!(snapshot.pending_approval.unwrap().tool.name, "video_run");
-                answer_approval(
-                    &session,
-                    &snapshot.active_turn_id.unwrap(),
-                    &call.id,
-                    approved,
-                )
-                .unwrap();
-                assert_eq!(pending.await.unwrap().unwrap(), approved);
-                assert!(session.snapshot().unwrap().pending_approval.is_none());
-            }
-        }
-    }
 }
 
 #[tokio::test]

@@ -227,24 +227,9 @@ pub(super) fn body(
     input: Vec<Value>,
     tools: Vec<Value>,
 ) -> Result<Value, AgentError> {
-    let capabilities = ModelCapabilities::resolve_for_options(
-        &CodexCredential {
-            version: 1,
-            access: String::new(),
-            refresh: String::new(),
-            expires: 0,
-            account_id: String::new(),
-            email: None,
-            plan_type: None,
-            project_id: None,
-            hyper_panel: None,
-            antigravity_models: Default::default(),
-            antigravity_endpoint: None,
-            custom: Some(config.clone()),
-            inference_model: None,
-        },
-        options,
-    );
+    let mut credential = CodexCredential::new("", "", 0, "", None, None);
+    credential.custom = Some(config.clone());
+    let capabilities = ModelCapabilities::resolve_for_options(&credential, options);
     body_with_capabilities(
         config,
         model,
