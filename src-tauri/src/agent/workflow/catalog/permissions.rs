@@ -66,6 +66,10 @@ pub struct Permission {
 
 fn description(name: &str) -> &'static str {
     match name {
+        "artifact_list" => "Listar os artefatos desta biblioteca.",
+        "artifact_read" => "Consultar o conteúdo e a versão de um artefato.",
+        "artifact_publish" => "Publicar um artefato ou registrar uma nova versão.",
+        "artifact_open" => "Abrir um artefato em uma aba da conversa.",
         "read" => "Ler arquivos do projeto.",
         "project_knowledge" => {
             "Consultar trechos do conhecimento de produto, arquitetura, regras e design do projeto."
@@ -222,6 +226,7 @@ pub(crate) fn builtin_permissions() -> Vec<Permission> {
     let mut result = BTreeMap::new();
     let groups = [
         ("Projeto", tools::definitions(Mode::Build)),
+        ("Artefatos", crate::artifacts::tools::definitions().to_vec()),
         (
             "Jarvis",
             [

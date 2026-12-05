@@ -84,6 +84,8 @@ fn prepare(hub: &Hub) -> Result<Job, AgentError> {
         }
     };
     Ok(Job {
+        bot: None,
+        bot_parent_scope: None,
         custom_agent: None,
         custom_step_id: None,
         phase: Phase::Implementation,
@@ -258,14 +260,15 @@ fn automatic_ready(state: &Manifest) -> bool {
             .custom_agent
             .as_ref()
             .is_some_and(|agent| agent.capability == catalog::Capability::ReadOnly)
-        && !state.validation.as_ref().is_some_and(|batch| {
-            !batch.stale
-                && (!batch.submitted
-                    || batch
-                        .items
-                        .iter()
-                        .any(|item| item.decision != validation::Decision::Approved))
-        })
+        && (state.options.unattended()
+            || !state.validation.as_ref().is_some_and(|batch| {
+                !batch.stale
+                    && (!batch.submitted
+                        || batch
+                            .items
+                            .iter()
+                            .any(|item| item.decision != validation::Decision::Approved))
+            }))
         && !state.jobs.values().any(|job| {
             job.run_id == state.run_id
                 && job.phase != Phase::Publication

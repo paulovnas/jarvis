@@ -46,6 +46,7 @@ async fn plugin_creation_requires_yolo_review_and_applies_once_without_trusting_
         let execution = execute(
             &session,
             &session,
+            None,
             &state,
             &oauth,
             &mcp,
@@ -148,6 +149,7 @@ async fn credential_proposals_fail_before_native_review_or_catalog_mutation() {
         let result = execute(
             &session,
             &session,
+            None,
             &AppState::default(),
             &OpenAiCodexState::default(),
             &crate::mcp::McpState::default(),

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { libraryError } from "@/core/library";
 import { workflowCatalogSchema, type CatalogMutation, type WorkflowCatalog } from "@/core/workflow-catalog";
 
-export function useWorkflowCatalog() {
+export function useWorkflowCatalog(enabled = true) {
   const [data, setData] = useState<WorkflowCatalog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -20,6 +20,7 @@ export function useWorkflowCatalog() {
     } catch (cause) { if (mounted.current && request === version.current) setError(libraryError(cause, "Não foi possível carregar os fluxos.")); }
   }, []);
   useEffect(() => {
+    if (!enabled) return;
     mounted.current = true;
     let active = true;
     let dispose: (() => void) | undefined;
@@ -28,7 +29,7 @@ export function useWorkflowCatalog() {
       dispose = stop; void refresh();
     }).catch(() => { if (active) void refresh(); });
     return () => { mounted.current = false; active = false; version.current += 1; dispose?.(); };
-  }, [refresh]);
+  }, [enabled, refresh]);
   const mutate = async (mutation: CatalogMutation, revision: number) => {
     if (flight.current) return false;
     flight.current = true; setSaving(true); ++version.current;

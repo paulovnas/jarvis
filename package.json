@@ -1,7 +1,7 @@
 {
   "name": "jarvis",
   "private": true,
-  "version": "2.0.5",
+  "version": "2.1.0",
   "type": "module",
   "scripts": {
     "dev": "bun run build:extension && vite",
@@ -30,7 +30,6 @@
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "@fontsource/roboto": "^5.3.0",
-    "@rive-app/react-canvas": "4.32.1",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.3",
     "@tauri-apps/plugin-dialog": "^2.7.3",

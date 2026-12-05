@@ -31,7 +31,7 @@ struct Request {
 }
 
 pub(super) fn definition() -> Value {
-    json!({"type":"function","name":"jarvis_propose_hook","description":"Propose creating, editing or removing one manual command hook. First read jarvis_catalog view=hooks (jarvito_catalog in global chat) and use its exact hooksRevision. Always waits for native user approval, including YOLO. Never modify native hooks or write hook settings directly. Generate a 32-character hexadecimal ID for create; preserve the ID and unrelated fields for update. For delete, supply the exact current hook definition. Commands run locally in project chats on subsequent turns; no credentials in commands. Read jarvis-hooks for supported events and output semantics.","parameters":{
+    json!({"type":"function","name":"jarvis_propose_hook","description":"Propose creating, editing or removing one manual command hook. First read jarvis_catalog view=hooks (jarvito_catalog in global chat) and use its exact hooksRevision. Supervised mode presents native review. Never modify native hooks or write hook settings directly. Generate a 32-character hexadecimal ID for create; preserve the ID and unrelated fields for update. For delete, supply the exact current hook definition. Commands run locally in project chats on subsequent turns; no credentials in commands. Read jarvis-hooks for supported events and output semantics.","parameters":{
         "type":"object","additionalProperties":false,"required":["action","hooksRevision","summary","hook"],
         "properties":{
             "action":{"type":"string","enum":["create","update","delete"]},

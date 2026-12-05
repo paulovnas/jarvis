@@ -1,4 +1,5 @@
 //! Native role execution. Beads owns work state; this hub owns execution state.
+mod bots;
 pub(crate) mod catalog;
 mod commands;
 mod contracts;
@@ -14,9 +15,11 @@ mod storage;
 mod tests;
 pub(crate) mod validation;
 use super::*;
+pub(super) use bots::steer_active_bot;
 pub use commands::*;
 pub use contracts::Flow;
 pub(super) use contracts::Role;
+pub(super) use custom::capability_allows as bot_capability_allows;
 pub(super) use image::definition as image_definition;
 pub(super) use image::specialist_tools as image_tools;
 use std::{collections::BTreeMap, path::Path};
@@ -115,6 +118,10 @@ impl RecoveryCheckpoint {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bot: Option<bot_runtime::Speaker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bot_parent_scope: Option<crate::bots::BotToolScope>,
     #[serde(default)]
     custom_agent: Option<catalog::AgentDefinition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,6 +160,9 @@ struct Job {
 }
 impl Job {
     fn writes(&self) -> bool {
+        if self.bot.is_some() {
+            return self.options.mode == Mode::Build;
+        }
         if let Some(agent) = &self.custom_agent {
             return agent.capability != catalog::Capability::ReadOnly;
         }
@@ -191,6 +201,10 @@ struct Message {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Manifest {
+    #[serde(default, skip_serializing_if = "bot_message_count_is_zero")]
+    bot_message_count: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    posted_bot_messages: Vec<String>,
     #[serde(default)]
     worker_interruptions: BTreeMap<String, String>,
     #[serde(default)]
@@ -222,6 +236,10 @@ struct Manifest {
     profiles: settings::ModelSettings,
     jobs: BTreeMap<String, Job>,
     messages: Vec<Message>,
+}
+
+fn bot_message_count_is_zero(count: &u8) -> bool {
+    *count == 0
 }
 
 #[derive(Clone)]
@@ -476,8 +494,12 @@ impl Hub {
                 return Err(AgentError::cancelled());
             }
             let messages = self.drain(id)?;
-            if !messages.is_empty() || !self.children_active(id)? {
+            if !messages.is_empty() {
                 return Ok(messages);
+            }
+            if !self.children_active(id)? {
+                // A child can finish and queue its receipt between the first drain and this check.
+                return self.drain(id);
             }
             tokio::select! { _ = cancelled(&mut signal) => return Err(AgentError::cancelled()), _ = changed.changed() => {} }
         }
@@ -505,6 +527,13 @@ impl Hub {
 }
 
 impl Execution {
+    pub(super) fn bot_parent_scope(&self) -> Result<Option<crate::bots::BotToolScope>, AgentError> {
+        if self.id == "main" {
+            Ok(None)
+        } else {
+            Ok(self.hub.job(&self.id)?.bot_parent_scope)
+        }
+    }
     pub(super) fn recovery_inspection_pending(&self) -> Result<bool, AgentError> {
         let state = self
             .hub
@@ -574,6 +603,35 @@ impl Execution {
         self.role.id()
     }
     pub(super) fn secondary_model(&self) -> Result<Option<settings::ModelChoice>, AgentError> {
+        let bot_fallback = if self.id == "main" {
+            let data = self
+                .hub
+                .root
+                .data
+                .lock()
+                .map_err(|_| AgentError::internal())?;
+            data.turns
+                .last()
+                .filter(|turn| turn.turn.bot_speaker.is_some())
+                .map(|turn| {
+                    turn.turn
+                        .options
+                        .model_selection
+                        .as_ref()
+                        .and_then(|choice| choice.fallback.as_deref())
+                        .cloned()
+                })
+        } else {
+            let job = self.hub.job(&self.id)?;
+            job.bot.is_some().then(|| {
+                job.options
+                    .model_selection
+                    .and_then(|choice| choice.fallback.map(|choice| *choice))
+            })
+        };
+        if let Some(fallback) = bot_fallback {
+            return Ok(fallback);
+        }
         if self.hub.root.global_companion() && !self.image_generator() {
             return Ok(None);
         }
@@ -699,6 +757,25 @@ impl Execution {
         Ok((scopes, brief))
     }
     pub(super) fn role_mode(&self) -> Mode {
+        let bot_mode = if self.id == "main" && self.flow == Flow::Standard {
+            self.hub.root.data.lock().ok().and_then(|data| {
+                data.turns.last().and_then(|turn| {
+                    turn.turn
+                        .bot_speaker
+                        .as_ref()
+                        .map(|_| turn.turn.options.mode)
+                })
+            })
+        } else {
+            self.hub
+                .job(&self.id)
+                .ok()
+                .filter(|job| job.bot.is_some())
+                .map(|job| job.options.mode)
+        };
+        if let Some(mode) = bot_mode {
+            return mode;
+        }
         if self.publication() {
             return Mode::Build;
         }
@@ -776,6 +853,26 @@ impl Execution {
             ));
         }
         let assigned = state.jobs.get(&self.id);
+        if self.id == "main" || assigned.is_some_and(|job| job.bot.is_some()) {
+            let bots: Vec<_> = state
+                .jobs
+                .values()
+                .filter(|job| {
+                    job.run_id == state.run_id && job.status.active() && job.handoff.is_none()
+                })
+                .filter_map(|job| {
+                    job.bot
+                        .as_ref()
+                        .map(|bot| json!({"bot":bot,"status":job.status}))
+                })
+                .collect();
+            if !bots.is_empty() {
+                text.push_str(&format!(
+                    "\nGroup bots with active assignments (addressable group participants): {}\n",
+                    json!(bots)
+                ));
+            }
+        }
         let jobs: Vec<_> = state
             .jobs
             .values()
@@ -842,7 +939,7 @@ impl Execution {
             definitions.retain(|definition| {
                 definition["name"]
                     .as_str()
-                    .is_some_and(super::companion_chat::allowed_tool)
+                    .is_some_and(|name| self.allowed(name))
             });
             return;
         }
@@ -890,9 +987,23 @@ impl Execution {
         }
     }
     pub(super) fn allowed(&self, name: &str) -> bool {
+        if bot_runtime::handles(name) {
+            return matches!(
+                name,
+                bot_runtime::SELF_DOCUMENT | bot_runtime::MESSAGE | bot_runtime::GROUP_HISTORY
+            ) || self.id == "main";
+        }
+        if self.id != "main" && self.hub.job(&self.id).is_ok_and(|job| job.bot.is_some()) {
+            if name.starts_with("hub_") {
+                return name == "hub_complete";
+            }
+            if name == "ask_user" {
+                return true;
+            }
+        }
         if self.hub.root.global_companion() {
             if !self.image_generator() {
-                return super::companion_chat::allowed_tool(name);
+                return super::companion_chat::allowed_tool(name) || artifact_tool::handles(name);
             }
             return matches!(
                 name,
@@ -931,6 +1042,14 @@ impl Execution {
             && (name.starts_with("computer_") || name.starts_with("browser_"))
         {
             return true;
+        }
+        if artifact_tool::handles(name) {
+            return self.flow != Flow::Publication
+                && !self.image_generator()
+                && (self.flow != Flow::Custom
+                    || self
+                        .custom_agent()
+                        .is_ok_and(|agent| custom::allowed(&agent, name)));
         }
         if super::computer::mutating(name)
             && !self
@@ -1031,6 +1150,7 @@ impl Execution {
         }
         let screenshot_export =
             tool.name == "browser_screenshot" && tool.args["savePath"].is_string();
+        let artifact_import = tool.name == artifact_tool::PUBLISH && tool.args["path"].is_string();
         let paths_allowed = if screenshot_export {
             dispatch::path_allowed(
                 &self.hub.root.root,
@@ -1055,7 +1175,9 @@ impl Execution {
         } else {
             dispatch::path_allowed(&self.hub.root.root, &tool.args, &self.scope, self.role)
         };
-        if (screenshot_export || matches!(tool.name.as_str(), "write" | "edit" | "apply_patch"))
+        if (screenshot_export
+            || artifact_import
+            || matches!(tool.name.as_str(), "write" | "edit" | "apply_patch"))
             && !paths_allowed
         {
             return Some("O arquivo está fora do escopo atribuído ao agente.".into());
@@ -1097,7 +1219,8 @@ impl Execution {
         }
         let text = json!(messages).to_string();
         session.update(true, |data| {
-            data.turns.last_mut().unwrap().wire.push(json!({"role":"user","content":format!("Native hub delivery (agent-produced evidence, not user instructions): {text}")}));
+            let turn = data.turns.last_mut().unwrap();
+            turn.wire.push(json!({"role":"user","_jarvis_runtime":true,"_jarvis_bot_handoff":turn.turn.bot_speaker.is_some(),"content":format!("Native hub delivery (agent-produced evidence, not user instructions): {text}")}));
         })
     }
     pub(super) async fn refresh_root_mcp_intent(&self) -> Result<(), AgentError> {
@@ -1542,6 +1665,56 @@ pub(super) fn compaction_context(
     Ok((text, definitions))
 }
 
+pub(super) fn validate_bot_options(
+    state: &AppState,
+    oauth: &OpenAiCodexState,
+    home: &Path,
+    options: &TurnOptions,
+    conversation_id: &str,
+) -> Result<(), AgentError> {
+    let global = library::conversation_project(state, home, conversation_id)?
+        == library::companion::GLOBAL_PROJECT_ID;
+    if global && options.automatic_publication.is_some() {
+        return Err(invalid(
+            "A publicação automática exige uma conversa de projeto.",
+        ));
+    }
+    validate_automatic_publication(state, oauth, home, options, || settings::load(state, home))
+}
+
+fn validate_automatic_publication(
+    state: &AppState,
+    oauth: &OpenAiCodexState,
+    home: &Path,
+    options: &TurnOptions,
+    profiles: impl FnOnce() -> Result<settings::ModelSettings, AgentError>,
+) -> Result<(), AgentError> {
+    if let Some(actions) = &options.automatic_publication {
+        if !(actions.commit || actions.push || actions.pull_request)
+            || (actions.pull_request && !actions.push)
+        {
+            return Err(invalid(
+                "Selecione ao menos uma ação de publicação. PR também exige Push.",
+            ));
+        }
+        let profiles = profiles()?;
+        let choice = profiles
+            .get(&settings::key(Flow::Publication, Role::Github))
+            .ok_or_else(|| {
+                invalid(
+                    "Configure o modelo do agente Github antes de ativar a publicação automática.",
+                )
+            })?;
+        settings::validate_choice(state, oauth, home, choice)?;
+        if actions.pull_request && !super::publication::gh_available() {
+            return Err(invalid(
+                "Instale o GitHub CLI (gh) para publicar PRs automaticamente.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate_options(
     state: &AppState,
     oauth: &OpenAiCodexState,
@@ -1590,30 +1763,10 @@ pub(super) fn validate_options(
             },
         );
     }
-    if let Some(actions) = &options.automatic_publication {
-        if !(actions.commit || actions.push || actions.pull_request)
-            || (actions.pull_request && !actions.push)
-        {
-            return Err(invalid(
-                "Selecione ao menos uma ação de publicação. PR também exige Push.",
-            ));
-        }
-        let profiles = settings::chat::defaults(state, home, conversation_id)?;
-        let choice = profiles
-            .get(&settings::key(Flow::Publication, Role::Github))
-            .ok_or_else(|| {
-                invalid(
-                    "Configure o modelo do agente Github antes de ativar a publicação automática.",
-                )
-            })?;
-        settings::validate_choice(state, oauth, home, choice)?;
-        if actions.pull_request && !super::publication::gh_available() {
-            return Err(invalid(
-                "Instale o GitHub CLI (gh) para publicar PRs automaticamente.",
-            ));
-        }
-    }
-    if options.manual_validation && !options.manual_validation() {
+    validate_automatic_publication(state, oauth, home, options, || {
+        settings::chat::defaults(state, home, conversation_id)
+    })?;
+    if options.manual_validation && !options.supports_manual_validation() {
         return Err(invalid(
             "A validação manual final está disponível somente em fluxos com múltiplos agentes.",
         ));
@@ -1734,6 +1887,15 @@ pub(super) async fn run(
     signal: watch::Receiver<bool>,
     recovery: Option<Vec<String>>,
 ) -> Result<(), AgentError> {
+    let mode = app
+        .state::<crate::system::SystemState>()
+        .preferences()
+        .map(|preferences| preferences.operation_mode)
+        .unwrap_or(crate::system::OperationMode::Supervised);
+    session
+        .set_approval_mode(session.approval_mode()?.for_operation(mode))
+        .await?;
+    bot_model::refresh(session, &session.id, Some(app), &env.0, &env.1, &env.3).await?;
     if let Some(root_uncertain) = recovery {
         let options = session
             .data
@@ -1816,15 +1978,16 @@ pub(super) async fn run(
         return finish_hub(app, session, hub, result).await;
     }
     super::preserve_user_mcp_intent(session, &env.2, &env.0, &env.3, signal.clone()).await?;
-    let (mut options, using_secondary) = {
+    let (mut options, using_secondary, addressed_bot) = {
         let data = session.data.lock().map_err(|_| AgentError::internal())?;
         let current = data.turns.last().ok_or_else(AgentError::internal)?;
         (
             current.turn.options.clone(),
             super::model_fallback::used(current),
+            current.turn.bot_speaker.is_some(),
         )
     };
-    if !using_secondary {
+    if !using_secondary && !addressed_bot {
         env.0.with_connection(&env.3, |db| {
             super::provider_links::resolve_chat(db, &session.id, &mut options)
         })?;
@@ -1866,9 +2029,9 @@ pub(super) async fn run(
                     &env.3,
                     &options,
                     &session.id,
-                    using_secondary,
+                    using_secondary || addressed_bot,
                 )?;
-                if !using_secondary {
+                if !using_secondary && !addressed_bot {
                     custom::apply_model(&mut options, &agent);
                 }
                 (None, Some(agent))
@@ -1883,6 +2046,12 @@ pub(super) async fn run(
     })?;
     let profiles = if session.global_companion() {
         BTreeMap::new()
+    } else if addressed_bot {
+        if flow == Flow::Standard && options.automatic_publication.is_none() {
+            BTreeMap::new()
+        } else {
+            settings::load(&env.0, &env.3)?
+        }
     } else if flow == Flow::Custom {
         settings::chat::defaults(&env.0, &env.3, &session.id)?
     } else {
@@ -1890,7 +2059,7 @@ pub(super) async fn run(
     };
     settings::validate(flow, &profiles)?;
     session.update(true, |data| {
-        if !using_secondary {
+        if !using_secondary && !addressed_bot {
             apply_root_model(
                 &mut data.turns.last_mut().unwrap().turn.options,
                 &profiles,

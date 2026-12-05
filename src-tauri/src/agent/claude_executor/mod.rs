@@ -28,10 +28,20 @@ fn control_cancellation(signal: &watch::Receiver<bool>) -> AgentError {
 }
 
 fn session_reference(data: &SessionData) -> Option<String> {
+    let speaker = data
+        .turns
+        .last()?
+        .turn
+        .bot_speaker
+        .as_ref()
+        .map(|bot| &bot.id);
     data.turns
         .iter()
         .rev()
-        .take_while(|turn| turn.turn.options.executor == crate::claude::Executor::Claude)
+        .take_while(|turn| {
+            turn.turn.options.executor == crate::claude::Executor::Claude
+                && turn.turn.bot_speaker.as_ref().map(|bot| &bot.id) == speaker
+        })
         .flat_map(|turn| turn.wire.iter().rev())
         .take_while(|item| !model_fallback::boundary(item))
         .find_map(|item| item["_jarvis_claude_session"].as_str().map(str::to_owned))
@@ -167,7 +177,7 @@ pub(super) async fn run(
         let data = session.data.lock().map_err(|_| AgentError::internal())?;
         let current = data.turns.last().ok_or_else(AgentError::internal)?;
         (
-            initial_input(&data, resume)?,
+            bridge.with_bot_reference(initial_input(&data, resume)?),
             current.wire.len(),
             current.turn.parts.clone(),
         )
@@ -687,6 +697,9 @@ pub(super) async fn execute_tool(
     }
     if !guidance.is_empty() {
         content.push(json!({"type":"text","text":format!("Additional live user guidance and Jarvis task state for the current execution. Incorporate it without repeating confirmed actions:\n{}", guidance.join("\n\n"))}));
+    }
+    if let Some(history) = bridge.refreshed_group_history()? {
+        content.push(json!({"type":"text","text":history}));
     }
     bridge
         .session

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Tabs as OptionsTabs } from "@base-ui/react/tabs";
-import { AlertTriangle, BookOpen, Brain, Bug, FolderCog, FolderGit2, GitCommitHorizontal, Globe2, Save, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertTriangle, BookOpen, Brain, Bug, ChevronLeft, ChevronRight, FolderCog, FolderGit2, GitCommitHorizontal, Globe2, Save, ShieldCheck, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -37,16 +37,31 @@ const SECTIONS = [
   { value: "execution", label: "Autorizações", Icon: ShieldCheck, description: "Autorizações de execução reutilizáveis neste projeto." },
 ] as const;
 
-export function ProjectOptions({ project, projectUpdater }: { project: Project; projectUpdater: Pick<LibraryController, "pending" | "error" | "clearError" | "updateProject"> }) {
-  const [active, setActive] = useState("general");
-  const [visited, setVisited] = useState(["general"]);
+export function ProjectOptions({ project, projectUpdater, onEditMembers }: { project: Project; projectUpdater: Pick<LibraryController, "pending" | "error" | "clearError" | "updateProject">; onEditMembers?: () => void }) {
+  const groupMode = onEditMembers !== undefined;
+  const [active, setActive] = useState<string | null>(groupMode ? null : "general");
+  const [visited, setVisited] = useState(groupMode ? [] : ["general"]);
+  const previousOption = useRef<HTMLButtonElement | null>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
   const compact = useIsMobile();
   const selfDevelopment = useSelfDevelopment(project.id);
-  const sections = [...SECTIONS, ...(selfDevelopment.status?.eligible ? [{ value: "self-development", label: "Autodesenvolvimento", Icon: Bug, description: "Diagnósticos locais compartilhados explicitamente para corrigir o próprio Jarvis." }] : [])];
-  const selected = sections.find(section => section.value === active) ?? SECTIONS[0];
-  const selectedValue = selected.value;
+  const standardSections = groupMode ? SECTIONS.filter(section => section.value !== "execution").map(section =>
+    section.value === "general" ? { ...section, label: "Identidade" } : section
+  ) : SECTIONS;
+  const sections = [...standardSections, ...(selfDevelopment.status?.eligible ? [{ value: "self-development", label: "Autodesenvolvimento", Icon: Bug, description: "Diagnósticos locais compartilhados explicitamente para corrigir o próprio Jarvis." }] : [])];
+  const selected = sections.find(section => section.value === active);
+  const selectedValue = selected?.value;
+  const open = (value: string) => {
+    setActive(value);
+    setVisited(current => current.includes(value) ? current : [...current, value]);
+  };
+  useEffect(() => {
+    if (!groupMode) return;
+    if (selectedValue) backButton.current?.focus();
+    else previousOption.current?.focus();
+  }, [groupMode, selectedValue]);
   const panels = {
-    general: <ProjectIdentitySettings key={`${project.id}:${project.name}:${project.path}:${project.icon ?? ""}:${project.color ?? ""}`} project={project} updater={projectUpdater} />,
+    general: <ProjectIdentitySettings key={`${project.id}:${project.name}:${project.path}:${project.icon ?? ""}:${project.color ?? ""}`} project={project} updater={projectUpdater} onEditMembers={onEditMembers} />,
     knowledge: <ProjectKnowledgeSettings key={`${project.id}:${project.path}`} projectId={project.id} />,
     learning: <ProjectLearningSettings key={`${project.id}:${project.path}`} projectId={project.id} />,
     repositories: <ProjectRepositoriesSettings key={`${project.id}:${project.path}`} projectId={project.id} projectPath={project.path} />,
@@ -56,15 +71,39 @@ export function ProjectOptions({ project, projectUpdater }: { project: Project; 
     "self-development": <Suspense fallback={<CardsSkeleton label="Carregando autodesenvolvimento" />}><ProjectSelfDevelopmentSettings key={project.id} controller={selfDevelopment} /></Suspense>,
   };
 
-  return <OptionsTabs.Root orientation="vertical" value={selectedValue} onValueChange={value => {
-    if (typeof value !== "string") return;
-    setActive(value);
-    setVisited(current => current.includes(value) ? current : [...current, value]);
+  if (groupMode) return <div className="@container/group-options flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+    <nav aria-label="Opções do grupo" hidden={!!selected} className="min-h-0 overflow-y-auto overscroll-contain p-3">
+      <Card size="sm" className="divide-y divide-border gap-0 py-0">
+        {sections.map(section => <Button key={section.value} variant="ghost" type="button" className="h-11 w-full cursor-pointer justify-start gap-3 rounded-none px-3 text-left text-sm font-normal" onClick={event => {
+          previousOption.current = event.currentTarget;
+          open(section.value);
+        }}>
+          <section.Icon aria-hidden="true" className="size-4 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{section.label}</span>
+          <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
+        </Button>)}
+      </Card>
+    </nav>
+    {selected && <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
+      <Hint content="Voltar às opções"><Button ref={backButton} type="button" variant="ghost" size="icon-sm" aria-label="Voltar às opções do grupo" onClick={() => setActive(null)} className="cursor-pointer"><ChevronLeft aria-hidden="true" /></Button></Hint>
+      <h3 className="truncate text-xs font-medium">{selected.label}</h3>
+    </div>}
+    {sections.filter(section => visited.includes(section.value)).map(section => <section
+      key={section.value} aria-label={section.label} hidden={selected?.value !== section.value}
+      className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-3 scroll-pb-16"
+    >
+      {panels[section.value as keyof typeof panels]}
+    </section>)}
+  </div>;
+
+  const projectSection = selected ?? SECTIONS[0];
+  return <OptionsTabs.Root orientation="vertical" value={projectSection.value} onValueChange={value => {
+    if (typeof value === "string") open(value);
   }} className="flex h-full min-h-0 min-w-0 gap-0 overflow-hidden">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="shrink-0 border-b border-border px-4 py-4 md:px-6">
-        <h2 className="text-sm font-medium">{selected.label}</h2>
-        <p className="mt-1 text-xs text-muted-foreground">{selected.description}</p>
+        <h2 className="text-sm font-medium">{projectSection.label}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">{projectSection.description}</p>
       </header>
       {sections.map(section => <TabsContent key={section.value} value={section.value} keepMounted={visited.includes(section.value)} className="m-0 min-h-0 min-w-0 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto w-full max-w-4xl">{panels[section.value as keyof typeof panels]}</div>

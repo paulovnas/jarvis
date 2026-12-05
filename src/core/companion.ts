@@ -24,7 +24,7 @@ export const companionGeometrySchema = z.object({
   surfaceX: z.number().nonnegative().optional(), surfaceY: z.number().nonnegative().optional(),
   surfaceWidth: z.number().positive().optional(), surfaceHeight: z.number().positive().optional(),
   notchWidth: z.number().nonnegative().default(0), notchHeight: z.number().nonnegative().default(0),
-  headerHeight: z.number().positive().default(32), dragAxis: z.enum(["none", "horizontal"]).default("none"),
+  headerHeight: z.number().positive().default(32), dragAxis: z.enum(["none", "horizontal", "vertical"]).default("none"),
 }).transform(value => ({
   ...value,
   compactX: value.compactX ?? Math.max(0, (value.width - 288) / 2),
@@ -41,7 +41,7 @@ export const companionProjectProposalSchema = z.object({
 });
 export const companionChatSchema = z.object({
   conversationId: z.string(), projectId: z.string().nullable(), projectName: z.string().nullable(),
-  global: z.boolean(), chat: z.unknown(), options: turnOptionsSchema.nullish(), proposal: companionProjectProposalSchema.nullish(),
+  global: z.boolean(), botManaged: z.boolean().optional(), chat: z.unknown(), options: turnOptionsSchema.nullish(), proposal: companionProjectProposalSchema.nullish(),
 }).transform((value, context) => {
   try { return { ...value, chat: readChat(value.chat, value.conversationId) }; }
   catch { context.addIssue({ code: "custom", message: "O histórico recebido não corresponde à conversa selecionada.", path: ["chat"] }); return z.NEVER; }

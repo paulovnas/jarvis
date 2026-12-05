@@ -170,7 +170,7 @@ export function ProjectKnowledgeSettings({ projectId }: { projectId: string }) {
           </Select>
         </div>
         <Tabs value={kind} onValueChange={value => { setKind(value as KnowledgeKind); setError(null); }}>
-          <TabsList className="h-auto w-full flex-wrap justify-start">{Object.entries(KNOWLEDGE_KINDS).map(([value, item]) => <TabsTrigger key={value} value={value} disabled={busy || !!preview} className="cursor-pointer">{item.label}</TabsTrigger>)}</TabsList>
+          <TabsList className="h-auto w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto">{Object.entries(KNOWLEDGE_KINDS).map(([value, item]) => <TabsTrigger key={value} value={value} disabled={busy || !!preview} className="cursor-pointer">{item.label}</TabsTrigger>)}</TabsList>
         {document && <TabsContent value={kind} className="min-w-0 space-y-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2"><Label htmlFor="knowledge-content">{KNOWLEDGE_KINDS[kind].label} · Markdown</Label>{changed && <Badge variant="outline" className="text-onedark-yellow">Não salvo</Badge>}</div>
@@ -204,7 +204,7 @@ export function ProjectKnowledgeSettings({ projectId }: { projectId: string }) {
             <Button size="sm" variant="outline" disabled={busy || !!document.error} onClick={() => { void importMarkdown(); }}><Upload className="size-3.5" />Importar MD</Button>
             <Button size="sm" variant="outline" disabled={busy || !document.content} onClick={() => { void exportMarkdown(); }}><Download className="size-3.5" />Exportar MD</Button>
             <Button size="sm" variant="outline" disabled={busy || changed || !!document.error} onClick={() => { setLinkPath(""); setLinkOpen(true); }}><Link className="size-3.5" />Vincular existente</Button>
-            <div className="ml-auto flex gap-2">
+            <div className="ml-auto flex flex-wrap justify-end gap-2">
               {changed && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { if (saved) acceptSaved(saved); }}>Descartar rascunho</Button>}
               <Button size="sm" disabled={busy || !changed || tooLarge || conflict || !!document.error} onClick={() => { void save(); }}><Save className="size-3.5" />{saving ? "Salvando…" : "Salvar conhecimento"}</Button>
             </div>

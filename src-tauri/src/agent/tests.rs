@@ -420,6 +420,7 @@ fn global_scope_changes_reject_unloaded_durable_queues_and_preserve_their_messag
         content: "Preserve this request".into(),
         options: options(ApprovalMode::Yolo),
         parts: vec![],
+        bot_speaker: None,
         auxiliary_for: None,
         sent_at: None,
         after_step: None,
@@ -1095,6 +1096,8 @@ fn harness_evaluation_direct_recovery_preserves_durable_results_and_new_messages
             created_at: 1,
             duration_ms: 0,
             user: "Ajuste o layout".into(),
+            bot_speaker: None,
+            bot_messages: vec![],
             parts: vec![],
             auxiliary_messages: vec![],
             options: direct,
@@ -1257,6 +1260,8 @@ fn explicit_retry_continues_failed_direct_turn_without_replaying_uncertain_tools
             created_at: 1,
             duration_ms: 3_000,
             user: "Ajuste o layout".into(),
+            bot_speaker: None,
+            bot_messages: vec![],
             parts: vec![],
             auxiliary_messages: vec![],
             options: direct,
@@ -1442,6 +1447,8 @@ fn explicit_retry_restarts_workflow_preparation_when_no_manifest_was_created() {
             created_at: 1,
             duration_ms: 500,
             user: "Planeje e implemente".into(),
+            bot_speaker: None,
+            bot_messages: vec![],
             parts: vec![],
             auxiliary_messages: vec![],
             options: planned,
@@ -1501,6 +1508,8 @@ fn explicit_retry_restarts_publication_with_current_repository_state() {
             created_at: 1,
             duration_ms: 500,
             user: "Faça commit, push, PR e merge".into(),
+            bot_speaker: None,
+            bot_messages: vec![],
             parts: vec![],
             auxiliary_messages: vec![],
             options: publication,
@@ -1547,6 +1556,8 @@ fn harness_evaluation_coordinated_recovery_pairs_uncertain_tools_without_replay(
             created_at: 1,
             duration_ms: 0,
             user: "Execute o fluxo".into(),
+            bot_speaker: None,
+            bot_messages: vec![],
             parts: vec![],
             auxiliary_messages: vec![],
             options: coordinated,
@@ -2192,6 +2203,70 @@ async fn manual_waits_for_matching_approval_and_yolo_does_not_prompt() {
 }
 
 #[tokio::test]
+async fn unattended_mode_comes_from_preferences_and_bypasses_per_action_approval() {
+    use crate::system::OperationMode;
+
+    let fixture = Fixture::new();
+    let session = session(&fixture);
+    let mut submitted = options(ApprovalMode::Unattended);
+    submitted.workflow = Some(workflow::Flow::Planned);
+    submitted.manual_validation = true;
+    let signal = session
+        .reserve("Complete the requested change".into(), submitted.clone())
+        .unwrap();
+    assert_eq!(session.approval_mode().unwrap(), ApprovalMode::Yolo);
+    let policy = session
+        .approval_mode()
+        .unwrap()
+        .for_operation(OperationMode::Yolo);
+    session.set_approval_mode(policy).await.unwrap();
+    let mut active = session
+        .snapshot()
+        .unwrap()
+        .turns
+        .last()
+        .unwrap()
+        .options
+        .clone();
+    assert!(active.unrestricted());
+    assert!(!active.manual_validation());
+    active.mode = Mode::Plan;
+    assert!(!active.unrestricted());
+    active.mode = Mode::Build;
+    let call = ToolCall {
+        id: "always-reviewed".into(),
+        name: "computer_click".into(),
+        args: json!({}),
+        status: "pending".into(),
+        output: String::new(),
+        duration_ms: 0,
+    };
+    let decision = authorize_declared(
+        ApprovalRequest {
+            session: &session,
+            tool: &call,
+            options: &active,
+            computer: None,
+            policy: None,
+            sandbox: None,
+            project_id: None,
+            manual_hooks: None,
+            signal,
+        },
+        tool_contract::ApprovalPolicy::UserRequired,
+        tool_contract::Handler::Workflow,
+    )
+    .await
+    .unwrap();
+    assert!(decision);
+    assert!(session.snapshot().unwrap().pending_approval.is_none());
+    let restored = policy.for_operation(OperationMode::Supervised);
+    assert_eq!(restored, ApprovalMode::Yolo);
+    active.approval_mode = restored;
+    assert!(active.manual_validation());
+}
+
+#[tokio::test]
 async fn an_approved_decision_creates_a_reusable_project_grant() {
     let fixture = Fixture::new();
     let session = session(&fixture);
@@ -2776,6 +2851,8 @@ fn ipc_snapshot_never_contains_provider_replay_or_credentials() {
                     active_since: None,
                     id: "turn".into(),
                     user: "hello".into(),
+                    bot_speaker: None,
+                    bot_messages: vec![],
                     parts: vec![],
                     auxiliary_messages: vec![],
                     context_window: None,

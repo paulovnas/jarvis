@@ -38,10 +38,17 @@ pub(crate) fn configure(app: &tauri::AppHandle) {
     use tauri::{Emitter, Manager};
     let state = app.state::<ComputerState>();
     if let Ok(preferences) = app.state::<crate::system::SystemState>().preferences() {
-        if state.mode() != preferences.computer_use_mode
-            && state.set_mode(preferences.computer_use_mode).is_ok()
+        let global_yolo = preferences.operation_mode == crate::system::OperationMode::Yolo;
+        let mode = if global_yolo {
+            ComputerMode::Yolo
+        } else {
+            preferences.computer_use_mode
+        };
+        let changed = state.mode() != mode;
+        if (!changed || state.set_mode(mode).is_ok())
+            && (state.set_global_yolo(global_yolo) || changed)
         {
-            let _ = app.emit("computer-use-mode-changed", preferences.computer_use_mode);
+            let _ = app.emit("computer-use-mode-changed", mode);
         }
     }
 }

@@ -77,7 +77,8 @@ async fn start_with_timeout(
     timeout_seconds: u16,
 ) -> tokio::task::JoinHandle<Result<String, AgentError>> {
     let running = session.clone();
-    let task = tokio::spawn(async move { execute(&running, &tool, signal, timeout_seconds).await });
+    let task =
+        tokio::spawn(async move { execute(&running, &tool, signal, timeout_seconds, None).await });
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while session.snapshot().unwrap().pending_question.is_none() {
             tokio::task::yield_now().await;
@@ -86,6 +87,50 @@ async fn start_with_timeout(
     .await
     .unwrap();
     task
+}
+
+#[tokio::test]
+async fn keeps_the_question_and_its_answers_in_the_same_public_message_after_restart() {
+    let fixture = Fixture::new();
+    let (session, tool, signal) = prepare(&fixture);
+    session
+        .update(true, |data| {
+            data.turns.last_mut().unwrap().turn.bot_speaker = Some(Speaker {
+                id: "planner".into(),
+                name: "Planejador".into(),
+            });
+        })
+        .unwrap();
+    let task = start(&session, tool, signal).await;
+    let snapshot = session.snapshot().unwrap();
+    let pending = snapshot.pending_question.unwrap();
+    let message = &snapshot.turns[0].bot_messages[0];
+    let id = message.id.clone();
+    assert_eq!(message.kind, GroupMessageKind::Question);
+    assert_eq!(message.sender.name, "Planejador");
+    assert_eq!(
+        message.question.as_ref().unwrap()["questions"][0]["question"],
+        "Onde prefere ficar?"
+    );
+    assert!(message.question.as_ref().unwrap()["response"].is_null());
+    answer(&session, &pending.turn_id, &pending.tool_id, response()).unwrap();
+    task.await.unwrap().unwrap();
+    finish(&session, Ok(()));
+    session.writer.flush().unwrap();
+    let recovered = super::super::history::HistoryState::default();
+    let saved = recovered
+        .worker_snapshot(&session.journal, &session.id)
+        .unwrap();
+    let questions = &saved.turns[0].bot_messages;
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].id, id);
+    let receipt = questions[0].question.as_ref().unwrap();
+    assert_eq!(receipt["closed"], true);
+    assert_eq!(receipt["response"]["answers"][0]["selectedLabel"], "Praia");
+    assert_eq!(
+        receipt["response"]["answers"][1]["value"],
+        "Ficar em casa e jogar"
+    );
 }
 
 #[tokio::test]
@@ -98,7 +143,7 @@ async fn timeout_answers_with_recommendations_even_when_the_question_ui_is_not_o
         }
         let (session, tool, signal) = prepare_request(&fixture, args);
         let running = session.clone();
-        let task = tokio::spawn(async move { execute(&running, &tool, signal, 0).await });
+        let task = tokio::spawn(async move { execute(&running, &tool, signal, 0, None).await });
         let output = tokio::time::timeout(std::time::Duration::from_secs(2), task)
             .await
             .unwrap()
@@ -195,7 +240,7 @@ async fn interaction_disables_timeout_for_the_current_question_and_preserves_man
     let fixture = Fixture::new();
     let (session, tool, signal) = prepare(&fixture);
     let running = session.clone();
-    let task = tokio::spawn(async move { execute(&running, &tool, signal, 1).await });
+    let task = tokio::spawn(async move { execute(&running, &tool, signal, 1, None).await });
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while session.snapshot().unwrap().pending_question.is_none() {
             tokio::task::yield_now().await;
@@ -502,6 +547,40 @@ async fn available_in_plan_build_manual_yolo_without_an_approval_prompt() {
             assert!(session.snapshot().unwrap().pending_approval.is_none());
         }
     }
+}
+
+#[tokio::test]
+async fn unanswered_bot_clarification_in_global_yolo_uses_the_question_channel() {
+    let fixture = Fixture::new();
+    let (session, tool, signal) = prepare(&fixture);
+    session
+        .update(true, |data| {
+            let turn = &mut data.turns.last_mut().unwrap().turn;
+            turn.options.approval_mode = ApprovalMode::Unattended;
+            turn.bot_speaker = Some(crate::agent::bot_runtime::Speaker {
+                id: "jarvito".into(),
+                name: "Jarvito".into(),
+            });
+        })
+        .unwrap();
+    let options = session.snapshot().unwrap().turns[0].options.clone();
+    let mut definitions = tools::definitions(Mode::Build);
+    options.filter_interactive_tools(&mut definitions, true);
+    assert!(definitions.iter().any(|tool| tool["name"] == "ask_user"));
+    options.filter_interactive_tools(&mut definitions, false);
+    assert!(!definitions.iter().any(|tool| tool["name"] == "ask_user"));
+    assert!(authorize(&session, &tool, &options, false, signal.clone())
+        .await
+        .unwrap());
+    let task = start(&session, tool.clone(), signal).await;
+    let snapshot = session.snapshot().unwrap();
+    assert!(snapshot.pending_approval.is_none());
+    let pending = snapshot.pending_question.unwrap();
+    let accepted = answer(&session, &pending.turn_id, &tool.id, response()).unwrap();
+    assert!(accepted.pending_question.is_none());
+    assert!(accepted.pending_approval.is_none());
+    let result: Value = serde_json::from_str(&task.await.unwrap().unwrap()).unwrap();
+    assert_eq!(result["answers"][0]["value"], "Praia");
 }
 
 #[test]

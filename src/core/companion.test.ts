@@ -37,11 +37,13 @@ it("keeps the compact island origin in the larger native canvas for smooth closi
     .toMatchObject({ compactX: 0, compactY: 0, compactWidth: 288, compactHeight: 32, surfaceWidth: 288, surfaceHeight: 32 });
 });
 
-it("preserves the camera exclusion area and platform drag policy", () => {
+it("keeps the camera exclusion area and accepts vertical movement for the dock", () => {
   const geometry = companionGeometrySchema.parse({
     expanded: false, bubble: false, robotSide: "left", robotVertical: "top", width: 314, height: 38,
     notchWidth: 210, notchHeight: 38, headerHeight: 38, dragAxis: "none",
   });
   expect(geometry).toMatchObject({ notchWidth: 210, notchHeight: 38, headerHeight: 38, dragAxis: "none" });
-  expect(companionGeometrySchema.safeParse({ ...geometry, dragAxis: "vertical" }).success).toBe(false);
+  const dock = { ...geometry, notchWidth: 0, notchHeight: 0, compactY: 213, dragAxis: "vertical" };
+  expect(companionGeometrySchema.parse(dock)).toMatchObject({ compactY: 213, dragAxis: "vertical" });
+  expect(companionGeometrySchema.safeParse({ ...dock, dragAxis: "diagonal" }).success).toBe(false);
 });

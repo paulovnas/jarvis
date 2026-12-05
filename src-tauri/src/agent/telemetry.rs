@@ -1035,11 +1035,11 @@ fn tool_result_event(
 
 pub(crate) fn tool_kind(name: &str) -> ToolKind {
     match name {
-        "read" | "read_attachment" | "read_skill" => ToolKind::Read,
-        "search" | "list" | "search_skills" => ToolKind::Search,
+        "read" | "read_attachment" | "read_skill" | "artifact_read" => ToolKind::Read,
+        "search" | "list" | "search_skills" | "artifact_list" => ToolKind::Search,
         "graft_file_api" => ToolKind::Read,
         name if name.starts_with("graft_") => ToolKind::Search,
-        "write" | "edit" => ToolKind::Write,
+        "write" | "edit" | "artifact_publish" => ToolKind::Write,
         "apply_patch" => ToolKind::Patch,
         "bash" => ToolKind::Shell,
         name if name.starts_with("terminal_") => ToolKind::Terminal,

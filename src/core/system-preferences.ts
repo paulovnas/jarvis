@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { claudeProviderPreferencesSchema } from "./executors";
+import { claudeProviderPreferencesSchema, museProviderPreferencesSchema } from "./executors";
 import { modelChoiceSchema } from "./workflow-catalog";
 
 export const sleepModes = {
@@ -40,8 +40,11 @@ export const browserPreferencesSchema = z.object({ mode: z.enum(["embedded", "ex
 export const DEFAULT_BROWSER_PREFERENCES = browserPreferencesSchema.parse({});
 export type BrowserPreferences = z.infer<typeof browserPreferencesSchema>;
 
+export const operationModes = { supervised: "Supervisionado", yolo: "YOLO" } as const;
+
 export const systemSnapshotSchema = z.object({
   preferences: z.object({
+    operationMode: z.enum(["supervised", "yolo"]).optional(),
     preventSleep: z.enum(["off", "active", "open"]),
     closeBehavior: z.enum(["tray", "exit"]).default("tray"),
     notifications: z.boolean(),
@@ -56,6 +59,7 @@ export const systemSnapshotSchema = z.object({
     browser: browserPreferencesSchema.default(DEFAULT_BROWSER_PREFERENCES),
     computerUseMode: z.enum(["manual", "yolo"]).optional(),
     claude: claudeProviderPreferencesSchema.optional(),
+    muse: museProviderPreferencesSchema.optional(),
   }),
   sleepInhibited: z.boolean(),
   sleepError: z.string().nullable(),

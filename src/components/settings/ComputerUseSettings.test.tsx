@@ -20,6 +20,15 @@ it("persists the chosen computer mode and explains YOLO without per-app or per-a
   expect(await screen.findByText(/sem autorizações por aplicativo ou ação/i)).toBeVisible();
 });
 
+it("displays the global YOLO override in computer settings", async () => {
+  call.mockResolvedValue({ ...computerSnapshot(), mode: "yolo", globalYolo: true });
+  render(<ComputerUseSettings />);
+  const mode = await screen.findByRole("combobox", { name: "Modo de uso do computador" });
+  expect(mode).toHaveTextContent("YOLO");
+  expect(mode).toBeDisabled();
+  expect(mode).toHaveAccessibleDescription(/ativo em Geral/);
+});
+
 it("shows absent permissions and requests each macOS permission only after a user action", async () => {
   const user = userEvent.setup();
   const status = computerSnapshot();

@@ -11,7 +11,11 @@ import { AssistantWorkCollapse } from "./AssistantWorkCollapse";
 import { GeneratedImageCard } from "./GeneratedImageCard";
 import { BrowserCaptureCard } from "./BrowserCaptureCard";
 import { LearningSummary } from "./LearningSummary";
+import { artifactReceipt, type Artifact } from "@/core/artifacts";
+import { ArtifactReceiptCard } from "@/components/artifacts/ArtifactReceiptCard";
 import type { ChatMessage } from "./types";
+import { BotAvatar, type BotMotion } from "@/components/bots/BotAvatar";
+import type { BotAppearance } from "@/components/bots/types";
 
 const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 
@@ -47,9 +51,10 @@ function ResponseActions({ content, fileName }: { content: string; fileName: str
   </div>;
 }
 
-export function AssistantMessageTurn({ message, onRetry, retrying = false, retryUnavailableReason }: { message: ChatMessage; onRetry?: () => void; retrying?: boolean; retryUnavailableReason?: string }) {
+export function AssistantMessageTurn({ message, author, onRetry, retrying = false, retryUnavailableReason, onOpenArtifact, expandWork }: { message: ChatMessage; author?: { name: string; appearance?: BotAppearance; motion?: BotMotion }; onRetry?: () => void; retrying?: boolean; retryUnavailableReason?: string; onOpenArtifact?: (artifact: Artifact) => void; expandWork?: boolean }) {
   const header = (summary?: ReactNode) => <header className="flex min-w-0 items-center justify-between gap-2">
     <div className="flex min-w-0 items-center gap-2">
+      {author && <span className="flex min-w-0 items-center gap-2 text-xs font-medium">{author.appearance && <BotAvatar appearance={author.appearance} motion={author.motion} />}<span className="truncate">{author.name}</span></span>}
       {message.model && <Hint content={message.model}><Badge variant="outline" className="min-w-0 max-w-56 shrink border-0 bg-transparent px-1 font-mono text-[10px] text-muted-foreground"><span className="truncate">{message.model.split(" / ").pop()}</span></Badge></Hint>}
       {summary}
     </div>
@@ -57,10 +62,14 @@ export function AssistantMessageTurn({ message, onRetry, retrying = false, retry
   </header>;
   return (
     <article data-testid={`assistant-message-${message.id}`} className="my-5 flex min-w-0 flex-col gap-2">
-      {message.work ? <AssistantWorkCollapse work={message.work} isStreaming={message.streaming} streamId={message.id} renderHeader={header} /> : header()}
+      {message.work ? <AssistantWorkCollapse work={message.work} isStreaming={message.streaming} streamId={message.id} renderHeader={header} defaultExpanded={expandWork} /> : header()}
       {message.work && message.content && !message.streaming && <Separator aria-label="Resposta" />}
       {message.work?.steps.flatMap(step => step.tools).filter(tool => tool.name === "generate_image" || tool.name === "image_process").map(tool => <GeneratedImageCard key={tool.id} tool={tool} />)}
       {message.work?.steps.flatMap(step => step.tools).filter(tool => tool.name === "browser_screenshot" || tool.name.startsWith("computer_")).map(tool => <BrowserCaptureCard key={tool.id} tool={tool} />)}
+      {onOpenArtifact && message.work?.steps.flatMap(step => step.tools).map(tool => {
+        const artifact = artifactReceipt(tool);
+        return artifact ? <ArtifactReceiptCard key={tool.id} artifact={artifact} onOpen={onOpenArtifact} /> : null;
+      })}
       {message.error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
         <p className="font-medium">{message.error.title}</p>
         <p className="mt-1 text-muted-foreground">{message.error.message}</p>

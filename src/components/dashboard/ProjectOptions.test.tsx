@@ -59,6 +59,38 @@ it("loads HTTP options on demand and keeps its draft when switching sections", a
   expect(call.mock.calls.filter(([command]) => command === "get_project_http_settings")).toHaveLength(1);
 });
 
+it("gives group settings a full-width menu and preserves identity drafts and appearance", async () => {
+  const user = userEvent.setup();
+  const editMembers = vi.fn();
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={editMembers} />);
+  const navigation = screen.getByRole("navigation", { name: "Opções do grupo" });
+  expect(within(navigation).getAllByRole("button").map(button => button.textContent)).toEqual([
+    "Identidade", "Conhecimento", "Aprendizados", "Repositórios", "Cliente HTTP", "Commit",
+  ]);
+  const identity = within(navigation).getByRole("button", { name: "Identidade" });
+  await user.click(identity);
+  const name = screen.getByRole("textbox", { name: "Nome do grupo" });
+  expect(screen.getByRole("textbox", { name: "Pasta do grupo" })).toHaveValue(project.path);
+  expect(screen.queryByText("Identidade visual")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Cor |^Ícone / })).not.toBeInTheDocument();
+  await user.clear(name);
+  await user.type(name, "Equipe Jarvis");
+
+  await user.click(screen.getByRole("button", { name: "Voltar às opções do grupo" }));
+  expect(identity).toHaveFocus();
+  await user.click(within(navigation).getByRole("button", { name: "Repositórios" }));
+  expect(await screen.findByText("Nenhum repositório configurado")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Voltar às opções do grupo" }));
+  await user.click(identity);
+  expect(name).toHaveValue("Equipe Jarvis");
+  await user.click(screen.getByRole("button", { name: "Participantes" }));
+  expect(editMembers).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("button", { name: "Salvar grupo" }));
+  expect(projectUpdater.updateProject).toHaveBeenCalledWith(project.id, {
+    name: "Equipe Jarvis", path: project.path, icon: project.icon, color: project.color,
+  });
+});
+
 it("places navigation after the content and retains drafts without reloading visited sections", async () => {
   const user = userEvent.setup();
   render(<ProjectOptions project={project} projectUpdater={projectUpdater} />);

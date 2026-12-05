@@ -20,6 +20,7 @@ export const computerAppSchema = z.object({
 });
 export const computerSnapshotSchema = z.object({
   mode: computerModeSchema.default("manual"),
+  globalYolo: z.boolean().optional(),
   capabilities: computerCapabilitiesSchema,
   grants: z.array(z.object({ id: z.string().min(1), identity: identitySchema, access: accessSchema })),
   targets: z.array(z.object({

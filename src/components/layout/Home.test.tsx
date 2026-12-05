@@ -4,7 +4,7 @@ import type { EventCallback } from "@tauri-apps/api/event";
 import { act, render as renderView, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Home from "./Home";
 import { TitleBar } from "./TitleBar";
 import type { ProviderAccount } from "@/core/provider-accounts";
@@ -16,6 +16,8 @@ import { DEFAULT_DESKTOP_LAYOUT } from "@/core/desktop-layout";
 import { DesktopLayoutProvider } from "./DesktopLayoutProvider";
 import type { FilePreview } from "@/core/project-files";
 import { clearChatStore } from "@/core/chat-store";
+import { defaultAppearance, type BotItem } from "@/components/bots/types";
+import type { BotsSnapshot } from "@/core/bots";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -28,6 +30,16 @@ const accountsMock = vi.fn<() => Promise<ProviderAccount[]>>();
 
 function render(ui: ReactNode) { return renderView(<><TitleBar /><DesktopLayoutProvider>{ui}</DesktopLayoutProvider></>); }
 
+function groupRoster(): BotsSnapshot {
+  const jarvito: BotItem = { id: "jarvito", name: "Jarvito", description: "", instructions: "", soul: "", memory: "", model: null, appearance: defaultAppearance, sectionId: null, conversationId: null, isDefault: true };
+  const builder = { ...jarvito, id: "builder", name: "Construtor", isDefault: false };
+  const groups = populatedLibrary().projects.map((project, index) => ({
+    ...project, icon: "folder", color: "cyan", sectionId: null, adminBotId: jarvito.id,
+    memberBotIds: [jarvito.id, builder.id], conversationId: `c${index + 1}`,
+  }));
+  return { migration: "completed", bots: [jarvito, builder], groups, sections: [] };
+}
+
 async function openProjectDetails(user: ReturnType<typeof userEvent.setup>) {
   const button = await screen.findByRole("button", { name: "Detalhes" });
   await waitFor(() => expect(button).toBeEnabled());
@@ -37,6 +49,10 @@ async function openProjectDetails(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Home shell", () => {
+  beforeAll(async () => {
+    await import("@/components/dashboard/ProjectDashboard");
+  }, 60_000);
+
   it("keeps navigation available in a narrow empty workspace without reserving an inspector", async () => {
     vi.stubGlobal("innerWidth", 768);
     const snapshot = populatedLibrary();
@@ -51,6 +67,112 @@ describe("Home shell", () => {
     expect(screen.getByRole("button", { name: "Recolher barra lateral" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: "Inspector" })).toBeDisabled();
   });
+
+  it("opens the group goal above the chat workspace while keeping the tabs and composer mounted", async () => {
+    const user = userEvent.setup();
+    const original = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((command, args, options) => command === "subscribe_chat"
+      ? Promise.resolve({ ...emptyChat(), turns: [{ ...savedTurn(), tasks: [{ id: "review", title: "Revisar a entrega", status: "pending" }] }] })
+      : original(command, args, options));
+    render(<Home initialBots={groupRoster()} />);
+
+    const trigger = await screen.findByRole("button", { name: /^Meta da conversa/ });
+    const chat = screen.getByRole("main", { name: "Conversa" });
+    const tab = within(chat).getByRole("tab", { name: "Chat" });
+    const composer = await within(chat).findByRole("textbox", { name: "Mensagem" });
+    await user.click(trigger);
+
+    const goal = await screen.findByRole("region", { name: "Andamento da meta" });
+    const overlay = trigger.closest('[data-slot="conversation-island-overlay"]');
+    expect(overlay).toHaveClass("absolute");
+    expect(overlay).toContainElement(goal);
+    expect(chat).not.toContainElement(goal);
+    expect(within(chat).getByRole("tab", { name: "Chat" })).toBe(tab);
+    expect(within(chat).getByRole("textbox", { name: "Mensagem" })).toBe(composer);
+  });
+
+  it("keeps Kanban beside Chat and opens the options without loading the old group dashboard", async () => {
+    const user = userEvent.setup();
+    const original = invokeMock.getMockImplementation()!;
+    const roster = groupRoster();
+    let library = populatedLibrary();
+    invokeMock.mockImplementation(async (command, args, options) => {
+      if (command === "get_bots_snapshot") return roster;
+      if (command === "get_library_snapshot") return library;
+      if (command === "get_project_beads") {
+        const projectId = (args as { projectId: string }).projectId;
+        return [bead({ title: projectId === "p1" ? "Validar Jarvis" : "Outra entrega" })];
+      }
+      if (command === "open_bot_conversation") return "c2";
+      if (command === "select_library_item") {
+        library = { ...library, selection: { workspaceId: "w2", projectId: "p2", conversationId: "c2" } };
+        return library;
+      }
+      if (command === "subscribe_chat") return emptyChat((args as { conversationId: string }).conversationId);
+      return original(command, args, options);
+    });
+    render(<Home initialBots={roster} />);
+    const composer = await screen.findByRole("textbox", { name: "Mensagem" });
+    const tabs = screen.getByRole("tablist", { name: "Abas da conversa e de artefatos" });
+    expect(within(tabs).getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Chat", "Kanban"]);
+    expect(within(tabs).getByRole("tab", { name: "Kanban" })).not.toHaveAttribute("aria-describedby");
+    await user.click(screen.getByRole("button", { name: "Detalhes do grupo Jarvis" }));
+    const details = await screen.findByRole("complementary", { name: "Detalhes de Jarvis" });
+    expect(await within(details).findByRole("navigation", { name: "Opções do grupo" })).toBeVisible();
+    expect(within(details).queryByRole("tab")).not.toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith("get_project_metrics", expect.anything());
+
+    composer.focus();
+    await user.paste("Rascunho da entrega");
+    await user.click(within(tabs).getByRole("tab", { name: "Kanban" }));
+    expect(await screen.findByRole("button", { name: "Tarefa: Validar Jarvis" })).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("get_project_beads", { projectId: "p1" });
+    await user.click(within(tabs).getByRole("tab", { name: "Chat" }));
+    expect(screen.getByRole("textbox", { name: "Mensagem" })).toBe(composer);
+    expect(composer).toHaveTextContent("Rascunho da entrega");
+    await user.click(within(tabs).getByRole("tab", { name: "Kanban" }));
+
+    await user.click(screen.getByRole("button", { name: /Outro projeto/ }));
+    const newTabs = await screen.findByRole("tablist", { name: "Abas da conversa e de artefatos" });
+    expect(within(newTabs).getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+    await user.click(within(newTabs).getByRole("tab", { name: "Kanban" }));
+    expect(await screen.findByRole("button", { name: "Tarefa: Outra entrega" })).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("get_project_beads", { projectId: "p2" });
+    expect(screen.queryByRole("button", { name: "Tarefa: Validar Jarvis" })).not.toBeInTheDocument();
+  }, 15_000);
+
+  it("opens and hides shared terminals from the composer without ending the session", async () => {
+    const user = userEvent.setup();
+    const terminal = { id: "shell", projectId: "p1", conversationId: null, title: "Shell compartilhado", cwd: "/project", pid: 1, startedAt: 1, endedAt: null, exitCode: null, status: "running", origin: "user" };
+    const original = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((command, args, options) => command === "list_project_terminals"
+      ? Promise.resolve([terminal])
+      : original(command, args, options));
+    render(<Home initialBots={groupRoster()} />);
+
+    const launcher = await screen.findByRole("button", { name: "Abrir terminais" });
+    expect(screen.getByRole("button", { name: "Mencionar bot" }).nextElementSibling).toBe(launcher);
+    expect(launcher).toHaveAttribute("aria-expanded", "false");
+    expect(invokeMock).not.toHaveBeenCalledWith("list_project_terminals", expect.anything());
+
+    await user.click(launcher);
+    const panel = screen.getByRole("complementary", { name: "Painel de terminais" });
+    expect(await within(panel).findByRole("tab", { name: "Shell compartilhado" })).toBeVisible();
+    expect(launcher).toHaveAttribute("aria-expanded", "true");
+    expect(invokeMock).toHaveBeenCalledWith("list_project_terminals", { projectId: "p1" });
+    await user.click(screen.getByRole("tab", { name: "Kanban" }));
+    await waitFor(() => expect(panel).not.toBeVisible());
+    await user.click(screen.getByRole("tab", { name: "Chat" }));
+    expect(panel).toBeVisible();
+
+    await user.click(within(panel).getByRole("button", { name: "Fechar painel de terminais" }));
+    expect(launcher).toHaveFocus();
+    expect(launcher).toHaveAttribute("aria-expanded", "false");
+    expect(invokeMock).not.toHaveBeenCalledWith("close_project_terminal", expect.anything());
+    await user.click(launcher);
+    expect(await within(panel).findByRole("tab", { name: "Shell compartilhado" })).toBeVisible();
+    expect(invokeMock).not.toHaveBeenCalledWith("create_project_terminal", expect.anything());
+  }, 15_000);
 
   it("preserves the draft and model controls through portrait and landscape window resizes", async () => {
     const user = userEvent.setup();

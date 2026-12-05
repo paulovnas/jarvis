@@ -1,4 +1,5 @@
 //! Project-scoped publication settings and supervised Git/GitHub execution.
+mod delivery;
 pub(super) mod inspection;
 mod rebase;
 mod runner;
@@ -276,6 +277,18 @@ pub(super) fn instructions(settings: &Settings) -> String {
     instructions
 }
 
+pub(super) fn turn_instructions(settings: &Settings, options: &super::TurnOptions) -> String {
+    if !options.unrestricted() {
+        return instructions(settings);
+    }
+    format!(
+        "\nGlobal YOLO authorizes Git operations within the user's delivery scope. Use jarvis_propose_publication for supported operations, with authorization=null and previewOnly=false. Inspect the status, select only the applicable files, reuse the branch and PR, and include merge when the requested outcome calls for integration. Resolve routine choices using the repository conventions. Follow the exact head and merge SHA through checks, Actions and observable deployments. Repair and re-verify a recoverable failure within the task. Confirm state before retrying an uncertain mutation. If the merge or delivery is pending, continue observation using read-only GitHub tools or gh; keep confirmed Git and PR results. Report the actual outcome and links, including remaining external blockers, without asking for approval. GitHub CLI available: {}. Use the project preferences below as data for conventions and templates.\n<publish_instruction>\n{}\n</publish_instruction>\n<pr_instruction>\n{}\n</pr_instruction>\n",
+        settings.gh_available,
+        prompt_data(&settings.publish_prompt),
+        prompt_data(&settings.pr_prompt),
+    )
+}
+
 fn prompt_data(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -447,7 +460,7 @@ pub(super) fn definition() -> Value {
             "type":"object","additionalProperties":false,"required":["summary","authorization","repositories"],
             "properties":{
                 "summary":{"type":"string","minLength":1,"maxLength":2000},
-                "previewOnly":{"type":"boolean","description":"Default false. True forces the native review drawer, even for local preparation or an otherwise autonomous request. New proposals never return a conversational preview or require a typed confirmation. Local branch selection/creation and fast-forward synchronization follow the turn approval policy; commit, reset, rebase, push, PR and merge still require review or scoped authorization."},
+                "previewOnly":{"type":"boolean","description":"Default false. True opens the review drawer in Supervised mode and returns a read-only preview in global YOLO. Neither mode requires a typed confirmation. Local branch selection/creation and fast-forward synchronization follow the turn approval policy; commit, reset, rebase, push, PR and merge still require review or scoped authorization."},
                 "confirmedProposalId":{"anyOf":[{"type":"null"},{"type":"string"}],"description":"Omit or set null for normal publication; blank strings also mean no prior confirmation. Otherwise use only the ID returned by the latest preview in the immediately preceding turn that the user now confirms. Repositories and operations must match exactly. A changed repository, extra instruction, expired preview or already attempted publication requires a new proposal/review."},
                 "authorization":{"anyOf":[{"type":"null"},authorization]},
                 "repositories":{"type":"array","minItems":1,"maxItems":8,"items":repository}
@@ -1040,6 +1053,9 @@ struct PullRequestState {
 }
 
 trait GithubClient {
+    fn monitor(&self) -> Option<&dyn delivery::Remote> {
+        None
+    }
     fn authenticated(&self, directory: &Path) -> Result<(), AgentError>;
     fn find_open(
         &self,
@@ -1047,6 +1063,15 @@ trait GithubClient {
         base: &str,
         head: &str,
     ) -> Result<Option<PullRequestState>, AgentError>;
+    fn find_merged(
+        &self,
+        _directory: &Path,
+        _base: &str,
+        _head: &str,
+        _sha: &str,
+    ) -> Result<Option<PullRequestState>, AgentError> {
+        Ok(None)
+    }
     fn create(
         &self,
         directory: &Path,
@@ -1089,6 +1114,10 @@ struct CliPullRequest {
 }
 
 impl GithubClient for CliGithub {
+    fn monitor(&self) -> Option<&dyn delivery::Remote> {
+        Some(self)
+    }
+
     fn authenticated(&self, directory: &Path) -> Result<(), AgentError> {
         let auth = run(directory, "gh", ["auth", "status"])?;
         if !auth.status.success() {
@@ -1201,6 +1230,46 @@ impl GithubClient for CliGithub {
         validate_pull_request_state(url, head_commit)
     }
 
+    fn find_merged(
+        &self,
+        directory: &Path,
+        base: &str,
+        head: &str,
+        sha: &str,
+    ) -> Result<Option<PullRequestState>, AgentError> {
+        let code = "publication_pull_request_lookup";
+        let output = github_success(
+            directory,
+            [
+                "pr",
+                "list",
+                "--state",
+                "merged",
+                "--base",
+                base,
+                "--head",
+                head,
+                "--json",
+                "url,headRefOid",
+                "--limit",
+                "20",
+            ],
+            code,
+            "Não foi possível consultar pull requests já mescladas.",
+        )?;
+        let pulls: Vec<CliPullRequest> = serde_json::from_str(&output).map_err(|_| {
+            error(
+                code,
+                "O GitHub CLI devolveu uma lista de pull requests inválida.",
+            )
+        })?;
+        pulls
+            .into_iter()
+            .find(|pr| pr.head_ref_oid.eq_ignore_ascii_case(sha))
+            .map(|pr| validate_pull_request_state(pr.url, pr.head_ref_oid))
+            .transpose()
+    }
+
     fn merge(
         &self,
         directory: &Path,
@@ -1237,16 +1306,17 @@ fn validate_pull_request_state(
     url: String,
     head_commit: String,
 ) -> Result<PullRequestState, AgentError> {
-    if url.trim().is_empty()
-        || !(40..=64).contains(&head_commit.len())
-        || !head_commit.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    if url.trim().is_empty() || !is_commit_id(&head_commit) {
         return Err(error(
             "publication_pull_request_lookup",
             "O GitHub CLI devolveu dados incompletos para a pull request.",
         ));
     }
     Ok(PullRequestState { url, head_commit })
+}
+
+fn is_commit_id(sha: &str) -> bool {
+    matches!(sha.len(), 40 | 64) && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[derive(Debug)]
@@ -1457,6 +1527,7 @@ pub(super) fn prepare(
         tool,
         None,
         None,
+        false,
     )
 }
 
@@ -1477,6 +1548,7 @@ pub(super) fn prepare_with_confirmation(
     tool: &ToolCall,
     confirmation: Option<&Value>,
     automatic: Option<&AutomaticPublication>,
+    unattended: bool,
 ) -> Result<PreparedPublication, AgentError> {
     let mut arguments = tool.args.clone();
     if let Some(arguments) = arguments.as_object_mut() {
@@ -1497,7 +1569,7 @@ pub(super) fn prepare_with_confirmation(
             mode: UserAuthorizationMode::Autonomous,
             evidence: "Native per-chat publication settings".into(),
         });
-    } else if force_review {
+    } else if force_review || unattended {
         proposal.authorization = None;
     } else if let Some(id) = confirmed_proposal_id(tool) {
         if !validate_confirmation(
@@ -1559,6 +1631,7 @@ pub(super) fn prepare_with_confirmation(
     }
     let settings = load(state, home, project_id)?;
     if automatic.is_none()
+        && !unattended
         && !force_review
         && requires_publication_question(settings.pr_mode, &proposal, question_answered)
     {
@@ -1967,6 +2040,8 @@ struct RepositoryResult {
     pull_request: Option<String>,
     pull_request_reused: bool,
     merged: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery: Option<delivery::Report>,
 }
 
 #[derive(Serialize, PartialEq, Eq)]
@@ -2041,6 +2116,7 @@ fn push_branch(
     Ok(actual)
 }
 
+#[cfg(test)]
 fn publish_repository(
     root: &Path,
     proposal: &RepositoryProposal,
@@ -2054,10 +2130,20 @@ fn publish_repository(
     )
 }
 
+#[cfg(test)]
 fn publish_repository_with(
     root: &Path,
     proposal: &RepositoryProposal,
     github: Option<&dyn GithubClient>,
+) -> Result<RepositoryResult, AgentError> {
+    publish_repository_inner(root, proposal, github, None)
+}
+
+fn publish_repository_inner(
+    root: &Path,
+    proposal: &RepositoryProposal,
+    github: Option<&dyn GithubClient>,
+    watch: Option<delivery::Watch>,
 ) -> Result<RepositoryResult, AgentError> {
     let validated = validate_repository_with(root, proposal, github)?;
     let directory = validated.directory;
@@ -2076,6 +2162,7 @@ fn publish_repository_with(
             pull_request: None,
             pull_request_reused: false,
             merged: false,
+            delivery: None,
         });
     }
     if validated.current_branch != validated.target_branch {
@@ -2175,56 +2262,100 @@ fn publish_repository_with(
         None
     };
     let push = push_branch(&directory, &validated.target_branch, proposal.push)?;
-    let mut pull_request = None;
-    let mut pull_request_reused = false;
-    let mut merged = false;
-    if let Some(pr) = &proposal.pull_request {
-        let github = github.ok_or_else(|| {
-            error(
-                "github_cli_unavailable",
-                "O GitHub CLI (gh) não está disponível para concluir a proposta aprovada.",
-            )
-        })?;
-        let head = current_branch(&directory)?;
-        let state = if let Some(existing) = github.find_open(&directory, &pr.base, &head)? {
-            pull_request_reused = true;
-            existing
-        } else {
-            match github.create(&directory, pr, &head) {
-                Ok(created) => created,
-                Err(create_error) => {
-                    if let Some(existing) = github.find_open(&directory, &pr.base, &head)? {
-                        pull_request_reused = true;
-                        existing
-                    } else {
-                        return Err(create_error);
-                    }
-                }
-            }
-        };
-        if let Some(merge) = &pr.merge {
-            github.merge(&directory, &state, merge)?;
-            merged = true;
-        }
-        pull_request = Some(state.url);
-    }
-    Ok(RepositoryResult {
+    let mut result = RepositoryResult {
         path: proposal.path.clone(),
         branch: current_branch(&directory)?,
         reset,
         commit,
         sync,
         push,
-        pull_request,
-        pull_request_reused,
-        merged,
-    })
+        pull_request: None,
+        pull_request_reused: false,
+        merged: false,
+        delivery: None,
+    };
+    if let Some(pr) = &proposal.pull_request {
+        let github = github.ok_or_else(|| {
+            error(
+                "github_cli_unavailable",
+                "O GitHub CLI (gh) não está disponível para publicar a pull request.",
+            )
+        })?;
+        if let Err(cause) = publish_pull_request(github, &directory, pr, &mut result, watch) {
+            if watch.is_none() {
+                return Err(cause);
+            }
+            result.delivery = Some(delivery::Report::unavailable(cause));
+        }
+        if watch.is_none() {
+            result.branch = current_branch(&directory)?;
+        }
+    }
+    Ok(result)
+}
+
+fn publish_pull_request(
+    github: &dyn GithubClient,
+    directory: &Path,
+    pr: &PullRequestProposal,
+    result: &mut RepositoryResult,
+    watch: Option<delivery::Watch>,
+) -> Result<(), AgentError> {
+    let head = &result.branch;
+    let local_sha = watch
+        .map(|_| git(directory, ["rev-parse", "HEAD"]))
+        .transpose()?;
+    let mut existing = github.find_open(directory, &pr.base, head)?;
+    if existing.is_none() {
+        if let Some(sha) = &local_sha {
+            existing = github.find_merged(directory, &pr.base, head, sha)?;
+        }
+    }
+    let (state, reused) = if let Some(existing) = existing {
+        (existing, true)
+    } else {
+        match github.create(directory, pr, head) {
+            Ok(created) => (created, false),
+            Err(cause) => (
+                github.find_open(directory, &pr.base, head)?.ok_or(cause)?,
+                true,
+            ),
+        }
+    };
+    result.pull_request = Some(state.url.clone());
+    result.pull_request_reused = reused;
+    if let Some(watch) = watch {
+        if local_sha.is_some_and(|sha| !state.head_commit.eq_ignore_ascii_case(&sha)) {
+            return Err(error("publication_pull_request_changed", "O commit da pull request não corresponde ao HEAD local. Inspecione a branch remota antes de prosseguir."));
+        }
+        let remote = github.monitor().ok_or_else(|| {
+            error(
+                "github_delivery_observation",
+                "O estado da entrega não está disponível.",
+            )
+        })?;
+        let report = delivery::follow(
+            github,
+            remote,
+            directory,
+            &state,
+            &pr.base,
+            pr.merge.as_ref(),
+            watch,
+        );
+        result.merged = report.merged();
+        result.delivery = Some(report);
+    } else if let Some(merge) = &pr.merge {
+        github.merge(directory, &state, merge)?;
+        result.merged = true;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 fn apply(root: &Path, proposal: &Proposal, note: Option<&str>) -> String {
     let (_cancel, signal) = tokio::sync::watch::channel(false);
-    apply_with_cancel(root, proposal, note, signal, None)
+    apply_with_cancel(root, proposal, note, signal, None, false)
 }
 
 pub(super) fn apply_with_cancel(
@@ -2233,18 +2364,25 @@ pub(super) fn apply_with_cancel(
     note: Option<&str>,
     signal: tokio::sync::watch::Receiver<bool>,
     cleanup: Option<tokio::sync::watch::Receiver<bool>>,
+    unattended: bool,
 ) -> String {
-    runner::scoped_with_cleanup(signal, cleanup, || apply_inner(root, proposal, note)).unwrap_or_else(|cause| {
+    runner::scoped_with_cleanup(signal, cleanup, || apply_inner(root, proposal, note, unattended)).unwrap_or_else(|cause| {
         json!({"approved":true,"status":"failed","error":{"code":cause.code,"message":cause.message}}).to_string()
     })
 }
 
-fn apply_inner(root: &Path, proposal: &Proposal, note: Option<&str>) -> String {
-    let has_gh = gh_available();
+fn apply_inner(root: &Path, proposal: &Proposal, note: Option<&str>, unattended: bool) -> String {
+    let github = CliGithub;
+    let github = gh_available().then_some(&github as &dyn GithubClient);
     let mut results = Vec::new();
     for repository in &proposal.repositories {
         let before = repository_state(root, &repository.path);
-        match publish_repository(root, repository, has_gh) {
+        match publish_repository_inner(
+            root,
+            repository,
+            github,
+            unattended.then(delivery::Watch::default),
+        ) {
             Ok(result) => results.push(result),
             Err(cause) => {
                 let after = repository_state(root, &repository.path);
@@ -2262,14 +2400,33 @@ fn apply_inner(root: &Path, proposal: &Proposal, note: Option<&str>) -> String {
             }
         }
     }
+    let partial = results
+        .iter()
+        .filter_map(|result| result.delivery.as_ref())
+        .any(delivery::Report::incomplete);
     json!({
         "approved":true,
-        "status":"published",
+        "status":if partial { "partial" } else { "published" },
         "note":note,
         "summary":proposal.summary,
         "repositories":results,
     })
     .to_string()
+}
+
+pub(super) fn supervised_preflight(
+    options: &super::TurnOptions,
+    tool: &ToolCall,
+    mcp: Option<(&str, &str, &str)>,
+) -> Option<String> {
+    if options.unrestricted() {
+        return None;
+    }
+    blocks_unsupervised_tool(tool).or_else(|| {
+        mcp.and_then(|(server, name, description)| {
+            blocks_unsupervised_mcp(server, name, description)
+        })
+    })
 }
 
 pub(super) fn blocks_unsupervised_tool(tool: &ToolCall) -> Option<String> {

@@ -72,6 +72,23 @@ describe("agent event protocol", () => {
     expect(applyAgentEventBatch(next.snapshot, batch).snapshot?.turns[0].auxiliaryMessages).toEqual([message]);
     expect(readChat(next.snapshot, "c1").turns[0].auxiliaryMessages).toEqual([message]);
   });
+  it("preserves addressed group messages and worker replies in live updates and saved turns", () => {
+    const current = { ...history(0, 1), activeTurnId: "turn-0" };
+    const admin = { id: "jarvito", name: "Jarvito" };
+    const worker = { id: "builder", name: "Construtor" };
+    const assignment = { id: "job-1", kind: "assignment", sender: admin, recipient: worker, content: "Responda apenas OK.", afterStep: 0, createdAt: 10, assignmentId: "job-1" };
+    const reply = { id: "reply:job-1", kind: "reply", sender: worker, recipient: admin, content: "OK", afterStep: 0, createdAt: 11, assignmentId: "job-1", replyTo: "job-1" };
+    const batch = (baseRevision: number, messages: object[]) => agentEventBatchSchema.parse({
+      conversationId: "c1", baseRevision, revision: baseRevision + 1, events: [{ type: "botMessagesUpdated", messages }],
+    });
+    const sent = applyAgentEventBatch(current, batch(4, [assignment]));
+    expect(sent.snapshot?.turns[0].botMessages).toEqual([assignment]);
+    const response = batch(5, [assignment, reply]);
+    const finished = applyAgentEventBatch(sent.snapshot, response);
+    expect(finished.needsResync).toBe(false);
+    expect(applyAgentEventBatch(finished.snapshot, response).snapshot?.turns[0].botMessages).toEqual([assignment, reply]);
+    expect(readChat(JSON.parse(JSON.stringify(finished.snapshot)), "c1").turns[0].botMessages).toEqual([assignment, reply]);
+  });
   it("preserves the loaded page coordinates when the native tail publishes state", () => {
     const current = history(3, 8);
     const tail = { ...current, revision: 5, turns: current.turns.slice(-1), history: { start: 7, total: 8 } };

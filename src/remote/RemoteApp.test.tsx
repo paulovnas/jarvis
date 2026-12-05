@@ -66,6 +66,20 @@ it("selects an agent and starts the first message entirely from the phone", asyn
   expect(mutate).toHaveBeenCalledExactlyOnceWith("message", { conversationId: "c1", content: "Investigue esse projeto", options: { account: "openai-codex-pessoal", model: "sol", reasoning: "high", executor: undefined, workflow: "custom", customWorkflowId: null, customAgentId: customAgent.id, mode: "build", approvalMode: "yolo" } });
 });
 
+it("starts a managed bot conversation without a model catalog or previous turn", async () => {
+  const user = userEvent.setup(); const { client, chat, choices, mutate } = fixtures();
+  chat.mockResolvedValue({ ...bundle(), chat: emptyChat(), botManaged: true });
+  choices.mockRejectedValue(new Error("Catálogo indisponível"));
+  render(<RemoteApp client={client} />); await openFirst(user);
+  await user.type(screen.getByRole("textbox", { name: "Mensagem" }), "Use o modelo do bot");
+  const send = screen.getByRole("button", { name: "Enviar mensagem" });
+  await waitFor(() => expect(send).toBeEnabled());
+  await user.click(send);
+  expect(mutate).toHaveBeenCalledExactlyOnceWith("message", { conversationId: "c1", content: "Use o modelo do bot" });
+  expect(choices).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Selecionar modelo de IA" })).not.toBeInTheDocument();
+});
+
 it("saves the next-message model in this chat while preserving current work", async () => {
   const user = userEvent.setup(); const { client, chat, choices, setModel, mutate } = fixtures();
   const running = bundle(); running.chat.activeTurnId = "turn1";

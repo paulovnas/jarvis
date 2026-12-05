@@ -210,7 +210,62 @@ fn linked_instruction_files_never_modify_the_external_target() {
 }
 
 #[tokio::test]
-async fn yolo_still_waits_for_native_approval_and_never_replays_or_loses_concurrent_edits() {
+async fn unattended_applies_and_journals_project_authoring_without_review() {
+    let fixture = Fixture::new();
+    let session = session(&fixture);
+    let signal = session
+        .reserve(
+            "Record confirmed checks in AGENTS.md.".into(),
+            options(ApprovalMode::Yolo),
+        )
+        .unwrap();
+    session
+        .set_approval_mode(ApprovalMode::Unattended)
+        .await
+        .unwrap();
+    let call = proposal(&fixture.root, "Use confirmed project checks.");
+    session
+        .update(true, |data| {
+            data.turns.last_mut().unwrap().turn.steps.push(Step {
+                tools: vec![call.clone()],
+                ..Step::default()
+            });
+        })
+        .unwrap();
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        execute(
+            &session,
+            &session,
+            None,
+            &AppState::default(),
+            &OpenAiCodexState::default(),
+            &crate::mcp::McpState::default(),
+            &fixture.root,
+            &call,
+            signal,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&output).unwrap()["status"],
+        "applied"
+    );
+    assert!(fs::read_to_string(fixture.root.join(PATH))
+        .unwrap()
+        .contains("Use confirmed project checks."));
+    let snapshot = session.snapshot().unwrap();
+    assert!(snapshot.pending_authoring.is_none());
+    assert_eq!(
+        snapshot.turns.last().unwrap().steps[0].tools[0].output,
+        output
+    );
+}
+
+#[tokio::test]
+async fn supervised_waits_for_native_approval_and_never_replays_or_loses_concurrent_edits() {
     for (approved, concurrent) in [(false, false), (true, false), (true, true)] {
         let fixture = Fixture::new();
         let session = session(&fixture);
@@ -235,6 +290,7 @@ async fn yolo_still_waits_for_native_approval_and_never_replays_or_loses_concurr
         let execution = execute(
             &session,
             &session,
+            None,
             &state,
             &oauth,
             &mcp,

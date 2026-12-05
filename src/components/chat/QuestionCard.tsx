@@ -10,13 +10,14 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { PendingQuestion, QuestionDraft, QuestionResponse } from "@/core/questions";
 import { ExpandQuestionVisual, QuestionVisual } from "./QuestionVisual";
 
-export function QuestionCard({ request, drafts, draftKey, onAnswer, onInteract, autoFocus = true }: {
+export function QuestionCard({ request, drafts, draftKey, onAnswer, onInteract, autoFocus = true, bubble = false }: {
   request: PendingQuestion;
   drafts: Map<string, QuestionDraft>;
   draftKey: string;
   onAnswer: (request: PendingQuestion, response: QuestionResponse) => Promise<boolean>;
   onInteract: (request: PendingQuestion) => Promise<boolean>;
   autoFocus?: boolean;
+  bubble?: boolean;
 }) {
   const [draft, setDraft] = useState<QuestionDraft>(() => drafts.get(draftKey) ?? { index: 0, answers: {}, custom: {} });
   const [pending, setPending] = useState(false);
@@ -76,7 +77,8 @@ export function QuestionCard({ request, drafts, draftKey, onAnswer, onInteract, 
     const timer = window.setInterval(tick, 250);
     return () => { window.clearTimeout(initial); window.clearInterval(timer); };
   }, [deadline, pending]);
-  return <Card size="sm" role="region" aria-label="Perguntas do Jarvis" aria-busy={pending} className="mx-auto mb-3 max-w-4xl rounded-lg"
+  const submitButton = <Button type="submit" size="sm" className="shrink-0 cursor-pointer rounded-full" disabled={pending || !answer?.value.trim()}>{last ? otherAnswersReady ? "Enviar respostas" : "Revisar" : "Avançar"}</Button>;
+  return <Card size="sm" role="region" aria-label="Perguntas do Jarvis" aria-busy={pending} className={bubble ? "w-full gap-3 rounded-2xl rounded-bl-md border border-border/70 bg-card py-3 shadow-none ring-0" : "mx-auto mb-3 max-w-4xl rounded-lg"}
     onPointerDownCapture={() => { void interact(); }}
     onKeyDownCapture={() => { void interact(); }}
     onFocusCapture={event => { if (event.target !== title.current) void interact(); }}
@@ -97,7 +99,7 @@ export function QuestionCard({ request, drafts, draftKey, onAnswer, onInteract, 
           <span className="text-xs tabular-nums text-muted-foreground">{draft.index + 1} de {request.questions.length}</span>
           <Hint content="Próxima pergunta"><Button variant="ghost" size="icon-xs" className="cursor-pointer" aria-label="Próxima pergunta" disabled={pending || last} onClick={() => navigate(draft.index + 1)}><ChevronRight /></Button></Hint>
         </>}
-        <Hint content="Cancelar perguntas"><Button variant="ghost" size="icon-xs" className="cursor-pointer" aria-label="Cancelar perguntas" disabled={pending} onClick={() => submit(true)}><X /></Button></Hint>
+        {!bubble && <Hint content="Cancelar perguntas"><Button variant="ghost" size="icon-xs" className="cursor-pointer" aria-label="Cancelar perguntas" disabled={pending} onClick={() => submit(true)}><X /></Button></Hint>}
       </div>
     </CardHeader>
     <CardContent>
@@ -114,7 +116,7 @@ export function QuestionCard({ request, drafts, draftKey, onAnswer, onInteract, 
             if (typeof label === "string") update({ ...draft, answers: { ...draft.answers, [question.id]: { id: question.id, value: label, selectedLabel: label } } });
           }}>
           {question.options.map((option, index) => <div key={`${question.id}-${index}`} className="flex w-full min-w-0 flex-col"><ToggleGroupItem value={option.label} className="h-auto min-h-10 w-full cursor-pointer justify-start gap-3 px-3 py-2 text-left whitespace-normal">
-            <Badge variant="outline" className="size-6 shrink-0 justify-center rounded-full p-0" aria-hidden="true">{index + 1}</Badge>
+            <Badge variant={bubble ? "secondary" : "outline"} className={`size-6 shrink-0 justify-center p-0 ${bubble ? "rounded-md bg-primary/10 font-mono text-onedark-blue" : "rounded-full"}`} aria-hidden="true">{bubble ? String.fromCharCode(65 + index) : index + 1}</Badge>
             <span className="flex min-w-0 flex-1 flex-col gap-1.5 break-words"><span className="flex flex-wrap items-center gap-2"><span>{option.label}</span>{option.recommended && <Badge variant="secondary" className="text-[9px] text-onedark-green">Recomendada</Badge>}</span>{option.preview && <span className="block w-full max-w-72"><QuestionVisual preview={option.preview} label={option.label} /></span>}{option.description && <span className="text-xs font-normal text-muted-foreground">{option.description}</span>}</span>
             {answer?.selectedLabel === option.label && <Check aria-hidden="true" data-icon="inline-end" />}
           </ToggleGroupItem>{option.preview && <ExpandQuestionVisual preview={option.preview} label={option.label} />}</div>)}
@@ -129,8 +131,12 @@ export function QuestionCard({ request, drafts, draftKey, onAnswer, onInteract, 
                 update({ ...draft, custom: { ...draft.custom, [question.id]: value }, answers: { ...draft.answers, [question.id]: { id: question.id, value } } });
               }} />
           </Field>
-          <Button type="submit" size="sm" className="shrink-0 cursor-pointer rounded-full" disabled={pending || !answer?.value.trim()}>{last ? otherAnswersReady ? "Enviar respostas" : "Revisar" : "Avançar"}</Button>
+          {!bubble && submitButton}
         </div>
+        {bubble && <div className="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => submit(true)} className="cursor-pointer rounded-full text-muted-foreground">Pular</Button>
+          {submitButton}
+        </div>}
       </form>
     </CardContent>
   </Card>;

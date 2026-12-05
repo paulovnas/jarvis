@@ -14,7 +14,6 @@ import type { ProviderAccount } from "@/core/provider-accounts";
 import { accountGroups } from "./workflow-models";
 import { DiscardDialog } from "./WorkflowFields";
 import { modelProblem } from "@/core/provider-references";
-import { useModelProblemNotice } from "@/hooks/use-provider-references";
 import { agentAppearance } from "@/core/workflow-appearance";
 import { AppearancePicker } from "./AppearancePicker";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -32,7 +31,6 @@ export function CustomAgentEditor({ initial, accounts, saving, onSave, onClose, 
   const [discard, setDiscard] = useState(false);
   const dirty = JSON.stringify(agent) !== JSON.stringify(initial);
   const problem = agent.model ? modelProblem(agent.model, accounts) : null;
-  useModelProblemNotice("Agente customizado", problem);
   const close = () => { if (saving) return; if (dirty) setDiscard(true); else onClose(); };
   const patch = (value: Partial<CustomAgent>) => setAgent(current => ({ ...current, ...value }));
   return <><Dialog open onOpenChange={open => { if (!open) close(); }}>

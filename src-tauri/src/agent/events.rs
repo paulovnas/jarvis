@@ -1,8 +1,10 @@
 //! Compact, typed protocol between the Rust harness and the renderer.
 use super::{
-    authoring, compaction, diffs, history,
+    authoring,
+    bot_runtime::GroupMessageKind,
+    compaction, diffs, history,
     protocol::chat::{ChatSnapshot, Step, ToolCall, Turn, Usage},
-    questions, queue, tasks,
+    questions, queue, tasks, TurnStatus,
 };
 use serde::Serialize;
 use std::{collections::VecDeque, sync::Mutex};
@@ -98,6 +100,9 @@ pub(super) enum Event {
     },
     AuxiliaryMessagesUpdated {
         messages: Vec<queue::QueuedMessage>,
+    },
+    BotMessagesUpdated {
+        messages: Vec<super::bot_runtime::GroupMessage>,
     },
     ApprovalRequested {
         approval: Option<super::PendingApproval>,
@@ -263,9 +268,30 @@ impl ProtocolEmitter {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
+        if state
+            .previous
+            .as_ref()
+            .is_some_and(|previous| previous.revision >= snapshot.revision)
+        {
+            return;
+        }
+        let reply = state
+            .previous
+            .as_ref()
+            .is_some_and(|previous| has_new_bot_reply(previous, snapshot));
         let batch = state.record(snapshot);
         drop(state);
         let _ = self.app.emit(EVENT_NAME, batch);
+        if reply {
+            let _ = self.app.emit_to(
+                "companion",
+                "companion:bot-reply",
+                serde_json::json!({
+                    "conversationId": snapshot.conversation_id,
+                    "revision": snapshot.revision,
+                }),
+            );
+        }
     }
 
     pub(super) fn seed(&self, snapshot: ChatSnapshot) {
@@ -284,6 +310,34 @@ impl ProtocolEmitter {
             .map(|state| state.subscribe(cursor, fallback))
             .map_err(|_| super::AgentError::internal())
     }
+}
+
+fn has_new_bot_reply(previous: &ChatSnapshot, current: &ChatSnapshot) -> bool {
+    let (Some(before), Some(after)) = (previous.turns.last(), current.turns.last()) else {
+        return false;
+    };
+    if before.id != after.id || after.bot_speaker.is_none() {
+        return false;
+    }
+    let new_group_reply = after
+        .bot_messages
+        .iter()
+        .skip(before.bot_messages.len())
+        .any(|message| {
+            message.kind == GroupMessageKind::Reply && !message.content.trim().is_empty()
+        });
+    let completed_reply = before.status != TurnStatus::Completed
+        && after.status == TurnStatus::Completed
+        && after.lsp_final_response().map_or_else(
+            || {
+                after
+                    .steps
+                    .last()
+                    .is_some_and(|step| !step.text.trim().is_empty())
+            },
+            |text| !text.trim().is_empty(),
+        );
+    new_group_reply || completed_reply
 }
 
 fn batch(previous: Option<&ChatSnapshot>, current: &ChatSnapshot) -> EventBatch {
@@ -315,6 +369,11 @@ fn differences(previous: Option<&ChatSnapshot>, current: &ChatSnapshot) -> Vec<E
             if !same(&before.auxiliary_messages, &after.auxiliary_messages) {
                 events.push(Event::AuxiliaryMessagesUpdated {
                     messages: after.auxiliary_messages.clone(),
+                });
+            }
+            if before.bot_messages != after.bot_messages {
+                events.push(Event::BotMessagesUpdated {
+                    messages: after.bot_messages.clone(),
                 });
             }
             if before.status != after.status || !same(&before.error, &after.error) {
@@ -585,6 +644,56 @@ mod tests {
         );
         assert_eq!(event.base_revision, Some(before.revision));
         assert_eq!(event.revision, after.revision);
+    }
+
+    #[test]
+    fn dock_notices_include_worker_replies_and_final_bot_text_only_once() {
+        use crate::agent::bot_runtime::{GroupMessage, Speaker};
+
+        let fixture = Fixture::new();
+        let session = session(&fixture);
+        session
+            .reserve("Confira a entrega.".into(), options(ApprovalMode::Yolo))
+            .unwrap();
+        let mut before = session.snapshot().unwrap();
+        let admin = Speaker {
+            id: "admin".into(),
+            name: "Jarvito".into(),
+        };
+        let member = Speaker {
+            id: "worker".into(),
+            name: "Construtor".into(),
+        };
+        before.turns[0].bot_speaker = Some(admin.clone());
+        let mut assigned = before.clone();
+        assigned.turns[0].bot_messages.push(GroupMessage::new(
+            "assignment".into(),
+            admin.clone(),
+            member.clone(),
+            "Confira o projeto.".into(),
+            GroupMessageKind::Assignment,
+        ));
+        assert!(!has_new_bot_reply(&before, &assigned));
+        let mut replied = assigned.clone();
+        replied.turns[0].bot_messages.push(GroupMessage::new(
+            "reply".into(),
+            member,
+            admin,
+            "O projeto está pronto.".into(),
+            GroupMessageKind::Reply,
+        ));
+        assert!(has_new_bot_reply(&assigned, &replied));
+        assert!(!has_new_bot_reply(&replied, &replied));
+
+        let mut completed = before.clone();
+        completed.turns[0].status = TurnStatus::Completed;
+        assert!(!has_new_bot_reply(&before, &completed));
+        completed.turns[0].steps.push(Step {
+            text: "Concluí a revisão.".into(),
+            ..Default::default()
+        });
+        assert!(has_new_bot_reply(&before, &completed));
+        assert!(!has_new_bot_reply(&completed, &completed));
     }
 
     #[test]

@@ -8,8 +8,11 @@ import { populatedLibrary } from "@/test/library-fixtures";
 import { useChat } from "@/hooks/use-chat";
 import { ChatArea } from "./ChatArea";
 import type { AgentTurn, HistoryPage } from "@/core/chat";
+import type { ChatReaction } from "@/core/chat-reactions";
+import type { WorkflowAgent } from "@/core/workflow";
 import type { LearningSnapshot } from "@/core/project-learning";
 import { clearChatStore, updateChatSnapshot } from "@/core/chat-store";
+import { defaultAppearance, type BotItem } from "@/components/bots/types";
 import { Transcript, TurnBody, type LatestVisibility } from "./Transcript";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -80,6 +83,193 @@ function PendingHarness({ pending }: { pending: AgentTurn }) {
   const chat = useChat("c1");
   return chat.snapshot && <Transcript snapshot={chat.snapshot} chat={{ ...chat, pending: true, pendingTurn: pending }} />;
 }
+
+describe("group messages and execution details", () => {
+  const admin: BotItem = { id: "jarvito", name: "Jarvito", description: "", instructions: "", soul: "", memory: "", model: null, appearance: defaultAppearance, sectionId: null, conversationId: null, isDefault: true };
+  const builder: BotItem = { ...admin, id: "builder", name: "Construtor", isDefault: false };
+  const fromAdmin = { id: admin.id, name: admin.name };
+  const fromBuilder = { id: builder.id, name: builder.name };
+
+  const reviewer: BotItem = { ...builder, id: "reviewer", name: "Revisor" };
+  function GroupHarness({ workers }: { workers?: WorkflowAgent[] } = {}) {
+    const chat = useChat("c1");
+    return chat.snapshot && <Transcript snapshot={chat.snapshot} chat={chat} compact={{ fallback: admin, adminId: admin.id, workers }} bots={[admin, builder, reviewer]} />;
+  }
+
+  beforeEach(() => { clearChatStore(); call.mockReset(); vi.mocked(listen).mockResolvedValue(() => {}); });
+
+  it("shows a public assignment, a human correction and the worker reply in order, with private details behind the activity", async () => {
+    const user = userEvent.setup();
+    const start = savedTurn().createdAt;
+    const turn: AgentTurn = {
+      ...savedTurn(),
+      user: "Peça ao Construtor para responder.",
+      botSpeaker: fromAdmin,
+      botMessages: [
+        { id: "job1", sender: fromAdmin, recipient: fromBuilder, content: "Responda aqui quando puder.", createdAt: start + 100, afterStep: 0, kind: "assignment", assignmentId: "job1" },
+        { id: "reply:job1", sender: fromBuilder, recipient: fromAdmin, content: "OK", createdAt: start + 300, afterStep: 0, kind: "reply", assignmentId: "job1", replyTo: "job1" },
+      ],
+      auxiliaryMessages: [{ id: "adjustment", content: "@Construtor Só preciso de um OK.", parts: [], options: savedTurn().options, botSpeaker: fromBuilder, sentAt: start + 200 }],
+    };
+    const privateTurn = { ...savedTurn(), steps: [{ ...savedTurn().steps[0], text: "Relatório técnico da execução" }] };
+    call.mockImplementation(async command => command === "get_workflow_transcript" ? { ...emptyChat("job1"), turns: [privateTurn] } : { ...emptyChat(), turns: [turn] });
+
+    render(<GroupHarness />);
+    const assignment = await screen.findByText("Responda aqui quando puder.", {}, { timeout: 8000 });
+    const sent = assignment.closest<HTMLElement>('article[aria-label="Mensagem de Jarvito"]');
+    expect(sent).not.toBeNull();
+    expect(within(sent!).getByText("@Construtor")).toBeVisible();
+    expect(within(sent!).getByText("Admin")).toBeVisible();
+    const correction = await screen.findByText("@Construtor Só preciso de um OK.");
+    const reply = await screen.findByRole("article", { name: "Mensagem de Construtor" });
+    expect(within(reply).getByText("OK")).toBeVisible();
+    expect(assignment.compareDocumentPosition(correction) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(correction.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("Verificando o projeto.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Relatório técnico da execução")).not.toBeInTheDocument();
+
+    await user.click(within(reply).getByRole("button", { name: "Abrir detalhes da resposta de Construtor" }));
+    const details = screen.getByRole("dialog", { name: "Execução de Construtor" });
+    expect(await within(details).findByText("Relatório técnico da execução")).toBeVisible();
+    expect(call).toHaveBeenCalledWith("get_workflow_transcript", { conversationId: "c1", agentId: "job1" });
+  });
+
+  it("shows one short live action and elapsed time, with the reasoning in the execution dialog", async () => {
+    const user = userEvent.setup();
+    const turn: AgentTurn = { ...savedTurn(), status: "running", activeSince: null, botSpeaker: fromAdmin,
+      steps: [{ ...savedTurn().steps[0], summary: "Analisando as opções.", tools: [{ ...savedTurn().steps[0].tools[0], status: "running" }] }],
+    };
+    call.mockResolvedValue({ ...emptyChat(), activeTurnId: turn.id, turns: [turn] });
+    render(<GroupHarness />);
+    const action = await screen.findByRole("button", { name: "Abrir detalhes da execução de Jarvito" });
+    expect(within(action).getByText("Lendo arquivos…")).toBeVisible();
+    expect(action.querySelector('[data-bot-presence="chat"]')?.children).toHaveLength(3);
+    expect(within(action).getByLabelText("Tempo de trabalho")).toHaveTextContent("2s");
+    expect(screen.queryByText("Analisando as opções.")).not.toBeInTheDocument();
+    await user.click(action);
+    expect(await within(screen.getByRole("dialog", { name: "Execução de Jarvito" })).findByText("Analisando as opções.")).toBeVisible();
+  });
+
+  it("keeps completed activity behind the bubble time", async () => {
+    const user = userEvent.setup();
+    call.mockResolvedValue({ ...emptyChat(), turns: [{ ...savedTurn(), botSpeaker: fromAdmin }] });
+    render(<GroupHarness />);
+    const bubble = await screen.findByRole("article", { name: "Mensagem de Jarvito" });
+    expect(screen.queryByText("Ver atividade")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Abrir detalhes da execução de Jarvito" })).not.toBeInTheDocument();
+    await user.click(within(bubble).getByRole("button", { name: "Abrir detalhes da resposta de Jarvito" }));
+    expect(await within(screen.getByRole("dialog", { name: "Execução de Jarvito" })).findByText("Verificando o projeto.")).toBeVisible();
+  });
+
+  it("shows the coordinator waiting inside the latest message and continuing as each bot replies", async () => {
+    const start = savedTurn().createdAt;
+    const build = { id: "build-job", sender: fromAdmin, recipient: fromBuilder, content: "Confira o código.", createdAt: start + 10, afterStep: 0, kind: "assignment" as const };
+    const review = { ...build, id: "review-job", recipient: { id: reviewer.id, name: reviewer.name }, content: "Já revise a documentação.", createdAt: start + 20 };
+    const step = savedTurn().steps[0];
+    const turn: AgentTurn = { ...savedTurn(), status: "running", activeSince: null, botSpeaker: fromAdmin, botMessages: [build, review],
+      steps: [{ ...step, tools: [{ ...step.tools[0], name: "bot_wait", status: "running" }] }],
+    };
+    const agent = (id: string, bot: BotItem): WorkflowAgent => ({ id, botId: bot.id, parentId: "main", role: "custom", title: bot.name, status: "running",
+      options: turn.options, startedAt: start, createdAt: start, updatedAt: start, durationMs: 1200, activeSince: null,
+      currentThought: null, attempts: 1, beadId: null, handoff: null, error: null, activeTurnId: "worker-turn", pendingApproval: null, pendingQuestion: null, botTool: "read",
+    });
+    const builderRun = agent(build.id, builder);
+    const reviewerRun = agent(review.id, reviewer);
+    const initial = { ...emptyChat(), activeTurnId: turn.id, turns: [turn] };
+    call.mockResolvedValue(initial);
+    const { rerender } = render(<GroupHarness workers={[builderRun, reviewerRun]} />);
+    const last = (await screen.findByText(review.content)).closest<HTMLElement>("article")!;
+    expect(within(last).getByText("Aguardando 2 bots")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Abrir detalhes da execução de Jarvito" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: "Abrir detalhes da execução de Construtor" })).getByText("Lendo arquivos…")).toBeVisible();
+    act(() => updateChatSnapshot("c1", () => ({ ...initial, revision: 2, turns: [{ ...turn,
+      botMessages: [build, review, { ...build, id: "reply:build-job", sender: fromBuilder, recipient: fromAdmin, kind: "reply", assignmentId: build.id, content: "Código pronto.", createdAt: start + 30 }],
+      steps: [{ ...step, tools: [{ ...step.tools[0], name: "write", status: "running" }] }],
+    }] })));
+    rerender(<GroupHarness workers={[{ ...builderRun, status: "completed" }, reviewerRun]} />);
+    expect(await screen.findByText("Código pronto.")).toBeVisible();
+    expect(within(last).getByText("Escrevendo… · 1 resposta pendente")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Abrir detalhes da execução de Construtor" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Abrir detalhes da execução de Revisor" })).toBeVisible();
+  });
+
+  it("shows reactions arriving live and keeps a repeated emoji out of the public transcript", async () => {
+    const user = userEvent.setup();
+    const turn: AgentTurn = { ...savedTurn(), botSpeaker: fromAdmin, status: "running", activeSince: null };
+    const initial = { ...emptyChat(), activeTurnId: turn.id, turns: [turn] };
+    const target = { turnId: turn.id, kind: "user", messageId: turn.id } as const;
+    let reactions: ChatReaction[] = [];
+    let onReactions: EventCallback<string> | undefined;
+    vi.mocked(listen).mockImplementation(async (event, callback) => {
+      if (event === "chat:reactions-changed") onReactions = callback as EventCallback<string>;
+      return () => {};
+    });
+    call.mockImplementation(async (command, args) => {
+      if (command === "list_chat_reactions") return reactions;
+      if (command === "set_chat_reaction" && args && "change" in args) {
+        const change = args.change as { enabled: boolean };
+        reactions = reactions.filter(reaction => reaction.actorId);
+        if (change.enabled) reactions.push({ ...target, actorId: "", actorName: "Você", emoji: "👀" });
+        return;
+      }
+      return initial;
+    });
+    render(<GroupHarness />);
+    const bubble = await screen.findByTestId(`user-message-${turn.id}`);
+    await waitFor(() => expect(call).toHaveBeenCalledWith("list_chat_reactions", { conversationId: "c1", turnIds: [turn.id] }));
+    reactions = [{ ...target, actorId: admin.id, actorName: admin.name, emoji: "👀" }];
+    act(() => onReactions?.({ event: "chat:reactions-changed", id: 1, payload: "c1" }));
+    await user.click(await within(bubble).findByRole("button", { name: "De olho, 1 reação" }));
+    const list = await screen.findByRole("dialog", { name: "De olho" });
+    expect(within(list).getByText("Jarvito")).toBeVisible();
+    await user.keyboard("{Escape}");
+    await user.click(within(bubble).getByRole("button", { name: "Reagir à mensagem" }));
+    await user.click(await screen.findByRole("button", { name: "De olho" }));
+    expect(call).toHaveBeenCalledWith("set_chat_reaction", { conversationId: "c1", change: { target, emoji: "👀", enabled: true } });
+    await user.click(await within(bubble).findByRole("button", { name: "De olho, 2 reações" }));
+    expect(await within(screen.getByRole("dialog", { name: "De olho" })).findByText("Você")).toBeVisible();
+    await user.keyboard("{Escape}");
+    await user.click(within(bubble).getByRole("button", { name: "Reagir à mensagem" }));
+    await user.click(await screen.findByRole("button", { name: "De olho", pressed: true }));
+    expect(call).toHaveBeenCalledWith("set_chat_reaction", { conversationId: "c1", change: { target, emoji: "👀", enabled: false } });
+    act(() => updateChatSnapshot("c1", () => ({ ...initial, revision: 2, activeTurnId: null, turns: [{ ...turn, status: "completed", steps: [{ ...turn.steps[0], tools: [], text: "👀" }] }] })));
+    expect(await within(bubble).findByRole("button", { name: "De olho, 1 reação" })).toBeVisible();
+    expect(screen.queryByRole("article", { name: "Mensagem de Jarvito" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a selected option and a typed answer in the original question bubble", async () => {
+    const user = userEvent.setup();
+    const questions = [
+      { id: "format", question: "Qual formato você prefere?", options: [{ label: "Resumo" }, { label: "Relatório" }] },
+      { id: "extra", question: "Quer deixar uma orientação?", options: [] },
+    ];
+    const request = { turnId: "turn1", toolId: "ask", questions };
+    const message = { id: "question:turn1:ask", sender: fromAdmin, recipient: { id: "human", name: "Você" }, content: "", createdAt: savedTurn().createdAt + 1, afterStep: 0, kind: "question" as const, question: request };
+    const turn: AgentTurn = { ...savedTurn(), status: "running", botSpeaker: fromAdmin, botMessages: [message] };
+    const initial = { ...emptyChat(), turns: [turn], activeTurnId: turn.id, pendingQuestion: request };
+    const response = { cancelled: false, answers: [{ id: "format", value: "Relatório", selectedLabel: "Relatório" }, { id: "extra", value: "Inclua exemplos." }] };
+    const answered = { ...initial, revision: 2, pendingQuestion: null, turns: [{ ...turn, botMessages: [{ ...message, question: { ...request, response, closed: true } }] }] };
+    const completed = { ...answered, revision: 3, activeTurnId: null, turns: [{ ...answered.turns[0], status: "completed" as const }] };
+    call.mockImplementation(async command => command === "answer_agent_question" ? answered : command === "list_chat_reactions" ? [] : initial);
+    const { unmount } = render(<GroupHarness />);
+    const bubble = await screen.findByRole("article", { name: "Pergunta de Jarvito" });
+    expect(screen.queryByRole("button", { name: "Abrir detalhes da execução de Jarvito" })).not.toBeInTheDocument();
+    await user.click(within(bubble).getByRole("button", { name: "Relatório" }));
+    await user.click(within(bubble).getByRole("button", { name: "Avançar" }));
+    await user.type(within(bubble).getByRole("textbox", { name: "Sua resposta" }), "Inclua exemplos.");
+    await user.click(within(bubble).getByRole("button", { name: "Enviar respostas" }));
+    expect(call).toHaveBeenCalledWith("answer_agent_question", { conversationId: "c1", turnId: turn.id, toolId: "ask", response });
+    expect(await within(bubble).findByText("Inclua exemplos.")).toBeVisible();
+    expect(within(bubble).getByText("Relatório")).toBeVisible();
+    expect(within(bubble).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Abrir detalhes da execução de Jarvito" })).toBeVisible();
+    unmount();
+    clearChatStore();
+    call.mockResolvedValue(completed);
+    render(<GroupHarness />);
+    expect(await within(await screen.findByRole("article", { name: "Pergunta de Jarvito" })).findByText("Inclua exemplos.")).toBeVisible();
+  });
+});
 
 describe("measured transcript window", () => {
   beforeEach(() => { clearChatStore(); call.mockReset(); vi.mocked(listen).mockResolvedValue(() => {}); });

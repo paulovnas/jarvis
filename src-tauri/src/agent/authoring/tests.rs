@@ -199,6 +199,7 @@ async fn hook_changes_wait_for_yolo_approval_and_apply_once_or_preserve_rejectio
         let execution = execute(
             &session,
             &session,
+            None,
             &state,
             &oauth,
             &mcp,
@@ -284,6 +285,7 @@ async fn mcp_registration_always_waits_for_native_approval_and_never_replays_or_
         let execution = execute(
             &session,
             &session,
+            None,
             &state,
             &oauth,
             &mcp_state,
@@ -442,7 +444,8 @@ fn catalog_tools_expose_overview_and_typed_proposals() {
         .to_string()
         .contains("Read the project and return evidence"));
     assert!(INSTRUCTIONS.contains("Jarvis product capabilities"));
-    assert!(INSTRUCTIONS.contains("explicitly approves"));
+    assert!(INSTRUCTIONS.contains("Supervised mode presents native review"));
+    assert!(INSTRUCTIONS.contains("Global YOLO applies valid proposals automatically"));
 
     let detail: Value = serde_json::from_str(
         &catalog_output(&catalog, &json!({"view":"agent","id":catalog.agents[0].id})).unwrap(),
@@ -477,6 +480,7 @@ async fn raw_executor_arguments_cannot_bypass_mcp_private_input_policy() {
     let error = execute(
         &session,
         &session,
+        None,
         &state,
         &oauth,
         &mcp_state,
@@ -1021,6 +1025,7 @@ async fn publication_without_preview_confirmation_opens_native_review() {
             let execution = execute(
                 &session,
                 &session,
+                None,
                 &state,
                 &oauth,
                 &mcp_state,
@@ -1094,6 +1099,7 @@ async fn publication_without_preview_confirmation_opens_native_review() {
         execute(
             &session,
             &session,
+            None,
             &state,
             &oauth,
             &crate::mcp::McpState::default(),
@@ -1149,6 +1155,7 @@ async fn publication_without_preview_confirmation_opens_native_review() {
             execute(
                 &worker,
                 &worker,
+                None,
                 &state,
                 &oauth,
                 &crate::mcp::McpState::default(),

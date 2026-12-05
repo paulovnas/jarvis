@@ -11,10 +11,18 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { ChatArea } from "@/components/chat/ChatArea";
-import { SettingsSkeleton } from "./LoadingSkeletons";
+import { DocumentSkeleton, SettingsSkeleton } from "./LoadingSkeletons";
 import { accountList, enabledModels, mergeModelCatalogRefresh, providerDisplayName, type ProviderAccount } from "@/core/provider-accounts";
 import { Inspector, InspectorNavigation, type InspectorSection } from "./Inspector";
 import { AppSidebar } from "./Sidebar";
+import { BotsSidebar } from "@/components/bots/BotsSidebar";
+import { BotDialog, GroupDialog, SectionDialog } from "@/components/bots/BotDialogs";
+import { BotConversationProfile, ConversationDetails, ConversationIdentity } from "@/components/bots/ConversationIdentity";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import type { BotsSnapshot, BotTarget } from "@/core/bots";
+import { useBotMotions } from "@/hooks/use-bot-motions";
+import { useBotWorkspace } from "@/hooks/use-bot-workspace";
 import { useLibrary } from "@/hooks/use-library";
 import { useChat } from "@/hooks/use-chat";
 import { useWorkflow } from "@/hooks/use-workflow";
@@ -37,8 +45,9 @@ import { toast } from "sonner";
 
 const SettingsDialog = lazy(() => import("@/components/settings/SettingsDialog").then(module => ({ default: module.SettingsDialog })));
 const ProjectDashboard = lazy(() => import("@/components/dashboard/ProjectDashboard").then(module => ({ default: module.ProjectDashboard })));
+const ProjectOptions = lazy(() => import("@/components/dashboard/ProjectOptions").then(module => ({ default: module.ProjectOptions })));
 
-export function Home() {
+export function Home({ initialBots }: { initialBots?: BotsSnapshot } = {}) {
   const bootstrapResources = useBootstrapResources();
   const updateBootstrapAccounts = bootstrapResources?.updateAccounts;
   // Outlive ChatArea remounts when navigating through dashboards/empty workspaces.
@@ -47,6 +56,23 @@ export function Home() {
   const { layout, updateLayout } = useDesktopLayout();
   const library = useLibrary();
   const files = useProjectFiles(library.snapshot?.selection.projectId ?? null);
+  const botWorkspace = useBotWorkspace(initialBots, library);
+  const [details, setDetails] = useState<BotTarget | null>(null);
+  const activeDetails = details && botWorkspace.selected?.kind === details.kind && botWorkspace.selected.id === details.id ? details : null;
+  const attemptedJarvito = useRef<string | null>(null);
+  useEffect(() => {
+    if (botWorkspace.selected) {
+      attemptedJarvito.current = null;
+      return;
+    }
+    if (!botWorkspace.jarvito || !library.snapshot || botWorkspace.opening || library.pending) return;
+    const fallback = library.snapshot.selection.conversationId ?? "empty";
+    if (attemptedJarvito.current === fallback) return;
+    attemptedJarvito.current = fallback;
+    const jarvito = botWorkspace.jarvito;
+    const open = botWorkspace.open;
+    void Promise.resolve().then(() => open({ kind: "bot", id: jarvito.id }));
+  }, [botWorkspace, library.pending, library.snapshot]);
   const [kanbanProjectId, setKanbanProjectId] = useState<string | null>(null);
   const sidebarLibrary = { ...library, select: (target: Parameters<typeof library.select>[0]) => {
     setKanbanProjectId(null);
@@ -60,7 +86,7 @@ export function Home() {
     return library.select(target);
   } };
   const openKanban = (projectId: string) => {
-    if (library.snapshot?.selection.projectId !== projectId) return;
+    if (botWorkspace.selectedGroup || library.snapshot?.selection.projectId !== projectId) return;
     setKanbanProjectId(projectId);
     void library.select({ kind: "project", id: projectId }).then(selected => { if (!selected) setKanbanProjectId(null); });
   };
@@ -68,14 +94,16 @@ export function Home() {
   const conversationId = library.snapshot?.selection.conversationId ?? null;
   const conversationScope = library.snapshot?.selection.projectId ?? `global:${library.snapshot?.globalDirectory ?? ""}`;
   const workflow = useWorkflow(library.snapshot?.selection.conversationId ?? null);
+  const botMotions = useBotMotions(conversationId, chat.snapshot, chat.pendingTurn, workflow.data);
   const agentModels = useAgentModels();
   const runningConversationIds = useAgentActivity();
   const terminalCounts = useTerminalActivity();
-  const dashboardProject = !library.snapshot?.selection.conversationId
+  const dashboardProject = !initialBots && !library.snapshot?.selection.conversationId
     ? library.snapshot?.projects.find(project => project.id === library.snapshot?.selection.projectId)
     : undefined;
   const workspace = library.snapshot?.workspaces.find(item => item.id === library.snapshot?.selection.workspaceId);
-  const emptyWorkspace = workspace && !library.snapshot?.selection.conversationId && !library.snapshot?.projects.some(project => project.workspaceId === workspace.id) ? workspace : null;
+  const emptyWorkspace = !initialBots && workspace && !library.snapshot?.selection.conversationId && !library.snapshot?.projects.some(project => project.workspaceId === workspace.id) ? workspace : null;
+  const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   const [preferredPanel, setPreferredPanel] = useState<"sidebar" | "inspector">("inspector");
   useEffect(() => {
@@ -108,13 +136,32 @@ export function Home() {
     updateLayout({ sidebarCollapsed: !sidebarCollapsed });
   };
   const leftToggle = <TitleBarSlot side="left"><PanelToggle side="left" collapsed={sidebarCollapsed} onToggle={toggleSidebar} /></TitleBarSlot>;
+  const openDetails = (target: BotTarget) => {
+    pendingSection.current = null;
+    setClosingInspector(false);
+    setAnimating(true);
+    setPreferredPanel("inspector");
+    setDetails(target);
+    updateLayout({ inspectorCollapsed: false });
+  };
+  const closeDetails = () => {
+    setDetails(null);
+    setAnimating(true);
+    updateLayout({ inspectorCollapsed: true });
+  };
   const selectInspector = (section: InspectorSection) => {
+    if (activeDetails) {
+      setDetails(null);
+      setPreferredPanel("inspector");
+      updateLayout({ inspectorTab: section, inspectorCollapsed: false });
+      return;
+    }
     if (closingInspector) { pendingSection.current = pendingSection.current === section ? null : section; return; }
     setAnimating(true);
     setPreferredPanel("inspector");
     if (inspectorCollapsed) { updateLayout({ inspectorTab: section, inspectorCollapsed: false }); return; }
     const global = library.snapshot?.conversations.find(item => item.id === conversationId)?.projectId === null;
-    const current = global || layout.inspectorTab === "details" || layout.inspectorTab === "designer" ? "activities" : layout.inspectorTab;
+    const current = (global && layout.inspectorTab !== "artifacts") || layout.inspectorTab === "details" || layout.inspectorTab === "designer" ? "activities" : layout.inspectorTab;
     pendingSection.current = current === section ? null : section;
     setClosingInspector(true);
     updateLayout({ inspectorCollapsed: true });
@@ -206,6 +253,42 @@ export function Home() {
       })),
     }));
   const canRefreshModels = accounts.some(account => account.enabled && (account.providerKind === "openai-codex" || account.providerKind === "antigravity" || account.providerKind === "opencode-go"));
+  const editor = botWorkspace.editor;
+  const bots = botWorkspace.snapshot;
+  const sidebar = bots ? <BotsSidebar botMotions={botMotions} bots={bots.bots} groups={bots.groups} sections={bots.sections} order={bots.order} onMove={botWorkspace.move} onMoveSection={botWorkspace.moveSection} selected={botWorkspace.opening ?? botWorkspace.selected}
+    onSelect={(kind, id) => { if (activeDetails && (activeDetails.kind !== kind || activeDetails.id !== id)) closeDetails(); files.select(null); void botWorkspace.open({ kind, id }); }}
+    onCreate={(kind, sectionId) => botWorkspace.showEditor({ kind, sectionId })}
+    onEdit={(kind, id) => botWorkspace.showEditor({ kind, id })}
+    unreadConversationIds={unreadConversationIds} runningConversationIds={runningConversationIds} />
+    : <AppSidebar library={sidebarLibrary} runningConversationIds={runningConversationIds} unreadConversationIds={unreadConversationIds} terminalCounts={terminalCounts} />;
+  const selectedGroup = botWorkspace.selectedGroup;
+  const groupProject = library.snapshot?.projects.find(project => project.id === selectedGroup?.id);
+  const groupMembers = bots?.bots.filter(bot => selectedGroup?.memberBotIds.includes(bot.id)) ?? [];
+  const groupHeaderMembers = [...groupMembers].sort((left, right) => Number(botMotions.has(right.id)) - Number(botMotions.has(left.id))).slice(0, 3);
+  const recipient = selectedGroup ? groupMembers.find(bot => bot.id === selectedGroup.adminBotId) : botWorkspace.selectedBot;
+  const botConversation = recipient && bots ? { recipient, members: groupMembers, bots: bots.bots } : undefined;
+  const openingError = botWorkspace.openingError;
+  const selectedBot = botWorkspace.selectedBot;
+  const identity = selectedGroup ? { name: selectedGroup.name, participants: groupHeaderMembers, group: true } : selectedBot ? { name: selectedBot.name, participants: [selectedBot], group: false } : null;
+  const chatSnapshot = chat.snapshot?.conversationId === conversationId ? chat.snapshot : null;
+  const goalTurn = chat.pendingTurn ?? chatSnapshot?.turns.find(turn => turn.id === chatSnapshot.activeTurnId) ?? chatSnapshot?.turns[chatSnapshot.turns.length - 1];
+  const goal = goalTurn?.tasks?.length ? { id: goalTurn.id, request: goalTurn.user, tasks: goalTurn.tasks, active: goalTurn.id === chatSnapshot?.activeTurnId } : undefined;
+  const showsDetails = Boolean(activeDetails && !inspectorCollapsed);
+  const rightDetails = activeDetails?.kind === "group" && selectedGroup && groupProject ? (
+    <ConversationDetails name={selectedGroup.name} title="Opções do grupo" onClose={closeDetails}>
+      <Suspense fallback={<DocumentSkeleton label="Carregando opções do grupo" />}>
+        <ProjectOptions key={groupProject.id} project={groupProject} projectUpdater={library} onEditMembers={() => botWorkspace.showEditor({ kind: "group", id: selectedGroup.id })} />
+      </Suspense>
+    </ConversationDetails>
+  ) : activeDetails?.kind === "bot" && selectedBot && conversationId ? (
+    <ConversationDetails name={selectedBot.name} onClose={closeDetails}>
+      <BotConversationProfile key={selectedBot.id} bot={selectedBot} motions={botMotions} modelGroups={modelGroups} conversationId={conversationId} pending={botWorkspace.pending} error={botWorkspace.error} busy={chat.pending || chat.compacting || !chat.snapshot || Boolean(chat.snapshot.activeTurnId || chat.snapshot.queuedMessages?.length)} onSave={draft => botWorkspace.save("save_bot", { bot: { ...draft, id: selectedBot.id } })} onDelete={selectedBot.isDefault ? undefined : () => void botWorkspace.save("delete_bot", { botId: selectedBot.id })} onCleared={chat.retry} />
+    </ConversationDetails>
+  ) : null;
+  const chatArea = <ChatArea group={!!selectedGroup} botModelControl={selectedBot ? {
+    saving: botWorkspace.pending,
+    onSave: model => botWorkspace.save("save_bot_model", { botId: selectedBot.id, model }),
+  } : undefined} artifactSlot={artifactSlot} drafts={drafts} questionDrafts={questionDrafts} onLatestVisibility={onLatestVisibility} modelGroups={modelGroups} modelBindings={references.bindings} modelsReady={accountsReady && !references.loading} onRefreshModels={canRefreshModels ? refreshModels : undefined} refreshingModels={refreshingModels} library={library.snapshot} chat={chat} workflow={workflow} agentModels={agentModels} files={files} botConversation={botConversation} botMotions={botMotions} />;
 
   if (emptyWorkspace) {
     return <div data-testid="home-shell" className="desktop-shell dark flex h-full min-h-0 w-full flex-col bg-background text-foreground">{leftToggle}<InspectorNavigation section="activities" collapsed disabled onSelect={selectInspector} /><div className="flex min-h-0 flex-1 gap-2 px-2 pb-2"><div inert={sidebarCollapsed} aria-hidden={sidebarCollapsed} className={`shrink-0 overflow-hidden transition-[width] duration-200 motion-reduce:transition-none ${sidebarCollapsed ? "w-0" : "w-64"}`}><div id="workspace-panel-content" className="h-full w-64 overflow-hidden rounded-xl border border-border bg-sidebar shadow-sm"><AppSidebar library={sidebarLibrary} runningConversationIds={runningConversationIds} unreadConversationIds={unreadConversationIds} terminalCounts={terminalCounts} /></div></div><EmptyWorkspace workspace={emptyWorkspace} library={library} /></div><StatusBar accounts={accounts} onOpenSettings={openSettings} /><Suspense fallback={<SettingsSkeleton open={settingsOpen} onOpenChange={setSettingsOpen} />}><SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onAccountsChange={updateAccounts} /></Suspense></div>;
@@ -241,7 +324,7 @@ export function Home() {
           maxSize="500px"
           className="h-full min-h-0 min-w-0"
         >
-          <div id="workspace-panel-content" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed} className={`h-full min-w-0 overflow-hidden rounded-xl border border-border bg-sidebar shadow-sm transition-transform duration-200 motion-reduce:transition-none ${sidebarCollapsed ? "-translate-x-full" : ""}`}><AppSidebar library={sidebarLibrary} runningConversationIds={runningConversationIds} unreadConversationIds={unreadConversationIds} terminalCounts={terminalCounts} /></div>
+          <div id="workspace-panel-content" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed} className={`h-full min-w-0 overflow-hidden rounded-xl border border-border bg-sidebar shadow-sm transition-transform duration-200 motion-reduce:transition-none ${sidebarCollapsed ? "-translate-x-full" : ""}`}>{sidebar}</div>
         </ResizablePanel>
 
         {/* Keep each separator in geometric order: display:none breaks the panel
@@ -259,7 +342,15 @@ export function Home() {
           minSize={`${Math.min(360, availableWidth * 0.4)}px`}
           className="h-full min-h-0 min-w-0"
         >
-          {dashboardProject ? <Suspense fallback={<DashboardSkeleton />}><ProjectDashboard key={dashboardProject.id} project={dashboardProject} projectUpdater={library} terminalCount={terminalCounts.get(dashboardProject.id) ?? 0} initialTab={kanbanProjectId === dashboardProject.id ? "beads" : "general"} onSelectSession={id => { setKanbanProjectId(null); files.select(null); void library.select({ kind: "conversation", id }); }} /></Suspense> : <ChatArea drafts={drafts} questionDrafts={questionDrafts} onLatestVisibility={onLatestVisibility} modelGroups={modelGroups} modelBindings={references.bindings} modelsReady={accountsReady && !references.loading} onRefreshModels={canRefreshModels ? refreshModels : undefined} refreshingModels={refreshingModels} library={library.snapshot} chat={chat} workflow={workflow} agentModels={agentModels} files={files} />}
+          {botWorkspace.opening ? <div role="status" aria-label="Abrindo conversa do bot" className="space-y-3 p-6"><Skeleton className="h-9 w-48" /><Skeleton className="h-20 max-w-lg" /></div>
+          : dashboardProject ? <Suspense fallback={<DashboardSkeleton />}><ProjectDashboard key={dashboardProject.id} project={dashboardProject} projectUpdater={library} terminalCount={terminalCounts.get(dashboardProject.id) ?? 0} initialTab={kanbanProjectId === dashboardProject.id ? "beads" : "general"} onSelectSession={id => { setKanbanProjectId(null); files.select(null); void library.select({ kind: "conversation", id }); }} /></Suspense>
+            : bots && !botWorkspace.selected ? openingError ? <div className="space-y-3 p-6"><p role="alert" className="text-sm text-destructive">{openingError.message}</p><Button variant="outline" className="cursor-pointer" onClick={() => void botWorkspace.open(openingError.target)}>Tentar novamente</Button></div> : <div role="status" aria-label="Abrindo conversa do bot" className="space-y-3 p-6"><Skeleton className="h-9 w-48" /><Skeleton className="h-20 max-w-lg" /></div>
+              : identity && botWorkspace.selected ? <div className="relative isolate flex h-full min-h-0 flex-col overflow-hidden pt-14">
+                <div data-slot="conversation-island-overlay" className="pointer-events-none absolute inset-x-0 top-0 z-30">
+                  <ConversationIdentity key={conversationId} {...identity} goal={goal} motions={botMotions} expanded={showsDetails} onToggle={() => { const target = botWorkspace.selected; if (showsDetails) closeDetails(); else if (target) openDetails(target); }} />
+                </div>
+                <div className="min-h-0 flex-1">{chatArea}</div>
+              </div> : chatArea}
         </ResizablePanel>
 
         {!dashboardProject && <><ResizableHandle
@@ -277,10 +368,13 @@ export function Home() {
           maxSize="550px"
           className="h-full min-h-0 min-w-0"
         >
-          <div id="inspector-panel-content" inert={inspectorCollapsed} aria-hidden={inspectorCollapsed} className={`h-full min-w-0 overflow-hidden rounded-xl border border-border bg-sidebar shadow-sm transition-transform duration-200 motion-reduce:transition-none ${inspectorCollapsed ? "translate-x-full" : ""}`}><Inspector collapsed={inspectorCollapsed} key={`${conversationId ?? ""}:${conversationScope}`} onSelectSection={selectInspector} library={library.snapshot} chat={chat.snapshot} workflow={workflow} accounts={accounts} onOpenKanban={openKanban} onCompact={chat.compact} compacting={chat.compacting} pending={chat.pending} files={files} /></div>
+          <div id="inspector-panel-content" inert={inspectorCollapsed} aria-hidden={inspectorCollapsed} className={`h-full min-w-0 overflow-hidden rounded-xl border border-border bg-sidebar shadow-sm transition-transform duration-200 motion-reduce:transition-none ${inspectorCollapsed ? "translate-x-full" : ""}`}>{rightDetails ? <><InspectorNavigation section="activities" collapsed global={!selectedGroup} artifactAvailable={!!conversationId} onSelect={selectInspector} />{rightDetails}</> : <Inspector artifactSlotRef={setArtifactSlot} showTasks={!identity} bots={bots?.bots} botMotions={botMotions} collapsed={inspectorCollapsed} key={`${conversationId ?? ""}:${conversationScope}`} onSelectSection={selectInspector} library={library.snapshot} chat={chat.snapshot} workflow={workflow} accounts={accounts} onOpenKanban={openKanban} onCompact={chat.compact} compacting={chat.compacting} pending={chat.pending} files={files} />}</div>
         </ResizablePanel></>}
       </ResizablePanelGroup>
       <StatusBar accounts={accounts} onOpenSettings={openSettings} />
+      {bots && editor?.kind === "bot" && <BotDialog key={editor.id ?? "new-bot"} bot={bots.bots.find(bot => bot.id === editor.id)} modelGroups={modelGroups} initialSectionId={editor.sectionId} pending={botWorkspace.pending} error={botWorkspace.error} onClose={botWorkspace.closeEditor} onSave={draft => void botWorkspace.save("save_bot", { bot: { ...draft, id: editor.id } }, "bot")} onDelete={editor.id && editor.id !== botWorkspace.jarvito?.id ? () => void botWorkspace.save("delete_bot", { botId: editor.id }) : undefined} />}
+      {bots && editor?.kind === "group" && <GroupDialog key={editor.id ?? "new-group"} group={bots.groups.find(group => group.id === editor.id)} bots={bots.bots} pending={botWorkspace.pending} error={botWorkspace.error} onClose={botWorkspace.closeEditor} onSave={draft => void botWorkspace.save("save_bot_group", { group: { ...draft, id: editor.id } }, "group")} onDelete={editor.id ? () => void botWorkspace.deleteGroup(editor.id!) : undefined} />}
+      {bots && editor?.kind === "section" && <SectionDialog key={editor.id ?? "new-section"} section={bots.sections.find(section => section.id === editor.id)} pending={botWorkspace.pending} error={botWorkspace.error} onClose={botWorkspace.closeEditor} onSave={name => void botWorkspace.save("save_bot_section", { section: { id: editor.id, name } })} onDelete={editor.id ? () => void botWorkspace.save("delete_bot_section", { sectionId: editor.id }) : undefined} />}
 
       <Suspense fallback={<SettingsSkeleton open={settingsOpen} onOpenChange={setSettingsOpen} />}><SettingsDialog
         open={settingsOpen}

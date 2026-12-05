@@ -131,6 +131,7 @@ mod tests {
                 content: "Preserve accessibility".into(),
                 options: turn.options.clone(),
                 parts: vec![],
+                bot_speaker: None,
                 auxiliary_for: None,
                 sent_at: Some(2),
                 after_step: None,

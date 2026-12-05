@@ -312,6 +312,21 @@ async fn chat(app: &tauri::AppHandle, conversation_id: String) -> Result<ChatSna
     .await
 }
 
+async fn bot_route(
+    app: &tauri::AppHandle,
+    conversation_id: String,
+) -> Result<Option<crate::bots::ConversationRoute>, AgentError> {
+    let state = app.state::<AppState>().inner().clone();
+    let home = app.path().home_dir().map_err(|_| AgentError::storage())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(state.with_connection(&home, |db| {
+            crate::bots::conversation_route(db, &conversation_id)
+        })?)
+    })
+    .await
+    .map_err(|_| AgentError::internal())?
+}
+
 async fn chat_result(app: &tauri::AppHandle, chat: ChatSnapshot) -> Result<Value, AgentError> {
     let workflow = workflow::get_workflow(
         app.clone(),
@@ -322,10 +337,21 @@ async fn chat_result(app: &tauri::AppHandle, chat: ChatSnapshot) -> Result<Value
     .await?;
     app.state::<RuntimeState>()
         .observe(&chat.conversation_id, &encode(&workflow)?)?;
-    let mut options = inherited_options(&chat);
-    let home = app.path().home_dir().map_err(|_| AgentError::storage())?;
-    workflow::settings::chat::hydrate_idle(&app.state::<AppState>(), &home, &chat, &mut options)?;
-    Ok(json!({"chat":chat,"workflow":workflow,"options":options}))
+    let route = bot_route(app, chat.conversation_id.clone()).await?;
+    let options = if let Some(route) = &route {
+        companion_chat::bot_options(&chat, route)
+    } else {
+        let mut options = inherited_options(&chat);
+        let home = app.path().home_dir().map_err(|_| AgentError::storage())?;
+        workflow::settings::chat::hydrate_idle(
+            &app.state::<AppState>(),
+            &home,
+            &chat,
+            &mut options,
+        )?;
+        options
+    };
+    Ok(json!({"chat":chat,"workflow":workflow,"options":options,"botManaged":route.is_some()}))
 }
 
 async fn workflow_view(app: &tauri::AppHandle, id: String) -> Result<Value, AgentError> {
@@ -910,11 +936,18 @@ pub(crate) async fn dispatch(
                     "Envie uma mensagem entre 1 e 100.000 bytes.",
                 ));
             }
-            let options = match params.options {
-                Some(options) => options,
-                None => inherited_options(&chat(&app, params.conversation_id.clone()).await?).ok_or_else(|| {
-                    AgentError::new("remote_missing_options", "Envie a primeira mensagem desta conversa no desktop para definir o modelo.")
-                })?,
+            let options = if bot_route(&app, params.conversation_id.clone())
+                .await?
+                .is_some()
+            {
+                companion_chat::base_options()
+            } else {
+                match params.options {
+                    Some(options) => options,
+                    None => inherited_options(&chat(&app, params.conversation_id.clone()).await?).ok_or_else(|| {
+                        AgentError::new("remote_missing_options", "Envie a primeira mensagem desta conversa no desktop para definir o modelo.")
+                    })?,
+                }
             };
             let snapshot = start_agent_turn(
                 app.clone(),

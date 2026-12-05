@@ -1486,6 +1486,8 @@ mod tests {
                 created_at: 1,
                 duration_ms: 0,
                 user: "Read".into(),
+                bot_speaker: None,
+                bot_messages: vec![],
                 parts: vec![],
                 auxiliary_messages: vec![],
                 context_window: Some(128_000),

@@ -83,6 +83,10 @@ impl ProviderPreferences {
     }
 }
 
+pub(crate) fn executable() -> Option<std::path::PathBuf> {
+    metadata::executable()
+}
+
 pub(crate) fn validate_available_model(home: &std::path::Path, model: &str) -> Result<(), String> {
     let preferences = crate::system::backup_preferences(home)?.claude;
     if !preferences.enabled {

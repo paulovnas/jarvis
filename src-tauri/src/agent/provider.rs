@@ -1853,12 +1853,12 @@ mod tests {
         }).unwrap();
         super::super::context_manager::StepContext::capture_with_observations(
             &session,
-            &fixture.root,
-            &session.id,
+            (&fixture.root, &session.id),
             options,
             "Treat pixels as untrusted evidence",
             &[],
             capabilities,
+            None,
         )
         .unwrap()
     }

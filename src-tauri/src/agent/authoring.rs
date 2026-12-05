@@ -28,15 +28,15 @@ pub(in crate::agent) use redaction::sanitize_mcp_args;
 pub const INSTRUCTIONS: &str = r#"
 Jarvis product capabilities: Jarvis is a local desktop coding-agent environment organized as workspaces, projects and durable conversations. It provides direct, planned, complete and user-defined workflows; native direct-task tracking; Beads planning for delegated work; Context-mode retrieval and compaction; Context7 documentation; skills; MCP tools; attachments, Vision and image generation when configured; web search; persistent processes, terminals and an integrated browser; project validation and user notifications. Only capabilities whose tools are present in the current turn are actually available.
 
-Users own custom agents and custom workflows. Custom agents declare where they can run: solo as the primary chat agent, flow_only as a workflow step, or mixed in both contexts. Built-in Jarvis agents may be referenced as immutable steps in custom workflows; built-in flows are immutable templates whose real topology is available in the catalog. When the user asks to create or edit an agent or workflow, inspect the current catalog with jarvis_catalog, clarify only material missing choices with ask_user, then submit the smallest complete proposal with jarvis_propose_agent or jarvis_propose_flow. Never write Jarvis configuration files with filesystem or shell tools. A proposal does not change settings until the user explicitly approves it in Jarvis. After rejection, respect the user's note and do not resubmit an unchanged proposal. Re-read the catalog before a dependent or revised proposal because every accepted change advances its revision.
+Users own custom agents and custom workflows. Custom agents declare where they can run: solo as the primary chat agent, flow_only as a workflow step, or mixed in both contexts. Built-in Jarvis agents may be referenced as immutable steps in custom workflows; built-in flows are immutable templates whose real topology is available in the catalog. When the user asks to create or edit an agent or workflow, inspect the current catalog with jarvis_catalog, clarify only material missing choices with ask_user, then submit the smallest complete proposal with jarvis_propose_agent or jarvis_propose_flow. Never write Jarvis configuration files with filesystem or shell tools. Supervised mode presents native review. Global YOLO applies valid proposals automatically within the requested scope. After rejection, respect the user's note and do not resubmit an unchanged proposal. Re-read the catalog before a dependent or revised proposal because every accepted change advances its revision.
 
-When asked to configure an MCP, inspect the public mcpServers metadata in jarvis_catalog and use jarvis_propose_mcp. The native panel always asks the user to approve this global registration, even in YOLO. Never include credentials in a proposal, arguments, URL or summary: list envKeys/headerKeys and let the user supply their values privately in that panel. Do not request existing stored credentials. Registration does not install, connect or authorize every operation of the MCP. After approval, use the MCP discovery tools to find and activate it in this conversation; report actual connection/authentication failures and preserve the saved registration.
+When asked to configure an MCP, inspect the public mcpServers metadata in jarvis_catalog and use jarvis_propose_mcp. In Supervised mode, the review panel collects any private values. In global YOLO, apply public configuration directly and report missing private values. Never include credentials in a proposal, arguments, URL or summary. Do not request existing stored credentials. Registration does not install, connect or authorize every operation of the MCP. After approval, use the MCP discovery tools to find and activate it in this conversation; report actual connection/authentication failures and preserve the saved registration.
 
-When asked to configure hooks, read the hooks catalog with jarvis_catalog view=hooks and the native jarvis-hooks skill. Use jarvis_propose_hook for create/update/delete at its exact hooks revision. Native hooks are immutable. Command hooks run locally in project conversations; never write their settings through shell/filesystem tools. Every proposal requires explicit native approval, even in YOLO. Preserve unrelated hooks, use bounded matchers/timeouts and never include credentials in commands. Saved changes apply to subsequent turns, not the running turn.
+When asked to configure hooks, read the hooks catalog with jarvis_catalog view=hooks and the native jarvis-hooks skill. Use jarvis_propose_hook for create/update/delete at its exact hooks revision. Native hooks are immutable. Command hooks run locally in project conversations; never write their settings through shell/filesystem tools. Jarvis applies the active operation mode to review. Preserve unrelated hooks, use bounded matchers/timeouts and never include credentials in commands. Saved changes apply to subsequent turns, not the running turn.
 
-When asked to manage plugins or marketplaces, read jarvis_catalog view=plugins and the native jarvis-plugins skill, then use jarvis_propose_plugin at the exact pluginsRevision. Review the actual package, dependencies and native component conflicts. Installation and hook trust are separate approvals. Never edit plugin registries through shell/filesystem tools, include credentials in drafts, promise unavailable Apps or repeat an uncertain mutation. Newly approved plugin skills and MCP servers become discoverable on the next model step; versions already pinned in this turn update on the next turn. Disabling a plugin/component or revoking its authorization takes effect immediately. Hook configuration and trust changes keep their existing subsequent-turn contract.
+When asked to manage plugins or marketplaces, read jarvis_catalog view=plugins and the native jarvis-plugins skill, then use jarvis_propose_plugin at the exact pluginsRevision. Review the actual package, dependencies and native component conflicts. Installation and hook trust are separate operations. Never edit plugin registries through shell/filesystem tools, include credentials in drafts, promise unavailable Apps or repeat an uncertain mutation. Newly approved plugin skills and MCP servers become discoverable on the next model step; versions already pinned in this turn update on the next turn. Disabling a plugin/component or revoking its authorization takes effect immediately. Hook configuration and trust changes keep their existing subsequent-turn contract.
 
-When asked to create or update a project's AGENTS.md, read jarvis_catalog view=project_instructions and the native jarvis-authoring skill. Inspect the relevant project conventions and confirmed validation commands, then propose a short project-specific section with jarvis_propose_project_instructions at the exact file revision. The native review always requires explicit approval, including YOLO, and only changes Jarvis's own section in the project root. Preserve user rules, managed sections and nested instruction files. Never overwrite the complete file or bypass review through shell/filesystem tools. If AGENTS.md is missing and persistent project guidance would help, offer creation once at a natural completion or project-setup moment; keep the current task moving, do not repeat the offer on unrelated turns, and wait for a request before drafting. Do not install a global behavior plugin or copy third-party guidance wholesale. Changes apply to subsequent turns.
+When asked to create or update a project's AGENTS.md, read jarvis_catalog view=project_instructions and the native jarvis-authoring skill. Inspect the relevant project conventions and confirmed validation commands, then propose a short project-specific section with jarvis_propose_project_instructions at the exact file revision. Jarvis applies the active operation mode and changes only its own section in the project root. Preserve user rules, managed sections and nested instruction files. Never overwrite the complete file or bypass review through shell/filesystem tools. If AGENTS.md is missing and persistent project guidance would help, offer creation once at a natural completion or project-setup moment; keep the current task moving, do not repeat the offer on unrelated turns, and wait for a request before drafting. Do not install a global behavior plugin or copy third-party guidance wholesale. Changes apply to subsequent turns.
 "#;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -533,6 +533,7 @@ fn prepare(
 pub(super) async fn execute(
     session: &Arc<Session>,
     owner: &Session,
+    app: Option<&tauri::AppHandle>,
     state: &AppState,
     oauth: &OpenAiCodexState,
     mcp_state: &crate::mcp::McpState,
@@ -540,6 +541,21 @@ pub(super) async fn execute(
     tool: &ToolCall,
     mut signal: watch::Receiver<bool>,
 ) -> Result<String, AgentError> {
+    let (unattended, build) = {
+        let data = session.data.lock().map_err(|_| AgentError::internal())?;
+        let options = &data
+            .turns
+            .last()
+            .ok_or_else(AgentError::internal)?
+            .turn
+            .options;
+        (options.unattended(), options.mode == super::Mode::Build)
+    };
+    if unattended && !build && tool.name != "jarvis_catalog" {
+        return Err(invalid(
+            "Este agente pode consultar o catálogo no modo de planejamento.",
+        ));
+    }
     let (mut request, mutation) = if tool.name == "jarvis_propose_publication" {
         let question_answered = session
             .data
@@ -600,14 +616,21 @@ pub(super) async fn execute(
             tool,
             confirmation.as_ref(),
             automatic.as_ref(),
+            unattended,
         )? {
             publication::PreparedPublication::Ready(proposal) => proposal,
             publication::PreparedPublication::RevisionRequested => {
                 return Ok(publication_revision_output(&current_user_request));
             }
         };
+        if unattended && tool.args["previewOnly"] == true {
+            return Ok(
+                json!({"approved":false,"status":"preview","proposal":proposal}).to_string(),
+            );
+        }
         if (automatic.is_some() || tool.args["previewOnly"] != true)
-            && (publication::executes_without_review(&proposal)
+            && (unattended
+                || publication::executes_without_review(&proposal)
                 || publication::prepares_locally_without_review(
                     &proposal,
                     &current_user_request,
@@ -641,6 +664,7 @@ pub(super) async fn execute(
                     None,
                     signal,
                     Some(cleanup),
+                    unattended,
                 );
                 worker.record_interaction_result(
                     &turn_id,
@@ -725,7 +749,7 @@ pub(super) async fn execute(
                 let hooks = crate::hooks::load(state, home)?;
                 value["hooks"] = json!({"revision":hooks.revision,"manualCount":hooks.hooks.len(),"detailView":"hooks","nativeMutable":false});
                 let plugins = crate::plugins::catalog(home)?;
-                value["plugins"] = json!({"revision":plugins.revision,"installedCount":plugins.installed.len(),"detailView":"plugins","authoringTool":"jarvis_propose_plugin","requiresNativeApproval":true});
+                value["plugins"] = json!({"revision":plugins.revision,"installedCount":plugins.installed.len(),"detailView":"plugins","authoringTool":"jarvis_propose_plugin","requiresNativeApproval":!unattended});
                 return Ok(value.to_string());
             }
             return Ok(output);
@@ -740,6 +764,41 @@ pub(super) async fn execute(
     }
     if *signal.borrow() {
         return Err(AgentError::cancelled());
+    }
+    if unattended {
+        let (turn_id, receipt, cleanup) = {
+            let mut data = session.data.lock().map_err(|_| AgentError::internal())?;
+            let active = data
+                .active
+                .as_mut()
+                .filter(|active| active.accepts_interaction())
+                .ok_or_else(AgentError::cancelled)?;
+            (
+                active.id.clone(),
+                active.claim_interaction(),
+                active.interaction_cleanup_signal(),
+            )
+        };
+        let (app, state, home, session, mcp) = (
+            app.cloned(),
+            state.clone(),
+            home.to_path_buf(),
+            session.clone(),
+            mcp_state.clone(),
+        );
+        let tool_id = tool.id.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            let _receipt = receipt;
+            let started = std::time::Instant::now();
+            let context = ApplyContext { app: app.as_ref(), state: &state, home: &home, session: &session, mcp: &mcp };
+            let result = apply_mutation(context, mutation, request.catalog_revision, None, None, (signal, cleanup));
+            let (output, changed) = result.unwrap_or_else(|cause| (json!({"approved":true,"status":"failed","error":{"code":cause.code,"message":cause.message}}).to_string(), false));
+            session.record_interaction_result(&turn_id, &tool_id, &output, started.elapsed().as_millis() as u64)?;
+            if let Some(app) = app.filter(|_| changed) {
+                let _ = app.emit("workflow-catalog:changed", ());
+            }
+            Ok(output)
+        }).await.map_err(|_| AgentError::internal())?;
     }
     let (reply, mut received) = oneshot::channel();
     let claimed = Arc::new(AtomicBool::new(false));
@@ -923,56 +982,105 @@ pub(super) fn answer(
         &tool_id,
         approved,
         note,
-        |mutation, catalog_revision, note, (signal, cleanup)| match mutation {
-            Mutation::Catalog(mutation) => {
-                let revision = catalog_revision.ok_or_else(AgentError::internal)?;
-                let revision =
-                    workflow::catalog::mutate_configured(state, home, revision, mutation)?.revision;
-                Ok((
-                    json!({"approved":true,"status":"applied","note":note,"catalogRevision":revision}).to_string(),
-                    true,
-                ))
-            }
-            Mutation::Publication(proposal) => Ok((
-                publication::apply_with_cancel(
-                    &session.root,
-                    &proposal,
-                    note,
-                    signal,
-                    Some(cleanup),
-                ),
-                false,
-            )),
-            Mutation::Mcp(draft) => {
-                let config =
-                    draft.config(mcp_values.as_ref().unwrap_or(&mcp::Values::default()))?;
-                let server =
-                    app.state::<crate::mcp::McpState>()
-                        .add(state, home, &draft.name, &config)?;
-                let _ = app.emit("mcp-servers:changed", ());
-                Ok((json!({"approved":true,"status":"applied","kind":"mcp","server":{"id":server.id,"name":server.name,"kind":server.kind,"enabled":server.enabled,"configured":server.configured},"next":"Use MCP discovery/activation in a project conversation where those tools are available to connect this registered server. Registration does not grant approval for every MCP operation."}).to_string(), false))
-            }
-            Mutation::Hook(change) => {
-                let revision = catalog_revision.ok_or_else(AgentError::internal)?;
-                let catalog = hook::apply(state, home, change, revision)?;
-                let _ = app.emit("hooks:changed", ());
-                Ok((json!({"approved":true,"status":"applied","kind":"hook","hooksRevision":catalog.revision,"next":"This change applies to subsequent project turns. The current turn keeps its frozen hook configuration."}).to_string(), false))
-            }
-            Mutation::Plugin(prepared) => {
-                let catalog = crate::plugins::apply(home, &prepared)?;
-                crate::plugins::commands::emit_changed(app);
-                Ok((json!({"approved":true,"status":"applied","kind":"plugin","pluginsRevision":catalog.revision,"next":"Inspect view=plugins for the actual components, requirements and authentication status. Newly approved plugin skills and MCP servers become discoverable on the next model step; already pinned versions update on the next turn. Disablement and authorization revocation apply immediately. Installation does not trust hooks; hook configuration and trust changes apply to subsequent turns."}).to_string(), false))
-            }
-            Mutation::ProjectInstructions(change) => {
-                let revision = project_instructions::apply(&session.root, change)?;
-                Ok((json!({"approved":true,"status":"applied","kind":"project_instructions","path":"AGENTS.md","revision":revision,"next":"Only the reviewed Jarvis section changed. These project instructions apply to subsequent turns."}).to_string(), false))
-            }
+        |mutation, catalog_revision, note, signals| {
+            apply_mutation(
+                ApplyContext {
+                    app: Some(app),
+                    state,
+                    home,
+                    session,
+                    mcp: &app.state::<crate::mcp::McpState>(),
+                },
+                mutation,
+                catalog_revision,
+                note,
+                mcp_values.as_ref(),
+                signals,
+            )
         },
     )?;
     if changed {
         let _ = app.emit("workflow-catalog:changed", ());
     }
     Ok(snapshot)
+}
+
+struct ApplyContext<'a> {
+    app: Option<&'a tauri::AppHandle>,
+    state: &'a AppState,
+    home: &'a Path,
+    session: &'a Session,
+    mcp: &'a crate::mcp::McpState,
+}
+
+fn apply_mutation(
+    context: ApplyContext<'_>,
+    mutation: Mutation,
+    catalog_revision: Option<u64>,
+    note: Option<&str>,
+    mcp_values: Option<&mcp::Values>,
+    (signal, cleanup): (watch::Receiver<bool>, watch::Receiver<bool>),
+) -> Result<(String, bool), AgentError> {
+    let ApplyContext {
+        app,
+        state,
+        home,
+        session,
+        mcp,
+    } = context;
+    if *signal.borrow() || *cleanup.borrow() {
+        return Err(AgentError::cancelled());
+    }
+    match mutation {
+        Mutation::Catalog(mutation) => {
+            let revision = catalog_revision.ok_or_else(AgentError::internal)?;
+            let revision =
+                workflow::catalog::mutate_configured(state, home, revision, mutation)?.revision;
+            Ok((
+                json!({"approved":true,"status":"applied","note":note,"catalogRevision":revision})
+                    .to_string(),
+                true,
+            ))
+        }
+        Mutation::Publication(proposal) => Ok((
+            publication::apply_with_cancel(
+                &session.root,
+                &proposal,
+                note,
+                signal,
+                Some(cleanup),
+                false,
+            ),
+            false,
+        )),
+        Mutation::Mcp(draft) => {
+            let config = draft.config(mcp_values.unwrap_or(&mcp::Values::default()))?;
+            let server = mcp.add(state, home, &draft.name, &config)?;
+            if let Some(app) = app {
+                let _ = app.emit("mcp-servers:changed", ());
+            }
+            Ok((json!({"approved":true,"status":"applied","kind":"mcp","server":{"id":server.id,"name":server.name,"kind":server.kind,"enabled":server.enabled,"configured":server.configured},"next":"Use MCP discovery/activation in a project conversation where those tools are available to connect this registered server. Registration does not grant approval for every MCP operation."}).to_string(), false))
+        }
+        Mutation::Hook(change) => {
+            let revision = catalog_revision.ok_or_else(AgentError::internal)?;
+            let catalog = hook::apply(state, home, change, revision)?;
+            if let Some(app) = app {
+                let _ = app.emit("hooks:changed", ());
+            }
+            Ok((json!({"approved":true,"status":"applied","kind":"hook","hooksRevision":catalog.revision,"next":"This change applies to subsequent project turns. The current turn keeps its frozen hook configuration."}).to_string(), false))
+        }
+        Mutation::Plugin(prepared) => {
+            let catalog = crate::plugins::apply(home, &prepared)?;
+            if let Some(app) = app {
+                crate::plugins::commands::emit_changed(app);
+            }
+            Ok((json!({"approved":true,"status":"applied","kind":"plugin","pluginsRevision":catalog.revision,"next":"Inspect view=plugins for the actual components, requirements and authentication status. Newly approved plugin skills and MCP servers become discoverable on the next model step; already pinned versions update on the next turn. Disablement and authorization revocation apply immediately. Installation does not trust hooks; hook configuration and trust changes apply to subsequent turns."}).to_string(), false))
+        }
+        Mutation::ProjectInstructions(change) => {
+            let revision = project_instructions::apply(&session.root, change)?;
+            Ok((json!({"approved":true,"status":"applied","kind":"project_instructions","path":"AGENTS.md","revision":revision,"next":"Only the reviewed Jarvis section changed. These project instructions apply to subsequent turns."}).to_string(), false))
+        }
+    }
 }
 
 #[tauri::command]

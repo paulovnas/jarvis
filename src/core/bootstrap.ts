@@ -128,12 +128,14 @@ async function loadWorkspace(
 export async function loadAppBootstrap(
   onProgress: (event: BootstrapProgressEvent) => void,
   knownConfig?: AppConfig,
+  beforeWorkspace?: () => Promise<void>,
 ): Promise<AppBootstrapResult> {
   report(onProgress, "configuration", 0.15, "running", "Lendo preferências do Jarvis");
   const config = knownConfig ?? appConfigSchema.parse(await readResource("get_app_config"));
   report(onProgress, "configuration", 1, "complete", "Configuração carregada");
 
   if (!config.onboardingCompleted) return { config, resources: null };
+  await beforeWorkspace?.();
 
   const warnings: string[] = [];
   const [core, providers, skills, library] = await Promise.all([

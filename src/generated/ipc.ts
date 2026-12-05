@@ -8,7 +8,7 @@ export type AgentError = { code: string, message: string, };
 
 export type Mode = "plan" | "build";
 
-export type ApprovalMode = "manual" | "yolo";
+export type ApprovalMode = "manual" | "yolo" | "unattended";
 
 export type Executor = "jarvis" | "claude" | "muse" | "unavailable";
 
@@ -84,9 +84,15 @@ export type AgentStep = { generation?: GenerationMetrics, coreActivities?: Array
 
 export type TurnStatus = "running" | "completed" | "cancelled" | "error" | "interrupted";
 
-export type AgentTurn = { id: string, createdAt: number, durationMs: number, activeSince?: number | null, user: string, parts: Array<MessagePart>, auxiliaryMessages?: Array<QueuedMessage>, options: TurnOptions, contextWindow?: number | null, status: TurnStatus, tasks?: Array<DirectTask>, steps: Array<AgentStep>, error: AgentError | null, };
+export type BotSpeaker = { id: string, name: string, };
 
-export type QueuedMessage = { id: string, content: string, options: TurnOptions, parts: Array<MessagePart>, auxiliaryFor?: string | null, sentAt?: number, afterStep?: number | null, };
+export type BotGroupMessageKind = "assignment" | "message" | "reply" | "question";
+
+export type BotGroupMessage = { id: string, sender: BotSpeaker, recipient: BotSpeaker, content: string, createdAt: number, afterStep: number | null, kind: BotGroupMessageKind, assignmentId?: string, replyTo?: string, question?: Record<string, unknown>, };
+
+export type AgentTurn = { id: string, createdAt: number, durationMs: number, activeSince?: number | null, user: string, botSpeaker?: BotSpeaker, botMessages?: Array<BotGroupMessage>, parts: Array<MessagePart>, auxiliaryMessages?: Array<QueuedMessage>, options: TurnOptions, contextWindow?: number | null, status: TurnStatus, tasks?: Array<DirectTask>, steps: Array<AgentStep>, error: AgentError | null, };
+
+export type QueuedMessage = { id: string, content: string, options: TurnOptions, parts: Array<MessagePart>, botSpeaker?: BotSpeaker, auxiliaryFor?: string | null, sentAt?: number, afterStep?: number | null, };
 
 export type HistoryWindow = { start: number, total: number, };
 
@@ -104,7 +110,7 @@ export type StartedItem = { "type": "step", stepIndex: number, step: AgentStep, 
 
 export type SnapshotState = { compacting: boolean, activeTurnId: string | null, pendingApproval: PendingApproval | null, pendingQuestion: unknown | null, pendingAuthoring: unknown | null, queuedMessages: Array<QueuedMessage>, context: ContextInfo, compactions: Array<CompactionEvent>, fileChanges: Array<FileChange>, history: HistoryWindow, };
 
-export type AgentEvent = { "type": "turnStarted", turn: AgentTurn, } | { "type": "turnTimingUpdated", turnId: string, durationMs: number, activeSince: number | null, } | { "type": "itemStarted", item: StartedItem, } | { "type": "itemDelta", stepIndex: number, textAppend: string, summaryAppend: string, textReplace?: string, summaryReplace?: string, coreActivities?: Array<CoreActivity>, durationMs: number, retry: RetryStatus | null, usage: Usage | null, generation?: GenerationMetrics | null, } | { "type": "itemCompleted", stepIndex: number, tool: AgentTool, } | { "type": "tasksUpdated", tasks: Array<DirectTask>, } | { "type": "auxiliaryMessagesUpdated", messages: Array<QueuedMessage>, } | { "type": "approvalRequested", approval: PendingApproval | null, } | { "type": "stateChanged", state: SnapshotState, } | { "type": "turnCompleted", turn: AgentTurn, };
+export type AgentEvent = { "type": "turnStarted", turn: AgentTurn, } | { "type": "turnTimingUpdated", turnId: string, durationMs: number, activeSince: number | null, } | { "type": "itemStarted", item: StartedItem, } | { "type": "itemDelta", stepIndex: number, textAppend: string, summaryAppend: string, textReplace?: string, summaryReplace?: string, coreActivities?: Array<CoreActivity>, durationMs: number, retry: RetryStatus | null, usage: Usage | null, generation?: GenerationMetrics | null, } | { "type": "itemCompleted", stepIndex: number, tool: AgentTool, } | { "type": "tasksUpdated", tasks: Array<DirectTask>, } | { "type": "auxiliaryMessagesUpdated", messages: Array<QueuedMessage>, } | { "type": "botMessagesUpdated", messages: Array<BotGroupMessage>, } | { "type": "approvalRequested", approval: PendingApproval | null, } | { "type": "stateChanged", state: SnapshotState, } | { "type": "turnCompleted", turn: AgentTurn, };
 
 export type AgentEventBatch = { protocolVersion: number, conversationId: string, baseRevision: number | null, revision: number, events: Array<AgentEvent>, };
 

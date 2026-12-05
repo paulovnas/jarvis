@@ -1,0 +1,48 @@
+.bot-presence {
+  --presence-color: var(--tone-blue);
+  gap: 2px;
+}
+
+.bot-presence[data-bot-presence="chat"] {
+  position: absolute;
+  inset: -2px 0 auto 0;
+  justify-content: center;
+}
+
+.bot-presence[data-bot-presence="sidebar"] {
+  position: absolute;
+  inset: auto -2px -1px auto;
+  padding: 3px 4px;
+  gap: 2.5px;
+  border-radius: 999px;
+  background: var(--sidebar);
+  box-shadow: 0 0 0 1px var(--sidebar), 0 1px 3px rgb(0 0 0 / 35%);
+}
+
+.bot-presence > i {
+  width: 4px;
+  height: 4px;
+  border-radius: 100%;
+  background: radial-gradient(circle at 32% 24%, color-mix(in srgb, var(--presence-color), white 40%), var(--presence-color) 59%, color-mix(in srgb, var(--presence-color), black 38%));
+  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 25%);
+  opacity: .78;
+}
+
+.bot-presence[data-bot-presence="sidebar"] > i {
+  width: 5px;
+  height: 5px;
+  --presence-color: var(--tone-purple);
+}
+.bot-presence[data-bot-presence="sidebar"] > i:nth-child(2) { --presence-color: var(--tone-green); }
+.bot-presence[data-bot-presence="sidebar"] > i:nth-child(3) { --presence-color: var(--tone-red); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bot-presence > i { animation: bot-presence-rise 1.45s ease-in-out infinite; }
+  .bot-presence > i:nth-child(2) { animation-delay: -1.30s; }
+  .bot-presence > i:nth-child(3) { animation-delay: -1.15s; }
+}
+
+@keyframes bot-presence-rise {
+  0%, 40%, 100% { opacity: .48; transform: translateY(0) scale(.86); }
+  17% { opacity: 1; transform: translateY(-1.6px) scale(1.16); }
+}

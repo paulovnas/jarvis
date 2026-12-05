@@ -6,12 +6,13 @@ pub enum DeleteTarget {
     Workspace(String),
     Project(String),
     Conversation(String),
+    Bot(String),
 }
 
 impl DeleteTarget {
     fn id(&self) -> &str {
         match self {
-            Self::Workspace(id) | Self::Project(id) | Self::Conversation(id) => id,
+            Self::Workspace(id) | Self::Project(id) | Self::Conversation(id) | Self::Bot(id) => id,
         }
     }
 }
@@ -278,6 +279,11 @@ pub(crate) fn conversation_ids(
     connection: &Connection,
     target: &DeleteTarget,
 ) -> Result<Vec<String>, LibraryError> {
+    if let DeleteTarget::Bot(id) = target {
+        return Ok(crate::bots::bot_deletion_chat(connection, id)?
+            .into_iter()
+            .collect());
+    }
     if !valid_id(target.id()) {
         return Err(LibraryError::missing());
     }
@@ -285,6 +291,7 @@ pub(crate) fn conversation_ids(
         DeleteTarget::Workspace(_) => "SELECT c.id FROM conversations c JOIN projects p ON p.id = c.project_id WHERE p.workspace_id = ?1",
         DeleteTarget::Project(_) => "SELECT id FROM conversations WHERE project_id = ?1",
         DeleteTarget::Conversation(_) => "SELECT id FROM conversations WHERE id = ?1",
+        DeleteTarget::Bot(_) => unreachable!("Bot conversations are read above"),
     };
     Ok(connection
         .prepare(sql)?
@@ -328,24 +335,29 @@ pub(crate) fn delete(
     home: &Path,
     target: &DeleteTarget,
 ) -> Result<LibrarySnapshot, LibraryError> {
-    if !valid_id(target.id()) {
+    if !matches!(target, DeleteTarget::Bot(_)) && !valid_id(target.id()) {
         return Err(LibraryError::missing());
     }
     recover(connection, home)?;
     let sql = match target {
-        DeleteTarget::Workspace(_) => "SELECT id FROM projects WHERE workspace_id = ?1",
-        DeleteTarget::Project(_) => "SELECT id FROM projects WHERE id = ?1",
+        DeleteTarget::Workspace(_) => Some("SELECT id FROM projects WHERE workspace_id = ?1"),
+        DeleteTarget::Project(_) => Some("SELECT id FROM projects WHERE id = ?1"),
         DeleteTarget::Conversation(_) => {
-            "SELECT COALESCE(journal_project_id,project_id) FROM conversations WHERE id = ?1"
+            Some("SELECT COALESCE(journal_project_id,project_id) FROM conversations WHERE id = ?1")
         }
+        DeleteTarget::Bot(_) => None,
     };
-    let project_ids = connection
-        .prepare(sql)?
-        .query_map([target.id()], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
+    let project_ids = if let Some(sql) = sql {
+        connection
+            .prepare(sql)?
+            .query_map([target.id()], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        vec![]
+    };
     let selected_conversation = match target {
         DeleteTarget::Conversation(id) => Some(id.as_str()),
-        _ => None,
+        DeleteTarget::Bot(_) | DeleteTarget::Project(_) | DeleteTarget::Workspace(_) => None,
     };
     let mut files = vec![];
     for project_id in &project_ids {
@@ -370,7 +382,11 @@ pub(crate) fn delete(
                 .and_then(|path| path.file_name())
                 .and_then(|name| name.to_str())
                 .is_some_and(|id| project_ids.iter().any(|project| project == id));
-            let suffix = if !matches!(target, DeleteTarget::Conversation(_)) && own_directory {
+            let suffix = if matches!(
+                target,
+                DeleteTarget::Workspace(_) | DeleteTarget::Project(_)
+            ) && own_directory
+            {
                 "project-deleting"
             } else {
                 "deleting"
@@ -402,6 +418,13 @@ pub(crate) fn delete(
                 tx.execute("UPDATE navigation_selection SET conversation_id = NULL WHERE conversation_id = ?1", [id])?;
                 tx.execute("DELETE FROM conversations WHERE id = ?1", [id])?;
             }
+            DeleteTarget::Bot(id) => {
+                if let Some(chat) = crate::bots::bot_deletion_chat(&tx, id)? {
+                    tx.execute("UPDATE navigation_selection SET conversation_id = NULL WHERE conversation_id = ?1", [&chat])?;
+                    tx.execute("DELETE FROM conversations WHERE id = ?1", [&chat])?;
+                }
+                tx.execute("DELETE FROM bots WHERE id = ?1", [id])?;
+            }
             DeleteTarget::Project(id) => {
                 tx.execute("UPDATE navigation_selection SET project_id = NULL, conversation_id = NULL WHERE project_id = ?1", [id])?;
                 tx.execute("DELETE FROM conversations WHERE project_id = ?1", [id])?;
@@ -423,7 +446,10 @@ pub(crate) fn delete(
         fs::remove_file(pending).map_err(|_| deletion_error())?;
     }
     sync_staged_directories(&staged)?;
-    if !matches!(target, DeleteTarget::Conversation(_)) {
+    if matches!(
+        target,
+        DeleteTarget::Workspace(_) | DeleteTarget::Project(_)
+    ) {
         // Remove an empty history directory only; unknown files and project source are never traversed.
         for project_id in project_ids {
             let _ = fs::remove_dir(

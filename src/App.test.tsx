@@ -8,7 +8,7 @@ import {
   emptyLibrary,
   populatedLibrary,
 } from "@/test/library-fixtures";
-import { emptyChat } from "@/test/chat-fixtures";
+import { emptyChat, savedTurn } from "@/test/chat-fixtures";
 import { coreFixture } from "@/test/core-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -37,6 +37,11 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 const connectedAccount = { alias: "openai-codex-test", providerKind: "openai-codex", enabled: true, createdAt: 1, email: null, accountType: "personal", modelsAvailable: true, models: [{ id: "test", name: "Test", reasoningLevels: [], defaultReasoningLevel: null }] };
+const botsFixture = {
+  migration: "completed",
+  bots: [{ id: "jarvito", name: "Jarvito", description: "", instructions: "", soul: "", memory: "", model: null, appearance: { shape: "round", color: "cyan", eyes: "round" }, sectionId: null, conversationId: null, isDefault: true }],
+  groups: [], sections: [],
+};
 const optionalTools = {
   platform: "macos",
   platformLabel: "macOS",
@@ -62,8 +67,12 @@ function titleBar() {
 describe("App bootstrap and onboarding", () => {
   beforeAll(async () => {
     // Exercise the real Home while keeping module transformation outside UI wait deadlines.
-    await import("@/components/layout/Home");
-  });
+    await Promise.all([
+      import("@/components/layout/Home"),
+      import("@/components/dashboard/ProjectDashboard"),
+      import("@/components/dashboard/ProjectOptions"),
+    ]);
+  }, 60_000);
   beforeEach(() => {
     vi.restoreAllMocks();
     invokeMock.mockReset();
@@ -77,29 +86,32 @@ describe("App bootstrap and onboarding", () => {
       if (command === "list_skills") return Promise.resolve({ includeAgents: false, directory: "/home/.jarvis/skills", skills: [], warnings: [] });
       if (command === "get_web_search_config" || command === "get_vision_config") return Promise.resolve({ accountAlias: null, model: null, inheritChat: true });
       if (command === "get_agent_activity") return Promise.resolve([]);
+      if (command === "get_bots_snapshot") return Promise.resolve(botsFixture);
+      if (command === "open_bot_conversation") return Promise.resolve("jarvito-chat");
+      if (command === "select_library_item") return Promise.resolve(emptyLibrary());
       if (command === "get_library_snapshot")
         return Promise.resolve(emptyLibrary());
       return Promise.reject(new Error(`Unexpected Tauri command: ${command}`));
     });
   });
 
-  it("suppresses the native menu including portals and permits only scoped project menus", async () => {
+  it("suppresses the native menu including bot editor portals and permits scoped text menus", async () => {
     invokeMock.mockImplementation((command) => {
       if (command === "get_core_status" || command === "check_core_updates") return Promise.resolve(coreFixture());
       if (command === "get_app_config")
         return Promise.resolve({ onboardingCompleted: true });
       if (command === "get_library_snapshot")
         return Promise.resolve(populatedLibrary());
+      if (command === "get_bots_snapshot") return Promise.resolve(botsFixture);
+      if (command === "open_bot_conversation") return Promise.resolve("jarvito-chat");
+      if (command === "select_library_item") return Promise.resolve(populatedLibrary());
       if (command === "get_chat")
         return Promise.resolve(emptyChat());
       return Promise.resolve([]);
     });
     const user = userEvent.setup();
     const { unmount } = render(<App />);
-    const sidebar = await screen.findByRole("complementary", { name: "Espaço" });
-    const project = await within(sidebar).findByRole("button", {
-      name: "Jarvis",
-    });
+    const sidebar = await screen.findByRole("navigation", { name: "Bots e grupos" }, { timeout: 8000 });
     const backgroundEvent = new MouseEvent("contextmenu", {
       bubbles: true,
       cancelable: true,
@@ -107,14 +119,8 @@ describe("App bootstrap and onboarding", () => {
     fireEvent(document.body, backgroundEvent);
     expect(backgroundEvent.defaultPrevented).toBe(true);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    fireEvent.contextMenu(project);
-    const projectMenu = await screen.findByRole("menu");
-    expect(within(projectMenu).queryByRole("menuitem", { name: "Editar" })).not.toBeInTheDocument();
-    expect(within(projectMenu).getByRole("menuitem", { name: "Mover para outro espaço" })).toBeVisible();
-    await user.keyboard("{Escape}");
-    fireEvent.contextMenu(within(sidebar).getByRole("button", { name: "Primeira conversa" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Editar" }));
-    const name = await screen.findByLabelText("Título da conversa");
+    await user.click(within(sidebar).getByRole("button", { name: "Criar bot" }));
+    const name = await within(screen.getByRole("dialog", { name: "Novo bot" })).findByLabelText("Nome");
     const portalEvent = new MouseEvent("contextmenu", {
       bubbles: true,
       cancelable: true,
@@ -131,6 +137,77 @@ describe("App bootstrap and onboarding", () => {
     fireEvent(document.body, afterUnmount);
     expect(afterUnmount.defaultPrevented).toBe(false);
   });
+
+  it("migra automaticamente antes de abrir a biblioteca e depois mostra Jarvito", async () => {
+    const migration = deferred<typeof botsFixture>();
+    const fallback = invokeMock.getMockImplementation()!;
+    let completed = false;
+    invokeMock.mockImplementation((command, args, options) => {
+      if (command === "get_app_config") return Promise.resolve({ onboardingCompleted: true });
+      if (command === "get_bots_snapshot" && !completed) return Promise.resolve({ migration: "pending", bots: [], groups: [], sections: [] });
+      if (command === "migrate_bots") return migration.promise.then(snapshot => { completed = true; return snapshot; });
+      return fallback(command, args, options);
+    });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Preparando bots e grupos" })).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("migrate_bots");
+    expect(invokeMock).not.toHaveBeenCalledWith("get_library_snapshot");
+    migration.resolve(botsFixture);
+    const sidebar = await screen.findByRole("navigation", { name: "Bots e grupos" });
+    expect(within(sidebar).getByRole("button", { name: /^Jarvito/ })).toBeVisible();
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("open_bot_conversation", { target: { kind: "bot", id: "jarvito" } }));
+  });
+
+  it("abre o chat do grupo e usa a ilha para alternar os detalhes na lateral direita", async () => {
+    const user = userEvent.setup();
+    const library = populatedLibrary();
+    const primary = { ...botsFixture.bots[0], conversationId: "jarvito-chat" };
+    const group = { ...library.projects[0], sectionId: null, adminBotId: primary.id, memberBotIds: [primary.id], conversationId: "c1" };
+    const initialLibrary = { ...library, conversations: [...library.conversations, { id: "jarvito-chat", projectId: null, title: "Jarvito", createdAt: 1 }], selection: { workspaceId: "w1", projectId: null, conversationId: "jarvito-chat" } };
+    const fallback = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((command, args, options) => {
+      if (command === "get_app_config") return Promise.resolve({ onboardingCompleted: true });
+      if (command === "get_bots_snapshot") return Promise.resolve({ ...botsFixture, bots: [primary], groups: [group] });
+      if (command === "get_library_snapshot") return Promise.resolve(initialLibrary);
+      if (command === "open_bot_conversation") return Promise.resolve("c1");
+      if (command === "select_library_item") return Promise.resolve(library);
+      if (command === "subscribe_chat") {
+        const id = (args as { conversationId: string }).conversationId;
+        const turn = savedTurn();
+        return Promise.resolve(id === "c1" ? { ...emptyChat(id), turns: [{ ...turn, tasks: [{ id: "plan", title: "Revisar plano", status: "completed" }] }] } : emptyChat(id));
+      }
+      if (command === "list_chat_reactions") return Promise.resolve([]);
+      if (command === "list_project_artifacts") return Promise.resolve({ items: [], hasMore: false });
+      return fallback(command, args, options);
+    });
+    render(<App />);
+    const sidebar = await screen.findByRole("navigation", { name: "Bots e grupos" });
+    await user.click(within(sidebar).getByRole("button", { name: /^Jarvis/ }));
+    expect(await screen.findByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+    expect(invokeMock).toHaveBeenCalledWith("open_bot_conversation", { target: { kind: "group", id: "p1" } });
+    const goal = await screen.findByRole("button", { name: /Meta da conversa, 1 de 1/ });
+    await user.click(goal);
+    expect(await screen.findByText("Revisar plano")).toBeVisible();
+    await user.click(goal);
+    const identity = screen.getByRole("button", { name: "Detalhes do grupo Jarvis" });
+    expect(identity).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("tab", { name: "Detalhes" })).not.toBeInTheDocument();
+    await user.click(identity);
+    expect(identity).toHaveAttribute("aria-expanded", "true");
+    const details = await screen.findByRole("complementary", { name: "Detalhes de Jarvis" });
+    const options = await within(details).findByRole("navigation", { name: "Opções do grupo" });
+    expect(within(options).queryByRole("button", { name: "Autorizações" })).not.toBeInTheDocument();
+    await user.click(within(options).getByRole("button", { name: "Identidade" }));
+    expect(await within(details).findByRole("textbox", { name: "Nome do grupo" })).toHaveValue("Jarvis");
+    expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("button", { name: "Artefatos" }));
+    const artifacts = await screen.findByRole("region", { name: "Biblioteca de artefatos" });
+    expect(artifacts.closest("#inspector-panel-content")).not.toBeNull();
+    expect(await within(artifacts).findByText("Nenhum artefato ainda")).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Artefatos" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+    expect(identity).toHaveAttribute("aria-expanded", "false");
+  }, 20_000);
 
   it("mantém loading visível e não mostra onboarding antes da leitura persistida", async () => {
     const config = deferred<AppConfig>();
@@ -333,7 +410,7 @@ describe("App bootstrap and onboarding", () => {
     expect(
       screen.getByText("Do plano ao código"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Conecte provedores e escolha o modelo ideal para cada agente.")).toBeInTheDocument();
+    expect(screen.getByText("Conecte provedores e escolha um modelo para cada bot.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Avançar" })).toBeEnabled();
     expect(screen.queryByText(/docs\/metis/)).not.toBeInTheDocument();
   });

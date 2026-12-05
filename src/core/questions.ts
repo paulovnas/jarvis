@@ -20,6 +20,11 @@ export const questionResponseSchema = z.object({
   cancelled: z.boolean(),
   answers: z.array(z.object({ id: z.string(), value: z.string().min(1).max(4000), selectedLabel: z.string().optional() })),
 });
+export const questionMessageSchema = pendingQuestionSchema.extend({
+  closed: z.boolean().optional(),
+  response: questionResponseSchema.nullish(),
+});
+export type QuestionMessageData = z.infer<typeof questionMessageSchema>;
 export type PendingQuestion = z.infer<typeof pendingQuestionSchema>;
 export type QuestionResponse = z.infer<typeof questionResponseSchema>;
 export type QuestionAnswer = QuestionResponse["answers"][number];

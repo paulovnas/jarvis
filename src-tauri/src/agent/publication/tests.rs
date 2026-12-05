@@ -108,6 +108,285 @@ fn linked_hml_repositories() -> (tempfile::TempDir, tempfile::TempDir, tempfile:
     (local, remote, peer)
 }
 
+struct TestDelivery<'a> {
+    bare_remote: &'a Path,
+    head: std::cell::RefCell<Option<String>>,
+    created: std::cell::Cell<usize>,
+    merges: std::cell::Cell<usize>,
+    pull_states: std::cell::RefCell<std::collections::VecDeque<Value>>,
+    actions: std::cell::RefCell<std::collections::VecDeque<Value>>,
+    deploys: std::cell::RefCell<std::collections::VecDeque<Value>>,
+}
+
+const TEST_PR: &str = "https://github.test/owner/project/pull/42";
+const TEST_MERGE_SHA: &str = "7310cff72405026b05329c1303373774852adc11";
+
+impl GithubClient for TestDelivery<'_> {
+    fn monitor(&self) -> Option<&dyn delivery::Remote> {
+        Some(self)
+    }
+
+    fn authenticated(&self, _: &Path) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    fn find_open(
+        &self,
+        _: &Path,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<PullRequestState>, AgentError> {
+        Ok(None)
+    }
+
+    fn create(
+        &self,
+        directory: &Path,
+        proposal: &PullRequestProposal,
+        head: &str,
+    ) -> Result<PullRequestState, AgentError> {
+        assert_eq!(proposal.base, "hml");
+        assert_eq!(head, "feature-yolo");
+        let head_commit = git_ok(directory, ["rev-parse", "HEAD"]);
+        assert_eq!(
+            git_ok(self.bare_remote, ["rev-parse", "refs/heads/feature-yolo"]),
+            head_commit
+        );
+        *self.head.borrow_mut() = Some(head_commit.clone());
+        self.created.set(self.created.get() + 1);
+        Ok(PullRequestState {
+            url: TEST_PR.into(),
+            head_commit,
+        })
+    }
+
+    fn merge(&self, _: &Path, pr: &PullRequestState, _: &MergeProposal) -> Result<(), AgentError> {
+        assert_eq!(pr.url, TEST_PR);
+        assert_eq!(Some(&pr.head_commit), self.head.borrow().as_ref());
+        self.merges.set(self.merges.get() + 1);
+        Ok(())
+    }
+}
+
+impl delivery::Remote for TestDelivery<'_> {
+    fn pull_request(&self, _: &Path, url: &str) -> Result<delivery::PrState, AgentError> {
+        assert_eq!(url, TEST_PR);
+        let mut payload = self
+            .pull_states
+            .borrow_mut()
+            .pop_front()
+            .expect("unexpected PR poll");
+        if payload["headRefOid"].is_null() {
+            payload["headRefOid"] = json!(self.head.borrow().as_ref().unwrap());
+        }
+        Ok(serde_json::from_value(payload).unwrap())
+    }
+
+    fn actions(
+        &self,
+        _: &Path,
+        url: &str,
+        branch: &str,
+        sha: &str,
+    ) -> Result<Vec<delivery::Signal>, AgentError> {
+        assert_eq!((url, branch, sha), (TEST_PR, "hml", TEST_MERGE_SHA));
+        Ok(serde_json::from_value(
+            self.actions
+                .borrow_mut()
+                .pop_front()
+                .expect("unexpected Actions poll"),
+        )
+        .unwrap())
+    }
+
+    fn deployments(
+        &self,
+        _: &Path,
+        url: &str,
+        sha: &str,
+    ) -> Result<Vec<delivery::Signal>, AgentError> {
+        assert_eq!((url, sha), (TEST_PR, TEST_MERGE_SHA));
+        Ok(serde_json::from_value(
+            self.deploys
+                .borrow_mut()
+                .pop_front()
+                .expect("unexpected deployment poll"),
+        )
+        .unwrap())
+    }
+}
+
+fn test_delivery(
+    bare_remote: &Path,
+    pulls: Vec<Value>,
+    actions: Vec<Value>,
+    deploys: Vec<Value>,
+) -> TestDelivery<'_> {
+    TestDelivery {
+        bare_remote,
+        head: Default::default(),
+        created: Default::default(),
+        merges: Default::default(),
+        pull_states: std::cell::RefCell::new(pulls.into()),
+        actions: std::cell::RefCell::new(actions.into()),
+        deploys: std::cell::RefCell::new(deploys.into()),
+    }
+}
+
+fn pr_state(state: &str, merge_sha: Option<&str>, checks: Value) -> Value {
+    json!({"state":state,"baseRefName":"hml","mergeCommit":merge_sha.map(|oid| json!({"oid":oid})),"statusCheckRollup":checks})
+}
+
+fn delivery_proposal(root: &Path) -> RepositoryProposal {
+    git_ok(root, ["switch", "-c", "feature-yolo"]);
+    std::fs::write(root.join("app.txt"), "publish this change\n").unwrap();
+    let mut repo = repo_proposal(".", &["app.txt"]);
+    repo.push = PushMode::Normal;
+    repo.pull_request = Some(PullRequestProposal {
+        base: "hml".into(),
+        title: "Publish Jarvis test fixture".into(),
+        body: "Scoped change".into(),
+        draft: false,
+        merge: Some(MergeProposal {
+            method: MergeMethod::Squash,
+            delete_branch: false,
+        }),
+    });
+    repo
+}
+
+#[test]
+fn unattended_commits_and_pushes_then_follows_pr_queue_actions_and_deployment() {
+    let (local, remote, _peer) = linked_hml_repositories();
+    let root = local.path().canonicalize().unwrap();
+    let proposal = delivery_proposal(&root);
+    let gh = test_delivery(
+        remote.path(),
+        vec![
+            pr_state(
+                "OPEN",
+                None,
+                json!([{"name":"Build","status":"IN_PROGRESS","context":"","state":"","targetUrl":"","detailsUrl":"https://ci.test/build"}]),
+            ),
+            pr_state(
+                "OPEN",
+                None,
+                json!([{"name":"Build","status":"COMPLETED","conclusion":"SUCCESS"}]),
+            ),
+            pr_state("OPEN", None, json!([])),
+            pr_state("MERGED", Some(TEST_MERGE_SHA), json!([])),
+        ],
+        vec![
+            json!([{"name":"CI","status":"in_progress"}]),
+            json!([{"name":"CI","status":"completed","conclusion":"success","url":"https://github.test/actions/runs/1"}]),
+        ],
+        vec![
+            json!([{"name":"Production","status":"pending"}]),
+            json!([{"name":"Production","status":"success","url":"https://deployed.test"}]),
+        ],
+    );
+    let result = publish_repository_inner(
+        &root,
+        &proposal,
+        Some(&gh),
+        Some(delivery::Watch::for_test(std::time::Duration::from_secs(2))),
+    )
+    .unwrap();
+    assert!(result.merged);
+    assert!(!result.delivery.as_ref().unwrap().incomplete());
+    let outcome = serde_json::to_value(result).unwrap();
+    assert_eq!(outcome["pullRequest"], TEST_PR);
+    assert_eq!(
+        outcome["commit"],
+        git_ok(remote.path(), ["rev-parse", "refs/heads/feature-yolo"])
+    );
+    assert_eq!(outcome["delivery"]["mergeCommit"], TEST_MERGE_SHA);
+    assert_eq!(outcome["delivery"]["checks"]["status"], "passed");
+    assert_eq!(outcome["delivery"]["actions"]["status"], "passed");
+    assert_eq!(
+        outcome["delivery"]["deployments"]["items"][0]["url"],
+        "https://deployed.test"
+    );
+    assert_eq!((gh.created.get(), gh.merges.get()), (1, 1));
+}
+
+#[test]
+fn unattended_preserves_push_and_pr_when_checks_fail_or_head_changes() {
+    for (checks, different_head, expected) in [
+        (
+            json!([{"name":"","status":"","context":"CI","state":"FAILURE","detailsUrl":"","targetUrl":"https://ci.test"}]),
+            false,
+            "failed",
+        ),
+        (json!([]), true, "unavailable"),
+    ] {
+        let (local, remote, _peer) = linked_hml_repositories();
+        let root = local.path().canonicalize().unwrap();
+        let proposal = delivery_proposal(&root);
+        let mut pull = pr_state("OPEN", None, checks);
+        if different_head {
+            pull["headRefOid"] = json!(TEST_MERGE_SHA);
+        }
+        let gh = test_delivery(remote.path(), vec![pull], vec![], vec![]);
+        let result = publish_repository_inner(
+            &root,
+            &proposal,
+            Some(&gh),
+            Some(delivery::Watch::for_test(std::time::Duration::ZERO)),
+        )
+        .unwrap();
+        assert!(result.delivery.as_ref().unwrap().incomplete());
+        let outcome = serde_json::to_value(result).unwrap();
+        assert_eq!(outcome["merged"], false);
+        assert_eq!(outcome["pullRequest"], TEST_PR);
+        assert_eq!(outcome["delivery"]["checks"]["status"], expected);
+        assert_eq!(gh.merges.get(), 0);
+    }
+}
+
+#[test]
+fn unattended_reports_merge_queue_and_failed_deploy_separately() {
+    for merged in [false, true] {
+        let (local, remote, _peer) = linked_hml_repositories();
+        let root = local.path().canonicalize().unwrap();
+        let proposal = delivery_proposal(&root);
+        let mut pulls = vec![pr_state("OPEN", None, json!([]))];
+        pulls.push(pr_state(
+            if merged { "MERGED" } else { "OPEN" },
+            merged.then_some(TEST_MERGE_SHA),
+            json!([]),
+        ));
+        let actions = merged
+            .then(|| json!([{"name":"CI","status":"completed","conclusion":"success"}]))
+            .into_iter()
+            .collect();
+        let deploys = merged
+            .then(|| json!([{"name":"Production","status":"failure"}]))
+            .into_iter()
+            .collect();
+        let gh = test_delivery(remote.path(), pulls, actions, deploys);
+        let result = publish_repository_inner(
+            &root,
+            &proposal,
+            Some(&gh),
+            Some(delivery::Watch::for_test(std::time::Duration::ZERO)),
+        )
+        .unwrap();
+        assert!(result.delivery.as_ref().unwrap().incomplete());
+        let outcome = serde_json::to_value(result).unwrap();
+        assert_eq!(outcome["merged"], merged);
+        assert_eq!(
+            outcome["delivery"]["merge"]["status"],
+            if merged { "passed" } else { "pending" }
+        );
+        assert_eq!(
+            outcome["delivery"]["deployments"]["status"],
+            if merged { "failed" } else { "not_requested" }
+        );
+        assert_eq!(gh.merges.get(), 1);
+    }
+}
+
 fn published_feature_repositories() -> (tempfile::TempDir, tempfile::TempDir, tempfile::TempDir) {
     let (local, remote, peer) = linked_hml_repositories();
     git_ok(local.path(), ["switch", "-c", "feature"]);
@@ -649,6 +928,7 @@ fn automatic_settings_authorize_commit_and_use_the_configured_reference_without_
         &tool,
         None,
         Some(&actions),
+        false,
     )
     .unwrap() else {
         panic!("expected native automatic authority");
@@ -657,6 +937,22 @@ fn automatic_settings_authorize_commit_and_use_the_configured_reference_without_
     assert_eq!(proposal.repositories[0].sync_base.as_deref(), Some("hml"));
     assert_eq!(proposal.repositories[0].sync, SyncMode::Rebase);
     assert!(proposal.repositories[0].pull_request.is_none());
+    assert!(matches!(
+        prepare_with_confirmation(
+            &state,
+            home.path(),
+            "p1",
+            &root,
+            "Implemente o ajuste",
+            false,
+            &tool,
+            None,
+            None,
+            true,
+        )
+        .unwrap(),
+        PreparedPublication::Ready(_)
+    ));
     assert_eq!(
         prepare_with_confirmation(
             &state,
@@ -667,7 +963,8 @@ fn automatic_settings_authorize_commit_and_use_the_configured_reference_without_
             false,
             &tool,
             None,
-            None
+            None,
+            false,
         )
         .unwrap_err()
         .code,
@@ -688,12 +985,30 @@ fn automatic_settings_authorize_commit_and_use_the_configured_reference_without_
         &tool,
         None,
         Some(&push_actions),
+        false,
     )
     .unwrap() else {
         panic!("expected selected automatic push without another review");
     };
     assert!(executes_without_review(&proposal));
     assert_eq!(proposal.repositories[0].push, PushMode::Normal);
+}
+
+#[test]
+fn raw_git_and_github_operations_use_the_trusted_build_mode() {
+    use super::super::{tests::options, ApprovalMode, Mode};
+    let git = call("bash", "git push origin feature-yolo");
+    let mcp = call("mcp_github_merge_pull_request", "");
+    let metadata = Some(("github", "merge_pull_request", "Merge pull request"));
+    let mut options = options(ApprovalMode::Unattended);
+    assert!(supervised_preflight(&options, &git, None).is_none());
+    assert!(supervised_preflight(&options, &mcp, metadata).is_none());
+    options.mode = Mode::Plan;
+    assert!(supervised_preflight(&options, &git, None).is_some());
+    options.mode = Mode::Build;
+    options.approval_mode = ApprovalMode::Yolo;
+    assert!(supervised_preflight(&options, &git, None).is_some());
+    assert!(supervised_preflight(&options, &mcp, metadata).is_some());
 }
 
 fn advance_remote(peer: &Path, file: &str, content: &str) -> String {
@@ -988,6 +1303,7 @@ fn legacy_confirmation_with_additional_instructions_returns_revision_without_an_
                 &tool,
                 Some(&receipt),
                 None,
+                false,
             )
             .unwrap(),
             PreparedPublication::RevisionRequested

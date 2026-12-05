@@ -62,7 +62,9 @@ pub(in crate::agent) fn history(data: &SessionData) -> Value {
     }).collect::<Vec<_>>();
     recent.reverse();
     let mut receipts = previous.iter().rev().flat_map(|turn| turn.turn.steps.iter().rev())
-        .flat_map(|step| step.tools.iter().rev()).take(12).map(|tool| {
+        .flat_map(|step| step.tools.iter().rev())
+        .filter(|tool| !super::super::bot_runtime::handles(&tool.name))
+        .take(12).map(|tool| {
             json!({"callId":tool.id,"tool":tool.name,"status":tool.status,"outputExcerpt":excerpt(&tool.output, 1_000),"truncated":tool.output.len() > 1_000})
         }).collect::<Vec<_>>();
     receipts.reverse();

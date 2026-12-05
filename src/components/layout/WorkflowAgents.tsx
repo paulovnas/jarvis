@@ -20,8 +20,12 @@ import { executionDuration, formatExecutionDuration, useRunningClock } from "@/h
 import { Hint } from "@/components/ui/hint";
 import { executionLabel, executorOf, FAST_USAGE_NOTICE } from "@/core/executors";
 import { GenerationRate } from "@/components/chat/GenerationRate";
+import { BotAvatar } from "@/components/bots/BotAvatar";
+import type { BotItem } from "@/components/bots/types";
+import type { BotMotions } from "@/hooks/use-bot-motions";
 
 function presentation(agent: WorkflowAgent) {
+  if (agent.botId) return { Icon: AGENT_ICONS.custom, color: "var(--tone-cyan)", label: agent.title };
   return agent.role === "custom"
     ? { ...workflowAppearance(agent.identity?.appearance, agent.id === "main" ? flowAppearance : agentAppearance), label: agent.identity?.name ?? ROLE_LABELS.custom }
     : { Icon: AGENT_ICONS[agent.role], color: ROLE_COLORS[agent.role], label: ROLE_LABELS[agent.role] };
@@ -60,13 +64,13 @@ function AgentHistory({ conversationId, agent }: { conversationId: string; agent
       </ScrollArea>}
   </div>;
 }
-export function WorkflowAgents({ workflow, conversationId, accounts = [] }: { workflow?: WorkflowController; conversationId?: string; accounts?: ProviderAccount[] }) {
+export function WorkflowAgents({ workflow, conversationId, accounts = [], bots, botMotions }: { workflow?: WorkflowController; conversationId?: string; accounts?: ProviderAccount[]; bots?: BotItem[]; botMotions?: BotMotions }) {
   const [selected, setSelected] = useState<string | null>(null);
   const agents = (workflow?.data?.agents ?? []).filter(agent => workflow?.data?.flow !== "publication" || agent.id !== "main");
   const now = useRunningClock(agents.some(timingActive));
   const latestByRole = new Map<WorkflowAgent["role"], WorkflowAgent>();
   const currentAgents = agents.filter(agent => {
-    if (agent.id === "main" || agent.role === "custom") return true;
+    if (agent.botId || agent.id === "main" || agent.role === "custom") return true;
     const current = latestByRole.get(agent.role);
     if (!current || agent.createdAt > current.createdAt || agent.createdAt === current.createdAt && (agent.updatedAt > current.updatedAt || agent.updatedAt === current.updatedAt && agent.id > current.id)) {
       latestByRole.set(agent.role, agent);
@@ -74,20 +78,24 @@ export function WorkflowAgents({ workflow, conversationId, accounts = [] }: { wo
     return false;
   }).concat([...latestByRole.values()]);
   const selectedAgent = currentAgents.find(agent => agent.id === selected);
+  const selectedBot = selectedAgent?.botId ? bots?.find(bot => bot.id === selectedAgent.botId) : undefined;
   const SelectedIcon = selectedAgent ? presentation(selectedAgent).Icon : AGENT_ICONS.custom;
   const ordered = [...currentAgents].sort((a, b) => Number(activeAgent(b)) - Number(activeAgent(a)) || a.createdAt - b.createdAt || a.updatedAt - b.updatedAt || a.id.localeCompare(b.id));
   return <>
     {workflow?.error ? <div role="alert" className="space-y-2 text-xs"><p className="text-destructive">{workflow.error}</p><Button variant="ghost" size="sm" className="cursor-pointer" onClick={workflow.retry}>Tentar novamente</Button></div>
-      : workflow?.loading ? <div role="status" aria-label="Carregando agentes" className="space-y-2"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
-      : !currentAgents.length ? <p className="text-xs text-muted-foreground">Nenhum agente em execução.</p>
+      : workflow?.loading ? <div role="status" aria-label={bots ? "Carregando atividade dos bots" : "Carregando agentes"} className="space-y-2"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
+      : !currentAgents.length ? <p className="text-xs text-muted-foreground">{bots ? "Nenhum bot em execução." : "Nenhum agente em execução."}</p>
       : <div className="space-y-2">{ordered.map(agent => {
         const { Icon, color, label } = presentation(agent);
+        const bot = agent.botId ? bots?.find(item => item.id === agent.botId) : undefined;
+        const name = bot?.name ?? label;
+        const motion = bot ? botMotions?.get(bot.id)?.motion ?? "idle" : undefined;
         const duration = executionDuration(agent.startedAt, agent.durationMs, timingActive(agent), now, agent.activeSince);
         const thought = agent.currentThought ? reasoningPreview(agent.currentThought) : "";
         const requiresAttention = Boolean(agent.pendingApproval || agent.pendingQuestion || agent.pendingAuthoring);
-        return <Button key={agent.id} variant="ghost" data-status={agent.status} style={agent.status === "waiting" || agent.status === "queued" ? { borderColor: agent.role === "custom" ? `color-mix(in srgb, ${color} 50%, transparent)` : `${color}80` } : undefined} onClick={() => setSelected(agent.id)} aria-label={`Abrir agente ${label}: ${agent.title}`} className="agent-execution relative isolate h-auto w-full cursor-pointer flex-col items-stretch gap-2 rounded-md border border-border bg-card/60 p-3 text-left whitespace-normal shadow-[inset_0_1px_0_#ffffff0a] hover:border-primary/40">
-          <span className="flex items-center gap-2"><Icon aria-hidden="true" className="size-3.5 shrink-0" style={{ color }} /><span className="flex-1 text-xs font-medium">{label}</span>{requiresAttention && selected !== agent.id && <Hint content="Aguardando sua resposta"><span aria-label="Aguardando sua resposta" className="flex size-5 items-center justify-center rounded-full border border-onedark-yellow/30 bg-onedark-yellow/10 text-onedark-yellow"><CircleAlert aria-hidden="true" className="size-3" /></span></Hint>}{agent.status === "running" && <span aria-label="Em execução" className="size-1.5 animate-pulse rounded-full motion-reduce:animate-none" style={{ backgroundColor: color }} />}<ChevronRight className="size-3 text-muted-foreground" /></span>
-          {agent.title !== label && <span className="line-clamp-2 text-[11px] leading-4 text-muted-foreground">{agent.title}</span>}
+        return <Button key={agent.id} variant="ghost" data-status={agent.status} style={agent.status === "waiting" || agent.status === "queued" ? { borderColor: agent.botId || agent.role === "custom" ? `color-mix(in srgb, ${color} 50%, transparent)` : `${color}80` } : undefined} onClick={() => setSelected(agent.id)} aria-label={agent.botId ? `Abrir atividade de ${name}` : `Abrir agente ${label}: ${agent.title}`} className="agent-execution relative isolate h-auto w-full cursor-pointer flex-col items-stretch gap-2 rounded-md border border-border bg-card/60 p-3 text-left whitespace-normal shadow-[inset_0_1px_0_#ffffff0a] hover:border-primary/40">
+          <span className="flex items-center gap-2">{bot ? <BotAvatar appearance={bot.appearance} size="small" motion={motion} /> : <Icon aria-hidden="true" className="size-3.5 shrink-0" style={{ color }} />}<span className="flex-1 text-xs font-medium">{name}</span>{requiresAttention && selected !== agent.id && <Hint content="Aguardando sua resposta"><span aria-label="Aguardando sua resposta" className="flex size-5 items-center justify-center rounded-full border border-onedark-yellow/30 bg-onedark-yellow/10 text-onedark-yellow"><CircleAlert aria-hidden="true" className="size-3" /></span></Hint>}{agent.status === "running" && <span aria-label="Em execução" className="size-1.5 animate-pulse rounded-full motion-reduce:animate-none" style={{ backgroundColor: color }} />}<ChevronRight className="size-3 text-muted-foreground" /></span>
+          {agent.title !== name && <span className="line-clamp-2 text-[11px] leading-4 text-muted-foreground">{agent.title}</span>}
           {thought && <Hint content={thought} whenTruncated><span className={`line-clamp-2 text-[10px] italic leading-4 text-muted-foreground ${agent.status === "running" ? "reasoning-shimmer" : ""}`}>{thought}</span></Hint>}
           <span className="flex flex-wrap items-center gap-2 text-[9px] text-muted-foreground"><StatusBadge agent={agent} /><span aria-label="Tempo de execução" className="font-mono tabular-nums">{formatExecutionDuration(duration)}</span><GenerationRate generation={agent.generation} /></span>
           <ModelDetails agent={agent} accounts={accounts} />
@@ -96,7 +104,7 @@ export function WorkflowAgents({ workflow, conversationId, accounts = [] }: { wo
     <Dialog open={!!selectedAgent} onOpenChange={open => { if (!open) setSelected(null); }}>
       {selectedAgent && conversationId && <DialogContent className="dark flex h-[min(760px,85dvh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <DialogHeader className="shrink-0 border-b border-border bg-sidebar p-5 pr-12">
-          <DialogDescription className="micro-label flex items-center gap-2" style={{ color: presentation(selectedAgent).color }}><SelectedIcon className="size-3.5" />{presentation(selectedAgent).label}<StatusBadge agent={selectedAgent} /></DialogDescription>
+          <DialogDescription className="micro-label flex items-center gap-2" style={{ color: presentation(selectedAgent).color }}>{selectedBot ? <BotAvatar appearance={selectedBot.appearance} size="small" motion={botMotions?.get(selectedBot.id)?.motion ?? "idle"} /> : <SelectedIcon className="size-3.5" />}{selectedBot?.name ?? presentation(selectedAgent).label}<StatusBadge agent={selectedAgent} /></DialogDescription>
           <DialogTitle className="text-sm">{selectedAgent.title}</DialogTitle>
           <ModelDetails agent={selectedAgent} accounts={accounts} />
           <span className="flex items-center gap-2 font-mono text-[10px] tabular-nums text-muted-foreground"><span aria-label="Tempo de execução">{formatExecutionDuration(executionDuration(selectedAgent.startedAt, selectedAgent.durationMs, timingActive(selectedAgent), now, selectedAgent.activeSince))}</span><GenerationRate generation={selectedAgent.generation} /></span>

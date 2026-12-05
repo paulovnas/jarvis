@@ -1,5 +1,9 @@
+mod artifact_tool;
 pub(crate) mod attachments;
 pub(crate) mod authoring;
+pub(crate) mod bot_model;
+mod bot_runtime;
+pub(crate) mod reactions;
 pub(crate) mod browser;
 mod claude_executor;
 pub(crate) mod cleanup;
@@ -180,6 +184,17 @@ pub enum Mode {
 pub enum ApprovalMode {
     Manual,
     Yolo,
+    Unattended,
+}
+
+impl ApprovalMode {
+    fn for_operation(self, mode: crate::system::OperationMode) -> Self {
+        match (mode, self) {
+            (crate::system::OperationMode::Yolo, _) => Self::Unattended,
+            (crate::system::OperationMode::Supervised, Self::Unattended) => Self::Yolo,
+            (crate::system::OperationMode::Supervised, current) => current,
+        }
+    }
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -216,6 +231,12 @@ pub struct TurnOptions {
 }
 
 impl TurnOptions {
+    fn filter_interactive_tools(&self, definitions: &mut Vec<Value>, bot_conversation: bool) {
+        if self.unattended() && !bot_conversation {
+            definitions.retain(|tool| tool["name"] != "ask_user");
+        }
+    }
+
     fn auxiliary_text(choice: &workflow::settings::ModelChoice) -> Self {
         Self {
             executor: choice.executor,
@@ -249,7 +270,15 @@ impl TurnOptions {
             None => self.mode == Mode::Build,
         }
     }
-    fn manual_validation(&self) -> bool {
+    fn unattended(&self) -> bool {
+        self.approval_mode == ApprovalMode::Unattended
+    }
+
+    fn unrestricted(&self) -> bool {
+        self.mode == Mode::Build && self.unattended()
+    }
+
+    fn supports_manual_validation(&self) -> bool {
         self.manual_validation
             && match self.workflow {
                 Some(workflow::Flow::Planned | workflow::Flow::Complete) => true,
@@ -258,6 +287,10 @@ impl TurnOptions {
                 }
                 _ => false,
             }
+    }
+
+    fn manual_validation(&self) -> bool {
+        !self.unattended() && self.supports_manual_validation()
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -380,6 +413,11 @@ struct Turn {
     #[cfg_attr(test, ts(type = "number | null", optional = nullable))]
     active_since: Option<u64>,
     user: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    bot_speaker: Option<bot_runtime::Speaker>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bot_messages: Vec<bot_runtime::GroupMessage>,
     #[serde(default)]
     parts: Vec<skill_input::MessagePart>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -766,6 +804,26 @@ impl Session {
 
     /// Enqueue in state order, release the state lock, then await durable disk
     /// acknowledgement. Other chats and snapshots remain responsive meanwhile.
+    async fn set_approval_mode(&self, policy: ApprovalMode) -> Result<(), AgentError> {
+        if self.approval_mode()? != policy {
+            self.update_async(|data| {
+                data.turns.last_mut().unwrap().turn.options.approval_mode = policy;
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    fn approval_mode(&self) -> Result<ApprovalMode, AgentError> {
+        self.data
+            .lock()
+            .map_err(|_| AgentError::internal())?
+            .turns
+            .last()
+            .map(|turn| turn.turn.options.approval_mode)
+            .ok_or_else(AgentError::internal)
+    }
+
     async fn update_async(&self, change: impl FnOnce(&mut SessionData)) -> Result<(), AgentError> {
         let snapshot = {
             let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
@@ -916,11 +974,25 @@ impl Session {
         &self,
         data: &mut SessionData,
         content: String,
-        mut options: TurnOptions,
+        options: TurnOptions,
         id: Option<String>,
         parts: Vec<skill_input::MessagePart>,
     ) -> Result<watch::Receiver<bool>, AgentError> {
-        options.executor.require_available()?;
+        self.reserve_routed_locked(data, content, options, id, parts, None)
+    }
+
+    fn reserve_routed_locked(
+        &self,
+        data: &mut SessionData,
+        content: String,
+        mut options: TurnOptions,
+        id: Option<String>,
+        parts: Vec<skill_input::MessagePart>,
+        bot_speaker: Option<bot_runtime::Speaker>,
+    ) -> Result<watch::Receiver<bool>, AgentError> {
+        if bot_speaker.is_none() {
+            options.executor.require_available()?;
+        }
         if data.active.is_some() || data.compacting || data.manual_compaction {
             return Err(AgentError::new(
                 "already_running",
@@ -945,6 +1017,8 @@ impl Session {
                 duration_ms: 0,
                 active_since: None,
                 user: content,
+                bot_speaker,
+                bot_messages: Vec::new(),
                 parts,
                 auxiliary_messages: vec![],
                 options,
@@ -1078,6 +1152,10 @@ impl Session {
         }
         let previous_choice =
             workflow::settings::chat::effective_choice(&current.turn.options, None);
+        let replace_bot_fallback = choice.is_some()
+            && current.turn.bot_speaker.is_some()
+            && model_fallback::used(&current)
+            && choice != current.turn.options.model_selection.as_ref();
         if let Some(choice) = choice {
             choice.validate_shape()?;
             choice.apply(&mut current.turn.options);
@@ -1110,7 +1188,7 @@ impl Session {
             "_jarvis_retry": true,
             "content": notice,
         });
-        if changed_model {
+        if changed_model || replace_bot_fallback {
             checkpoint["_jarvis_retry_model"] = json!({
                 "from":previous_choice,
                 "to":current.turn.options.model_selection,
@@ -1120,7 +1198,7 @@ impl Session {
         current.wire.push(checkpoint);
         self.persist_turn(&mut data, &current)?;
         data.turns[index] = current;
-        if changed_model {
+        if changed_model || replace_bot_fallback {
             if let Some(context) = &mut data.extras.context {
                 context.measured = None;
             }
@@ -1160,6 +1238,10 @@ impl Session {
                             turn.auxiliary_messages.push(message.clone());
                         }
                     }
+                    turn.steps
+                        .iter_mut()
+                        .flat_map(|step| &mut step.tools)
+                        .for_each(bot_runtime::redact_tool);
                     vec![turn]
                 })
                 .unwrap_or_default(),
@@ -1579,6 +1661,14 @@ impl AgentState {
         // Holding each idle session lock also prevents an acquired Arc from reserving a late turn.
         let mut sessions = self.sessions.lock().map_err(|_| internal())?;
         state.with_connection(home, |connection| {
+            if matches!(target, library::deletion::DeleteTarget::Bot(_))
+                && library::deletion::conversation_ids(connection, target)? != ids
+            {
+                return Err(library::LibraryError::new(
+                    "bot_changed",
+                    "O chat do bot mudou. Tente excluir novamente.",
+                ));
+            }
             let targets: Vec<_> = ids
                 .iter()
                 .filter_map(|id| sessions.get(id).cloned())
@@ -1599,7 +1689,8 @@ impl AgentState {
             // Use the same database lock as deletion so projects created while
             // waiting for session gates are included, including zero-chat projects.
             let project_ids = match target {
-                library::deletion::DeleteTarget::Conversation(_) => Vec::new(),
+                library::deletion::DeleteTarget::Conversation(_)
+                | library::deletion::DeleteTarget::Bot(_) => Vec::new(),
                 library::deletion::DeleteTarget::Project(id) => connection
                     .prepare("SELECT id FROM projects WHERE id = ?1")?
                     .query_map([id], |row| row.get::<_, String>(0))?
@@ -2092,7 +2183,8 @@ fn resumable_direct_turn(turn: &StoredTurn) -> bool {
             && turn.turn.error.as_ref().is_some_and(|error| {
                 matches!(error.code.as_str(), "interrupted" | "progress_paused")
             }));
-    turn.turn.options.executor != crate::claude::Executor::Unavailable
+    (turn.turn.bot_speaker.is_some()
+        || turn.turn.options.executor != crate::claude::Executor::Unavailable)
         && recoverable_status
         && turn.turn.options.direct()
         && journal::safe_to_resume(turn)
@@ -2310,21 +2402,61 @@ async fn start_agent_turn_admitted(
         let mut options = options;
         // Only native admission may create the accepted primary/fallback snapshot.
         options.model_selection = None;
-        state.with_connection(&home, |db| {
-            provider_links::resolve_chat(db, &conversation_id, &mut options)?;
-            workflow::settings::chat::capture_for_admission(
-                db,
-                &home,
-                &conversation_id,
-                &mut options,
-                use_saved_selection,
-            )
+        let addressed = state.with_connection(&home, |db| {
+            let Some(route) = crate::bots::conversation_route(db, &conversation_id)? else {
+                provider_links::resolve_chat(db, &conversation_id, &mut options)?;
+                workflow::settings::chat::capture_for_admission(
+                    db,
+                    &home,
+                    &conversation_id,
+                    &mut options,
+                    use_saved_selection,
+                )?;
+                return Ok::<_, AgentError>(None);
+            };
+            let address = bot_runtime::address(&route, &content)?;
+            if options.automatic_publication.is_some()
+                && address.bot.tool_scope.as_ref().is_some_and(|scope| {
+                    !bot_runtime::scope_allows(scope, "jarvis_propose_publication")
+                })
+            {
+                return Err(AgentError::new(
+                    "bot_permissions",
+                    "Este bot não tem permissão para publicação.",
+                ));
+            }
+            Ok(Some((address.bot.clone(), address.explicit)))
         })?;
-        workflow::validate_options(&state, &validation_oauth, &home, &options, &conversation_id)?;
+        let addressed = if let Some((bot, explicit)) = addressed {
+            let choice = bot_model::resolve(&bot, Some(&app))?;
+            bot_model::validate_for_turn(&state, &validation_oauth, &home, &choice)?;
+            bot_model::apply(&choice, &mut options);
+            options.workflow = Some(workflow::Flow::Standard);
+            options.custom_agent_id = None;
+            options.custom_workflow_id = None;
+            options.manual_validation = false;
+            workflow::validate_bot_options(
+                &state,
+                &validation_oauth,
+                &home,
+                &options,
+                &conversation_id,
+            )?;
+            Some((bot_runtime::Speaker::from(&bot), explicit))
+        } else {
+            workflow::validate_options(
+                &state,
+                &validation_oauth,
+                &home,
+                &options,
+                &conversation_id,
+            )?;
+            None
+        };
         let mut parts = parts.unwrap_or_default();
         attachments::validate_parts(&home, &conversation_id, &mut parts)?;
         let (content, parts) = skill_input::normalize(&home, &session.root, content, parts)?;
-        if !session.global_companion() {
+        if !session.global_companion() && addressed.is_none() {
             workflow::settings::chat::remember(&state, &home, &conversation_id, &options)?;
             let _ = app.emit(
                 "chat-agent-models:changed",
@@ -2332,13 +2464,33 @@ async fn start_agent_turn_admitted(
             );
         }
         let signal = if use_saved_selection {
-            let submitted = session.submit_message(content, options, parts)?;
+            let submitted = if let Some((speaker, correction)) = addressed {
+                if correction
+                    && workflow::steer_active_bot(
+                        &agent.workflows,
+                        &session,
+                        &speaker,
+                        &content,
+                        &parts,
+                    )?
+                {
+                    return Ok((session, None));
+                }
+                session.submit_bot_message(content, options, parts, speaker, correction)?
+            } else {
+                session.submit_message(content, options, parts)?
+            };
             match session.resume_recovered_turn(RecoveryTrigger::UserAction)? {
                 Some(signal) => Some(signal),
                 None => submitted.or(session.reserve_next()?),
             }
         } else {
-            Some(session.submit_live_message(content, options, parts)?)
+            Some(session.submit_live_routed(
+                content,
+                options,
+                parts,
+                addressed.map(|(speaker, _)| speaker),
+            )?)
         };
         Ok::<_, AgentError>((session, signal))
     })
@@ -2535,12 +2687,12 @@ pub async fn retry_agent_turn(
     let session = agent
         .runtime_session(&app, &persistence, &conversation_id)
         .await?;
-    let mut options = {
+    let current = {
         let data = session.data.lock().map_err(|_| AgentError::internal())?;
         data.turns
             .last()
             .filter(|turn| turn.turn.id == turn_id)
-            .map(|turn| turn.turn.options.clone())
+            .cloned()
             .ok_or_else(|| {
                 AgentError::new(
                     "retry_unavailable",
@@ -2548,16 +2700,29 @@ pub async fn retry_agent_turn(
                 )
             })?
     };
-    // Accept only execution overrides; the native admission captures fallback authority.
-    choice.fallback = None;
-    choice.validate_shape()?;
-    choice.apply(&mut options);
-    options.model_selection = None;
     let state = persistence.inner().clone();
     let validation_oauth = oauth.inner().clone();
     let validation_home = home.clone();
     let validation_conversation = conversation_id.clone();
+    let validation_app = app.clone();
     let choice = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(speaker) = &current.turn.bot_speaker {
+            let bot = state.with_connection(&validation_home, |db| {
+                bot_model::by_speaker(db, &validation_conversation, speaker)
+            })?;
+            let choice = bot_model::resolve(&bot, Some(&validation_app))?;
+            if bot_model::on_confirmed_secondary(&current, &choice) {
+                return Ok(None);
+            }
+            bot_model::validate_for_turn(&state, &validation_oauth, &validation_home, &choice)?;
+            return Ok(Some(choice));
+        }
+        let mut options = current.turn.options;
+        // Only legacy conversations accept renderer execution overrides during retry.
+        choice.fallback = None;
+        choice.validate_shape()?;
+        choice.apply(&mut options);
+        options.model_selection = None;
         state.with_connection(&validation_home, |db| {
             workflow::settings::chat::capture(
                 db,
@@ -2573,18 +2738,20 @@ pub async fn retry_agent_turn(
             &validation_home,
             &accepted,
         )?;
-        Ok::<_, AgentError>(accepted)
+        Ok::<_, AgentError>(Some(accepted))
     })
     .await
     .map_err(|_| AgentError::internal())??;
     let coordinated = {
         let data = session.data.lock().map_err(|_| AgentError::internal())?;
         let mut turn = data.turns.last().ok_or_else(AgentError::internal)?.clone();
-        choice.apply(&mut turn.turn.options);
+        if let Some(choice) = &choice {
+            choice.apply(&mut turn.turn.options);
+        }
         resumable_workflow_turn(&turn)
     };
     let coordinated_checkpoint =
-        coordinated && workflow::recovery_checkpoint_available(&home, &session, Some(&choice))?;
+        coordinated && workflow::recovery_checkpoint_available(&home, &session, choice.as_ref())?;
     // Reserve a global execution slot before changing the durable turn back to
     // running. If an update drain has already closed admission, dropping the
     // lease leaves the failed checkpoint untouched and therefore retryable.
@@ -2592,7 +2759,7 @@ pub async fn retry_agent_turn(
     let prepared = session.clone();
     let retry_turn_id = turn_id.clone();
     let (signal, mut workflow_recovery) = tauri::async_runtime::spawn_blocking(move || {
-        prepared.retry_failed_turn(&retry_turn_id, Some(&choice))
+        prepared.retry_failed_turn(&retry_turn_id, choice.as_ref())
     })
     .await
     .map_err(|_| AgentError::internal())??;
@@ -2856,7 +3023,7 @@ fn manual_hook_payload(session: &Session, mut payload: Value) -> Result<Value, A
     payload["model"] = json!(options.model);
     payload["permission_mode"] = json!(if options.mode == Mode::Plan {
         "plan"
-    } else if options.approval_mode == ApprovalMode::Yolo {
+    } else if options.approval_mode != ApprovalMode::Manual {
         "bypassPermissions"
     } else {
         "default"
@@ -3015,6 +3182,9 @@ async fn authorize_declared(
 ) -> Result<bool, AgentError> {
     if *request.signal.borrow() {
         return Err(AgentError::cancelled());
+    }
+    if request.options.unattended() {
+        return Ok(true);
     }
     let computer_input = computer::mutating(&request.tool.name);
     let computer_yolo = computer_input
@@ -3339,7 +3509,7 @@ fn append_direct_task_instructions(instructions: &mut String) {
     }
 }
 
-const MCP_REGISTRATION_INSTRUCTIONS: &str = "\nWhen the user asks to configure an MCP, inspect the public mcpServers metadata in jarvis_catalog and submit jarvis_propose_mcp. The native panel requires explicit approval, even in YOLO. Never include credentials in the proposal, command arguments, URL or summary: declare envKeys/headerKeys and let the user fill their values privately in the panel. Registration only saves the new global server; it does not install or connect it. To use an enabled server for the current request, use the advertised MCP discovery controls and exact loaded tool schemas. Respect rejection and do not resubmit an unchanged proposal.\n";
+const MCP_REGISTRATION_INSTRUCTIONS: &str = "\nWhen asked to configure an MCP, inspect public mcpServers metadata in jarvis_catalog and submit jarvis_propose_mcp. In Supervised mode, the native panel handles approval and private envKeys/headerKeys. In global YOLO mode, Jarvis applies a valid public configuration directly and reports any missing private values. Never include credentials in proposals, commands, URLs or summaries. Registration saves a global server; use MCP discovery and exact loaded schemas to connect and operate it. Respect rejection and do not resubmit an unchanged proposal.\n";
 
 fn authoring_tools_for_turn(mode: Mode, publication: bool) -> Vec<Value> {
     authoring::definitions()
@@ -3386,6 +3556,31 @@ fn run_turn<'a>(
     execution: Option<workflow::Execution>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), AgentError>> + Send + 'a>> {
     Box::pin(async move {
+        if let Some(exec) = execution
+            .as_ref()
+            .filter(|exec| exec.root().id != session.id)
+        {
+            if let Some(choice) = bot_model::refresh(
+                session,
+                &exec.root().id,
+                exec.bot_app(),
+                runtime.state,
+                runtime.oauth,
+                runtime.home,
+            )
+            .await?
+            {
+                exec.refresh_worker_model(&choice)?;
+            }
+            let mode = if exec.root().approval_mode()? == ApprovalMode::Unattended {
+                crate::system::OperationMode::Yolo
+            } else {
+                crate::system::OperationMode::Supervised
+            };
+            session
+                .set_approval_mode(session.approval_mode()?.for_operation(mode))
+                .await?;
+        }
         let mut hooks = if execution
             .as_ref()
             .map_or(session, |exec| exec.root())
@@ -3522,7 +3717,7 @@ fn run_turn_once<'a>(
             .as_ref()
             .map_or(session, |exec| exec.root())
             .global_companion();
-        let (turn_id, options, initial_items, initial_bytes) = {
+        let (turn_id, options, initial_items, initial_bytes, bot_has_reserve) = {
             let data = session.data.lock().map_err(|_| AgentError::internal())?;
             let current = data.turns.last().ok_or_else(AgentError::internal)?;
             let input = compaction::input(&data);
@@ -3531,9 +3726,29 @@ fn run_turn_once<'a>(
                 current.turn.options.clone(),
                 u64::try_from(input.len()).unwrap_or(u64::MAX),
                 telemetry::serialized_bytes(&input),
+                current.turn.bot_speaker.is_some()
+                    && current
+                        .turn
+                        .options
+                        .model_selection
+                        .as_ref()
+                        .is_some_and(|choice| choice.fallback.is_some()),
             )
         };
         options.executor.require_available()?;
+        if bot_has_reserve {
+            let state = state.clone();
+            let oauth = oauth.clone();
+            let home = home.to_owned();
+            let target = workflow::settings::chat::effective_choice(&options, None);
+            let validation = tauri::async_runtime::spawn_blocking(move || {
+                bot_model::validate_target(&state, &oauth, &home, &target)
+            });
+            tokio::select! {
+                _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
+                result = validation => result.map_err(|_| AgentError::internal())??,
+            }
+        }
         if !global_companion || image_specialist {
             crate::core::require_ready(home)?;
         }
@@ -3693,7 +3908,14 @@ fn run_turn_once<'a>(
         } else {
             crate::library::repositories::prompt(state, home, &project_id)?
         };
-        let direct_tasks = !global_companion && options.direct() && owner.id == session.id;
+        let bot = bot_runtime::Context::load(session, state, home, execution.as_ref())?;
+        let allows_mcp = |name: &str| {
+            execution.as_ref().is_none_or(|exec| exec.allowed(name))
+                && bot.as_ref().is_none_or(|bot| bot.allows(name))
+        };
+        let direct_tasks = !global_companion
+            && options.direct()
+            && (owner.id == session.id || bot.as_ref().is_some_and(bot_runtime::Context::worker));
         let mut core_activities = Vec::new();
         let restricted = execution
             .as_ref()
@@ -3880,12 +4102,20 @@ fn run_turn_once<'a>(
                 if context7_enabled {
                     instructions.push_str(crate::core::context7::INSTRUCTIONS);
                 }
-                instructions.push_str(authoring::INSTRUCTIONS);
+                if bot.is_some() {
+                    instructions.push_str(MCP_REGISTRATION_INSTRUCTIONS);
+                    instructions.push_str(bot_runtime::SETUP_PROMPT);
+                } else {
+                    instructions.push_str(authoring::INSTRUCTIONS);
+                }
             } else {
                 instructions.push_str(MCP_REGISTRATION_INSTRUCTIONS);
             }
             if options.mode == Mode::Build {
-                instructions.push_str(&publication::instructions(&publication_settings));
+                instructions.push_str(&publication::turn_instructions(
+                    &publication_settings,
+                    &options,
+                ));
             }
             model_instructions::append(
                 &mut instructions,
@@ -3959,7 +4189,7 @@ fn run_turn_once<'a>(
                 }
                 let mcp_definitions = tokio::select! {
                     _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
-                    definitions = mcp_clients.definitions_with(mcp, state, home, restricted, |name| execution.as_ref().is_none_or(|exec| exec.allowed(name))) => definitions,
+                    definitions = mcp_clients.definitions_with(mcp, state, home, restricted, allows_mcp) => definitions,
                 };
                 if !mcp_definitions.is_empty() {
                     instructions.push_str(&mcp_clients.instructions());
@@ -3984,8 +4214,10 @@ fn run_turn_once<'a>(
                         .as_ref()
                         .ok_or_else(AgentError::internal)?
                         .instructions()?
+                } else if bot.is_some() {
+                    bot_runtime::COMPANION_PROMPT.into()
                 } else {
-                    companion_chat::global_prompt().to_owned()
+                    companion_chat::global_prompt(options.approval_mode)
                 };
                 definitions = if image_specialist {
                     workflow::image_tools(
@@ -4011,11 +4243,34 @@ fn run_turn_once<'a>(
                     }
                 }
             }
+            if !image_specialist && !publication_agent && (!global_companion || bot.is_some()) {
+                definitions.extend(if owner.global() {
+                    artifact_tool::personal_definitions()
+                } else {
+                    artifact_tool::definitions()
+                });
+            }
             if let Some(exec) = &execution {
                 exec.filter(&mut definitions);
             }
+            if let Some(bot) = &bot {
+                instructions.push_str(&bot.prompt());
+                definitions.extend(bot.definitions(if restricted {
+                    Mode::Plan
+                } else {
+                    options.mode
+                }));
+                bot.filter(&mut definitions);
+            }
+            options.filter_interactive_tools(&mut definitions, bot.is_some());
             if owner.global() {
                 library::global::filter_tools(&mut definitions);
+            }
+            if definitions
+                .iter()
+                .any(|tool| tool["name"] == artifact_tool::PUBLISH)
+            {
+                instructions.push_str(artifact_tool::INSTRUCTIONS);
             }
             mcp_clients
                 .ensure_scope_visible(&definitions)
@@ -4033,8 +4288,13 @@ fn run_turn_once<'a>(
                     instructions.push_str(&computer::context(app)?);
                 }
             }
-            let overhead =
-                compaction::estimate(&json!({"instructions":instructions,"tools":definitions}));
+            let bot_reference = bot
+                .as_ref()
+                .map(|bot| bot.current_reference(owner))
+                .transpose()?;
+            let overhead = compaction::estimate(
+                &json!({"instructions":instructions,"tools":definitions,"botReference":bot_reference}),
+            );
             let credential = provider_session.current_credential(signal.clone()).await?;
             let compacted = compaction::ensure(
                 session,
@@ -4074,12 +4334,12 @@ fn run_turn_once<'a>(
             }
             let step_context = context_manager::StepContext::capture_with_observations(
                 session,
-                home,
-                &owner.id,
+                (home, &owner.id),
                 &options,
                 &instructions,
                 &definitions,
                 provider_session.capabilities(),
+                bot_reference.as_deref(),
             )?;
             telemetry::record(
                 &telemetry,
@@ -4637,7 +4897,7 @@ fn run_turn_once<'a>(
                 let mut sandbox_plan = None;
                 let mut tool_policy = None;
                 let mut grant_used = false;
-                if let Some(prepared) = prepared {
+                if let Some(prepared) = prepared.filter(|_| !options.unrestricted()) {
                     match execution_policy::inspect_tool(
                         &session.root,
                         &tool,
@@ -4731,12 +4991,11 @@ fn run_turn_once<'a>(
                     .as_ref()
                     .and_then(|exec| exec.preflight(&tool))
                     .or_else(|| context.pre_tool(&tool.name, &tool.args).map(str::to_owned))
-                    .or_else(|| publication::blocks_unsupervised_tool(&tool))
                     .or_else(|| {
-                        mcp_clients.tool_metadata(&tool.name).and_then(
-                            |(server, original, description)| {
-                                publication::blocks_unsupervised_mcp(server, original, description)
-                            },
+                        publication::supervised_preflight(
+                            &options,
+                            &tool,
+                            mcp_clients.tool_metadata(&tool.name),
                         )
                     })
                     .or(instruction_preflight)
@@ -4856,6 +5115,11 @@ fn run_turn_once<'a>(
                         None => None,
                     };
                     match prepared.map(|prepared| prepared.handler) {
+                        Some(tool_contract::Handler::Artifact) => {
+                            artifact_tool::execute(session, owner, execution.as_ref(), state, home, &tool).await
+                        }
+                        Some(tool_contract::Handler::Bot) => bot.as_ref().ok_or_else(AgentError::internal)?
+                            .call(TurnRuntime { grants, state, oauth, mcp, home }, execution.as_ref(), &tool, signal.clone()).await,
                         Some(tool_contract::Handler::Companion) => {
                             let app = execution.as_ref()
                                 .and_then(workflow::Execution::native_app)
@@ -4959,6 +5223,7 @@ fn run_turn_once<'a>(
                             authoring::execute(
                                 session,
                                 owner,
+                                execution.as_ref().and_then(workflow::Execution::native_app),
                                 state,
                                 oauth,
                                 mcp,
@@ -5014,6 +5279,7 @@ fn run_turn_once<'a>(
                                 &tool,
                                 signal.clone(),
                                 crate::system::ask_user_timeout_seconds(home),
+                                execution.as_ref(),
                             )
                             .await
                         }
@@ -5183,7 +5449,7 @@ fn run_turn_once<'a>(
                 {
                     let mut current = tokio::select! {
                         _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
-                        definitions = mcp_clients.definitions_with(mcp, state, home, restricted, |name| execution.as_ref().is_none_or(|exec| exec.allowed(name))) => definitions,
+                        definitions = mcp_clients.definitions_with(mcp, state, home, restricted, allows_mcp) => definitions,
                     };
                     if let Some(exec) = &execution {
                         exec.filter(&mut current);
@@ -5419,7 +5685,10 @@ fn finish(session: &Session, result: Result<(), AgentError>) {
             current.turn.active_since = None;
             let mut recovery = None;
             match result {
-                Ok(()) => current.turn.status = TurnStatus::Completed,
+                Ok(()) => {
+                    current.turn.status = TurnStatus::Completed;
+                    bot_runtime::keep_only_reaction(&mut current.turn);
+                }
                 Err(error) => {
                     current.turn.status = match error.code.as_str() {
                         "cancelled" | "impeccable_live_superseded" => TurnStatus::Cancelled,

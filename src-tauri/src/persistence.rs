@@ -648,11 +648,17 @@ pub(crate) fn initialize_database(connection: &mut Connection) -> Result<(), Per
         current_version = migration.version;
     }
 
+    let transaction = connection.transaction()?;
     if current_version == latest_version {
-        let transaction = connection.transaction()?;
         ensure_app_config_row(&transaction)?;
-        transaction.commit()?;
     }
+    // Also available on the compatible v35 branch, without renumbering its migrations.
+    transaction.execute_batch(include_str!("artifacts/schema.sql"))?;
+    transaction.execute_batch(include_str!("agent/reactions.sql"))?;
+    if crate::bots::migration_completed(&transaction)? {
+        crate::bots::navigation::ensure_schema(&transaction)?;
+    }
+    transaction.commit()?;
 
     Ok(())
 }

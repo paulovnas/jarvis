@@ -7,6 +7,8 @@ import { TitleBar } from "@/components/layout/TitleBar";
 import { TextContextMenu } from "@/components/TextContextMenu";
 import { StatusBar } from "@/components/layout/StatusBar";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 import { Toaster } from "@/components/ui/sonner";
 import { HomeSkeleton } from "@/components/layout/LoadingSkeletons";
 import { DesktopLayoutProvider } from "@/components/layout/DesktopLayoutProvider";
@@ -19,6 +21,7 @@ import {
 } from "@/core/bootstrap";
 import { initialBootstrapProgress, type BootstrapProgressState } from "@/core/bootstrap-state";
 import { useNotificationFeedback } from "@/hooks/use-notification-feedback";
+import { migrateBots, readBots, type BotsSnapshot } from "@/core/bots";
 
 const loadHome = () => import("@/components/layout/Home");
 const LazyHome = lazy(loadHome);
@@ -29,7 +32,8 @@ type BootstrapState =
   | { status: "loading"; steps: BootstrapProgressState }
   | { status: "error"; steps: BootstrapProgressState }
   | { status: "onboarding"; saving: boolean; steps: BootstrapProgressState }
-  | { status: "home"; resources: BootstrapResources };
+  | { status: "migration"; error?: string }
+  | { status: "home"; resources: BootstrapResources; bots: BotsSnapshot };
 
 function BootstrapFallback() {
   return <main role="status" aria-label="Iniciando o Jarvis" className="dark flex min-h-0 flex-1 items-center justify-center bg-background"><div className="flex flex-col items-center gap-3"><JarvisLogo className="size-14 opacity-80" /><span className="micro-label text-muted-foreground">Preparando ambiente</span></div></main>;
@@ -59,18 +63,26 @@ export function App() {
     const requestId = ++bootstrapRequest.current;
     const steps = initialBootstrapProgress();
     setBootstrap({ status: "loading", steps });
+    let bots: BotsSnapshot | undefined;
+    let migrating = false;
 
     void import("@/core/bootstrap").then(({ loadAppBootstrap }) => loadAppBootstrap((event) => {
       if (requestId !== bootstrapRequest.current) return;
       setBootstrap((current) => current.status === "loading"
         ? { status: "loading", steps: { ...current.steps, [event.id]: event } }
         : current);
-    }, knownConfig))
+    }, knownConfig, async () => {
+      bots = await readBots();
+      if (bots.migration === "completed" || requestId !== bootstrapRequest.current) return;
+      migrating = true;
+      setBootstrap({ status: "migration" });
+      bots = await migrateBots();
+    }))
       .then(async ({ config, resources }) => {
         if (requestId !== bootstrapRequest.current) return;
-        if (config.onboardingCompleted && resources) {
+        if (config.onboardingCompleted && resources && bots) {
           await loadHome();
-          if (requestId === bootstrapRequest.current) setBootstrap({ status: "home", resources });
+          if (requestId === bootstrapRequest.current) setBootstrap({ status: "home", resources, bots });
           return;
         }
         setBootstrap((current) => ({
@@ -79,8 +91,12 @@ export function App() {
           steps: current.status === "loading" ? current.steps : steps,
         }));
       })
-      .catch(() => {
+      .catch((cause: unknown) => {
         if (requestId === bootstrapRequest.current) {
+          if (migrating) {
+            setBootstrap({ status: "migration", error: typeof cause === "string" ? cause : "Não foi possível concluir a migração local." });
+            return;
+          }
           setBootstrap((current) => ({
             status: "error",
             steps: current.status === "loading" ? current.steps : steps,
@@ -161,7 +177,7 @@ export function App() {
           <main className="flex min-h-0 min-w-0 flex-1">
             <Suspense fallback={<HomeSkeleton />}>
               <BootstrapResourcesProvider initial={bootstrap.resources}>
-                <CoreGate><DesktopLayoutProvider><LazyHome /><InstalledReleaseDialog /></DesktopLayoutProvider></CoreGate>
+                <CoreGate><DesktopLayoutProvider><LazyHome initialBots={bootstrap.bots} /><InstalledReleaseDialog /></DesktopLayoutProvider></CoreGate>
               </BootstrapResourcesProvider>
             </Suspense>
           </main>
@@ -169,6 +185,15 @@ export function App() {
 
       case "onboarding":
         return <Suspense fallback={bootstrapScreen(bootstrap.steps)}><Onboarding saving={bootstrap.saving} onComplete={handleCompleteOnboarding} /></Suspense>;
+      case "migration":
+        return <main className="dark grid min-h-0 flex-1 place-items-center bg-background p-6 text-foreground">
+          <Card className="w-full max-w-md gap-4 p-6" role={bootstrap.error ? "alert" : "status"} aria-labelledby="bot-migration-title">
+            <JarvisLogo className="size-10" />
+            <h1 id="bot-migration-title" className="text-lg font-semibold">Preparando bots e grupos</h1>
+            <p className="text-sm leading-relaxed text-muted-foreground">Os agentes serão convertidos em bots e os projetos em grupos. As configurações dos projetos serão migradas. Os chats e sessões anteriores serão apagados.</p>
+            {bootstrap.error ? <><p className="text-sm text-destructive">{bootstrap.error}</p><Button className="cursor-pointer self-start" onClick={() => loadAppConfig()}>Retomar migração</Button></> : <Progress value={null} aria-label="Migrando dados locais" />}
+          </Card>
+        </main>;
     }
   })();
 

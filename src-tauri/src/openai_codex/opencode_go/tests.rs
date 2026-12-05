@@ -172,6 +172,55 @@ fn existing_go_accounts_get_corrected_contracts_without_reconnect_or_catalog_rew
 }
 
 #[test]
+fn go_catalog_reads_legacy_output_capabilities_without_replacing_saved_choices() {
+    let home = tempfile::tempdir().unwrap();
+    let state = AppState::default();
+    let store = InMemorySecretStore::default();
+    let alias = "opencode-go-work";
+    let mut raw = raw_model();
+    raw["reasoning_options"] = json!([{"type":"effort","values":["none","high"]}]);
+    let chat = model_config_from_metadata("hy4-flash", &raw).unwrap();
+    let image = model_config_from_metadata("image-only", &raw).unwrap();
+    let mut stored = serde_json::to_value([&chat, &image]).unwrap();
+    for (index, supports_chat) in [true, false].into_iter().enumerate() {
+        let model = &mut stored[index]["models"][0];
+        model["supportsChat"] = json!(supports_chat);
+        model["supportsImageGeneration"] = json!(!supports_chat);
+    }
+    let stored = stored.to_string();
+    state
+        .with_connection(home.path(), |db| {
+            save(db, &store, alias, "synthetic-key", false, &[chat], None)?;
+            db.execute(
+                "UPDATE opencode_go_catalogs SET catalog=?1 WHERE alias=?2",
+                params![stored, alias],
+            )
+            .map_err(|_| ProviderError::database())?;
+            Ok::<_, ProviderError>(())
+        })
+        .unwrap();
+    let record = state.list_provider_accounts(home.path()).unwrap().remove(0);
+    let provider = account(&state, home.path(), record).unwrap();
+    assert!(provider.models_available);
+    assert_eq!(provider.models.len(), 1);
+    assert_eq!(provider.models[0].id, "hy4-flash");
+    assert_eq!(provider.models[0].reasoning_levels, ["none", "high"]);
+    assert!(model_config(&state, home.path(), alias, "hy4-flash").is_ok());
+    assert!(model_config(&state, home.path(), alias, "image-only").is_err());
+    let persisted = state
+        .with_connection(home.path(), |db| {
+            db.query_row(
+                "SELECT catalog FROM opencode_go_catalogs WHERE alias=?1",
+                [alias],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|_| ProviderError::database())
+        })
+        .unwrap();
+    assert_eq!(persisted, stored);
+}
+
+#[test]
 fn go_recovery_glm_thinking_only_alias_is_normalized_for_new_and_cached_accounts() {
     let mut raw = raw_model();
     raw["reasoning_options"] = json!([{"type":"toggle"}]);

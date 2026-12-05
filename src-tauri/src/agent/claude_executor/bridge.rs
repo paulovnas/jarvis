@@ -26,6 +26,7 @@ pub(in crate::agent) struct Bridge<'a> {
     direct_tasks: bool,
     restricted: bool,
     publication: bool,
+    bot: Option<bot_runtime::Context>,
     pub prompt: String,
     pub delivered_wire: usize,
     pub request_scope: String,
@@ -54,7 +55,10 @@ impl<'a> Bridge<'a> {
             .map_or(options.mode == Mode::Plan, |exec| {
                 exec.role_mode() == Mode::Plan
             });
-        let direct_tasks = !global_companion && options.direct() && owner.id == session.id;
+        let bot = bot_runtime::Context::load(session, runtime.state, home, execution.as_ref())?;
+        let direct_tasks = !global_companion
+            && options.direct()
+            && (owner.id == session.id || bot.as_ref().is_some_and(bot_runtime::Context::worker));
         let intent = {
             let data = session.data.lock().map_err(|_| AgentError::internal())?;
             data.turns
@@ -167,6 +171,15 @@ impl<'a> Bridge<'a> {
         }
         prompt.push_str(context.instructions());
         prompt.push_str(graft.instructions());
+        let can_publish_artifact = !publication
+            && !image_specialist
+            && (!global_companion || bot.is_some())
+            && execution
+                .as_ref()
+                .is_none_or(|exec| exec.allowed(artifact_tool::PUBLISH))
+            && bot
+                .as_ref()
+                .is_none_or(|bot| bot.allows(artifact_tool::PUBLISH));
         if direct_tasks {
             prompt.push_str(tasks::INSTRUCTIONS);
             prompt.push_str(&session.task_context()?);
@@ -188,17 +201,21 @@ impl<'a> Bridge<'a> {
             prompt.push_str(&snapshot);
         }
         if options.mode == Mode::Build {
-            prompt.push_str(&publication::instructions(&publication::load(
-                runtime.state,
-                home,
-                owner.project_id()?,
-            )?));
+            prompt.push_str(&publication::turn_instructions(
+                &publication::load(runtime.state, home, owner.project_id()?)?,
+                &options,
+            ));
         }
         if publication && !global_companion {
             prompt.push_str(MCP_REGISTRATION_INSTRUCTIONS);
         }
         if !publication && !global_companion {
-            prompt.push_str(authoring::INSTRUCTIONS);
+            if bot.is_some() {
+                prompt.push_str(MCP_REGISTRATION_INSTRUCTIONS);
+                prompt.push_str(bot_runtime::SETUP_PROMPT);
+            } else {
+                prompt.push_str(authoring::INSTRUCTIONS);
+            }
             prompt.push_str(
                 &crate::plugins::runtime_prompt(home, &session.root)
                     .map_err(|cause| AgentError::new(cause.code, &cause.message))?,
@@ -237,10 +254,12 @@ impl<'a> Bridge<'a> {
                     .as_ref()
                     .ok_or_else(AgentError::internal)?
                     .instructions()?
+            } else if bot.is_some() {
+                bot_runtime::COMPANION_PROMPT.into()
             } else {
-                companion_chat::global_prompt().into()
+                companion_chat::global_prompt(options.approval_mode)
             };
-            prompt = format!("{instructions}\nExecution backend: {backend}. Use only the Jarvis MCP tools advertised for this conversation. Native built-in tools and project filesystem operations are disabled until the user confirms a project in the Jarvito interface. Managed image attachments may be generated without granting project access.\n");
+            prompt = format!("{instructions}\nExecution backend: {backend}. Use the advertised Jarvis MCP tools. Run project filesystem operations through a project conversation. Managed image attachments can be generated from this conversation.\n");
             if image_specialist {
                 prompt = format!("{instructions}\nExecution backend: {backend}. Use only the native image, attachment, question, knowledge and handoff tools advertised by Jarvis. Built-in Claude tools and alternate image engines are disabled. Use the exact native generation request; its provider and local ComfyUI processing are managed by Jarvis.\n");
                 let data = owner.data.lock().map_err(|_| AgentError::internal())?;
@@ -252,6 +271,12 @@ impl<'a> Bridge<'a> {
                     prompt.push_str(&session.task_context()?);
                 }
             }
+        }
+        if let Some(bot) = &bot {
+            prompt.push_str(&bot.prompt());
+        }
+        if can_publish_artifact {
+            prompt.push_str(artifact_tool::INSTRUCTIONS);
         }
         context.hooks.before_agent(&mut prompt);
         tools::append_response_language(&mut prompt, crate::system::response_language(home));
@@ -284,6 +309,7 @@ impl<'a> Bridge<'a> {
             direct_tasks,
             restricted,
             publication,
+            bot,
             prompt,
             delivered_wire: 0,
             request_scope: crate::claude::new_session_id().map_err(super::runtime_error)?,
@@ -294,6 +320,22 @@ impl<'a> Bridge<'a> {
         self.execution
             .as_ref()
             .map_or(self.session, |exec| exec.root())
+    }
+
+    pub(in crate::agent) fn with_bot_reference(&self, input: String) -> String {
+        match &self.bot {
+            Some(bot) => format!("{}\n\n{input}", bot.reference()),
+            None => input,
+        }
+    }
+
+    pub(super) fn refreshed_group_history(&mut self) -> Result<Option<String>, AgentError> {
+        let owner = self.owner().clone();
+        self.bot
+            .as_mut()
+            .map(|bot| bot.refresh_group_history(&owner))
+            .transpose()
+            .map(Option::flatten)
     }
 
     pub async fn definitions(&mut self) -> Result<Vec<Value>, AgentError> {
@@ -310,6 +352,8 @@ impl<'a> Bridge<'a> {
             if let Some(exec) = &self.execution {
                 exec.filter(&mut definitions);
             }
+            self.options
+                .filter_interactive_tools(&mut definitions, false);
             return Ok(definitions);
         }
         if self.owner().global_companion() {
@@ -319,6 +363,9 @@ impl<'a> Bridge<'a> {
                 companion_chat::tools()
             };
             definitions.push(questions::definition());
+            if self.bot.is_some() && !image_specialist {
+                definitions.extend(artifact_tool::personal_definitions());
+            }
             if !image_specialist
                 && web_search::enabled(self.runtime.state, self.runtime.home, &self.options)
             {
@@ -333,9 +380,27 @@ impl<'a> Bridge<'a> {
             if let Some(exec) = &self.execution {
                 exec.filter(&mut definitions);
             }
+            if let Some(bot) = &self.bot {
+                definitions.extend(bot.definitions(self.options.mode));
+                bot.filter(&mut definitions);
+            }
+            self.options
+                .filter_interactive_tools(&mut definitions, self.bot.is_some());
             return Ok(definitions);
         }
         let mut definitions = tools::definitions(self.options.mode);
+        if !image_specialist
+            && !self
+                .execution
+                .as_ref()
+                .is_some_and(workflow::Execution::publication)
+        {
+            definitions.extend(if self.owner().global() {
+                artifact_tool::personal_definitions()
+            } else {
+                artifact_tool::definitions()
+            });
+        }
         definitions.push(publication::inspection::definition());
         definitions.push(attachments::project_definition());
         if self.options.mode == Mode::Build {
@@ -401,6 +466,7 @@ impl<'a> Bridge<'a> {
                         self.execution
                             .as_ref()
                             .is_none_or(|exec| exec.allowed(name))
+                            && self.bot.as_ref().is_none_or(|bot| bot.allows(name))
                     },
                 )
                 .await,
@@ -416,6 +482,16 @@ impl<'a> Bridge<'a> {
         if let Some(exec) = &self.execution {
             exec.filter(&mut definitions);
         }
+        if let Some(bot) = &self.bot {
+            definitions.extend(bot.definitions(if self.restricted {
+                Mode::Plan
+            } else {
+                self.options.mode
+            }));
+            bot.filter(&mut definitions);
+        }
+        self.options
+            .filter_interactive_tools(&mut definitions, self.bot.is_some());
         if self.owner().global() {
             library::global::filter_tools(&mut definitions);
         }
@@ -470,18 +546,17 @@ impl<'a> Bridge<'a> {
             .execution
             .as_ref()
             .and_then(|exec| exec.preflight(tool))
-            .or_else(|| publication::blocks_unsupervised_tool(tool))
             .or_else(|| {
                 self.context
                     .pre_tool(&tool.name, &tool.args)
                     .map(str::to_owned)
             })
             .or_else(|| {
-                self.clients
-                    .tool_metadata(&tool.name)
-                    .and_then(|(server, name, description)| {
-                        publication::blocks_unsupervised_mcp(server, name, description)
-                    })
+                publication::supervised_preflight(
+                    &self.options,
+                    tool,
+                    self.clients.tool_metadata(&tool.name),
+                )
             })
         {
             return Err(AgentError::new("tool_preflight", &reason));
@@ -502,8 +577,11 @@ impl<'a> Bridge<'a> {
                 "Use update_tasks para manter uma tarefa em andamento antes de alterar o projeto.",
             ));
         }
-        let policy =
-            execution_policy::inspect_tool(&self.session.root, tool, prepared.capabilities)?;
+        let policy = if self.options.unrestricted() {
+            None
+        } else {
+            execution_policy::inspect_tool(&self.session.root, tool, prepared.capabilities)?
+        };
         let sandbox = policy.as_ref().and_then(execution_sandbox::prepare);
         let project_id = self.owner().project_id()?.to_owned();
         let mut policy_ask = false;
@@ -703,6 +781,24 @@ impl<'a> Bridge<'a> {
             learning::prepare(self.session, owner, state, home).await;
         }
         match handler {
+            Handler::Artifact => {
+                artifact_tool::execute(
+                    self.session,
+                    owner,
+                    self.execution.as_ref(),
+                    state,
+                    home,
+                    tool,
+                )
+                .await
+            }
+            Handler::Bot => {
+                self.bot
+                    .as_ref()
+                    .ok_or_else(AgentError::internal)?
+                    .call(self.runtime, self.execution.as_ref(), tool, signal)
+                    .await
+            }
             Handler::Companion => {
                 let app = self
                     .execution
@@ -786,6 +882,7 @@ impl<'a> Bridge<'a> {
                     tool,
                     signal,
                     crate::system::ask_user_timeout_seconds(home),
+                    self.execution.as_ref(),
                 )
                 .await
             }
@@ -793,6 +890,9 @@ impl<'a> Bridge<'a> {
                 authoring::execute(
                     self.session,
                     self.owner(),
+                    self.execution
+                        .as_ref()
+                        .and_then(workflow::Execution::native_app),
                     state,
                     self.runtime.oauth,
                     self.runtime.mcp,
@@ -1024,6 +1124,7 @@ impl<'a> Bridge<'a> {
                             self.execution
                                 .as_ref()
                                 .is_none_or(|exec| exec.allowed(name))
+                                && self.bot.as_ref().is_none_or(|bot| bot.allows(name))
                         },
                     )
                     .await;
@@ -1128,6 +1229,7 @@ pub(in crate::agent) mod tests {
             direct_tasks,
             restricted: false,
             publication: false,
+            bot: None,
             prompt: String::new(),
             delivered_wire: 0,
             request_scope: "gateway-test".into(),

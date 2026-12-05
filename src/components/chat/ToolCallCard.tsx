@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { lazy, Suspense, useState } from "react";
+import { z } from "zod";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -57,6 +58,10 @@ const tools = {
   graft_repo_map: { label: "Graft · Mapa do projeto", icon: FolderSearch },
   graft_check_freshness: { label: "Graft · Verificar índice", icon: Check },
   read: { label: "Leitura de arquivo", icon: FileText },
+  artifact_list: { label: "Consultar biblioteca de artefatos", icon: Layers3 },
+  artifact_read: { label: "Ler artefato", icon: FileText },
+  artifact_publish: { label: "Salvar artefato", icon: FilePenLine },
+  artifact_open: { label: "Abrir artefato", icon: FileText },
   project_knowledge: { label: "Conhecimento do projeto", icon: BookOpen },
   learn_project: { label: "Aprendizado do projeto", icon: BookOpen },
   read_attachment: { label: "Leitura de anexo", icon: FileText },
@@ -148,9 +153,26 @@ const tools = {
   hub_retry: { label: "Retomar agente", icon: Bot },
   hub_cancel: { label: "Interromper agente", icon: Bot },
   hub_complete: { label: "Entregar resultado", icon: Check },
+  bot_create: { label: "Criar bot", icon: Bot },
+  bot_models: { label: "Consultar modelos dos bots", icon: Search },
+  bot_delegate: { label: "Delegar tarefa", icon: Bot },
+  bot_wait: { label: "Aguardar bots", icon: Bot },
+  bot_message: { label: "Enviar mensagem ao grupo", icon: Bot },
+  bot_react: { label: "Reagir à mensagem", icon: Check },
   workflow_check: { label: "Validar projeto", icon: Terminal },
   update_tasks: { label: "Atualizar tarefas", icon: ListTodo },
 };
+
+const botCreationSchema = z.object({ name: z.string(), addedToGroup: z.boolean(), created: z.boolean() });
+
+function botCreation(output: string) {
+  try {
+    const parsed = botCreationSchema.safeParse(JSON.parse(output));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 export function ToolCallCard({ tool, detailContext }: { tool: ToolCallItem; detailContext?: { conversationId: string; turnId: string } }) {
   const [open, setOpen] = useState(false);
@@ -164,7 +186,9 @@ export function ToolCallCard({ tool, detailContext }: { tool: ToolCallItem; deta
   const projectImage = current.name === "read_attachment" && typeof current.args?.path === "string";
   const Icon = projectImage ? ImagePlus : presentation.icon;
   const label = projectImage ? "Imagem do projeto" : current.name === "video_audio" && current.args?.action === "narrate" ? "Gerar narração" : current.name === "video_audio" && current.args?.action === "music" ? "Gerar música" : presentation.label;
-  const detail = current.name === "read_skill" ? current.output?.match(/^Skill: (.+)/)?.[1] ?? current.args?.path
+  const createdBot = current.name === "bot_create" && current.status === "completed" && current.output ? botCreation(current.output) : null;
+  const detail = current.name === "bot_create" ? createdBot?.name ?? current.args?.name
+    : current.name === "read_skill" ? current.output?.match(/^Skill: (.+)/)?.[1] ?? current.args?.path
     : current.name.startsWith("graft_") ? current.args?.query ?? current.args?.file ?? current.args?.symbol ?? current.args?.pattern ?? current.args?.in
       : current.args?.title ?? current.args?.path ?? current.args?.output ?? current.args?.command ?? current.args?.query ?? current.args?.question ?? current.args?.url ?? current.args?.targetId ?? (current.name.startsWith("video_") ? current.args?.tool ?? current.args?.topic : undefined);
   const searchResult = current.name === "web_search" && current.output ? readWebSearchResult(current.output) : null;
@@ -198,7 +222,9 @@ export function ToolCallCard({ tool, detailContext }: { tool: ToolCallItem; deta
           <Suspense fallback={<Skeleton className="h-8 w-full" />}><ChatMarkdown content={searchResult.answer} /></Suspense>
           <p className="font-medium">Fontes</p>
           {searchResult.sources.map((source) => <Button key={source.url} variant="link" className="h-auto cursor-pointer justify-start whitespace-normal px-0 text-left text-xs" onClick={() => { void openUrl(source.url).catch(() => toast.error("Não foi possível abrir o link")); }}>{source.title}</Button>)}
-        </div> : visionResult ? <div className="flex max-h-80 flex-col gap-3 overflow-auto rounded-md bg-muted p-3 text-foreground"><p className="font-mono text-[10px] text-muted-foreground">{visionResult.accountAlias} · {visionResult.model}</p><Suspense fallback={<Skeleton className="h-8 w-full" />}><ChatMarkdown content={visionResult.analysis} /></Suspense></div> : current.output && <div><p className="mb-1">Resultado</p><pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-foreground">{current.output}</pre></div>}
+        </div> : visionResult ? <div className="flex max-h-80 flex-col gap-3 overflow-auto rounded-md bg-muted p-3 text-foreground"><p className="font-mono text-[10px] text-muted-foreground">{visionResult.accountAlias} · {visionResult.model}</p><Suspense fallback={<Skeleton className="h-8 w-full" />}><ChatMarkdown content={visionResult.analysis} /></Suspense></div>
+          : createdBot ? <p>{createdBot.created ? `Bot ${createdBot.name} criado${createdBot.addedToGroup ? " e adicionado ao grupo" : ""}.` : `A criação de ${createdBot.name} já tinha sido registrada.`}</p>
+          : current.output && <div><p className="mb-1">Resultado</p><pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-foreground">{current.output}</pre></div>}
         {current.error && <p role={warning ? "status" : "alert"} className={`whitespace-pre-wrap ${warning ? "text-onedark-yellow" : "text-destructive"}`}>{current.error}</p>}
       </CollapsibleContent>
     </Collapsible>

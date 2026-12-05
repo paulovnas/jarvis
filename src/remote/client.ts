@@ -18,7 +18,7 @@ export const runtimeSchema = z.object({
   attention: z.array(z.object({ kind: z.enum(["question", "approval", "publication", "authoring", "validation"]), agentId: z.string(), turnId: z.string().optional(), toolId: z.string().optional(), batchId: z.string().optional() })),
 });
 const libraryResultSchema = z.object({ library: z.unknown(), runtime: z.array(runtimeSchema), discoveringAttention: z.boolean().optional(), attentionDiscoveryFailed: z.boolean().optional() });
-const chatResultSchema = z.object({ chat: z.unknown(), workflow: workflowSchema.nullable(), options: turnOptionsSchema.nullable() });
+const chatResultSchema = z.object({ chat: z.unknown(), workflow: workflowSchema.nullable(), options: turnOptionsSchema.nullable(), botManaged: z.boolean().optional() });
 const beadsResultSchema = z.object({ issues: z.array(z.object({
   id: z.string().min(1), title: z.string(), status: z.string(), issueType: z.string(), parentId: z.string().nullable(),
 })) });
@@ -28,7 +28,7 @@ export const remoteUsageSchema = z.array(accountUsageSchema.extend({ providerKin
 export type RemoteSession = z.infer<typeof sessionSchema>;
 export type RemoteRuntime = z.infer<typeof runtimeSchema>;
 export interface RemoteLibrary { library: LibrarySnapshot; runtime: RemoteRuntime[]; discoveringAttention?: boolean; attentionDiscoveryFailed?: boolean }
-export interface RemoteChat { chat: ChatSnapshot; workflow: WorkflowSnapshot | null; options: z.infer<typeof turnOptionsSchema> | null }
+export interface RemoteChat { chat: ChatSnapshot; workflow: WorkflowSnapshot | null; options: z.infer<typeof turnOptionsSchema> | null; botManaged?: boolean }
 export type RemoteBeads = z.infer<typeof beadsResultSchema>;
 export type RemoteChoices = z.infer<typeof remoteChoicesSchema>;
 export type RemoteUsageAccount = z.infer<typeof remoteUsageSchema>[number];

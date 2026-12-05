@@ -56,6 +56,12 @@ pub struct AgentCard {
     pending_authoring: Option<authoring::PendingProposal>,
     active_turn_id: Option<String>,
     identity: Option<AgentIdentity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot_id: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    bot_replying: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot_tool: Option<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +109,32 @@ fn live_telemetry(data: &SessionData) -> (u64, u64, Option<u64>, Option<String>)
         })
         .filter(|thought| !thought.is_empty());
     (turn.turn.created_at, duration, active_since, thought)
+}
+
+fn bot_replying(data: &SessionData) -> bool {
+    data.active.as_ref().is_some_and(|active| {
+        data.turns.last().is_some_and(|turn| {
+            turn.turn.id == active.id
+                && turn.turn.bot_speaker.is_some()
+                && turn.turn.steps.last().is_some_and(|step| {
+                    !step.text.trim().is_empty() && step.tools.is_empty() && step.retry.is_none()
+                })
+        })
+    })
+}
+
+fn current_bot_tool(data: &SessionData) -> Option<String> {
+    let active = data.active.as_ref()?;
+    let turn = &data.turns.last()?.turn;
+    if turn.id != active.id {
+        return None;
+    }
+    turn.steps
+        .last()?
+        .tools
+        .iter()
+        .find(|tool| matches!(tool.status.as_str(), "running" | "pending"))
+        .map(|tool| tool.name.clone())
 }
 
 fn restore_stored_durations(
@@ -176,9 +208,17 @@ pub(super) fn snapshot(state: &Manifest, hub: Option<&Hub>) -> Result<Snapshot, 
         pending_question: None,
         pending_authoring: None,
         active_turn_id: None,
+        bot_id: None,
+        bot_replying: false,
+        bot_tool: None,
     }];
     if let Some(hub) = hub {
         let data = hub.root.data.lock().map_err(|_| AgentError::internal())?;
+        agents[0].bot_id = data
+            .turns
+            .last()
+            .and_then(|turn| turn.turn.bot_speaker.as_ref().map(|bot| bot.id.clone()));
+        agents[0].bot_replying = bot_replying(&data);
         let (started_at, duration_ms, active_since, current_thought) = live_telemetry(&data);
         if started_at > 0 {
             agents[0].started_at = started_at;
@@ -210,9 +250,19 @@ pub(super) fn snapshot(state: &Manifest, hub: Option<&Hub>) -> Result<Snapshot, 
         .transpose()?;
     let mut current_jobs: Vec<&Job> = vec![];
     for job in state.jobs.values().filter(|job| job.run_id == state.run_id) {
-        if let Some(index) = current_jobs.iter().position(|current| {
-            state.flow != Flow::Custom && current.role == job.role && job.role != Role::Custom
-        }) {
+        if let Some(index) =
+            current_jobs
+                .iter()
+                .position(|current| match (&current.bot, &job.bot) {
+                    (Some(first), Some(second)) => first.id == second.id,
+                    (None, None) => {
+                        state.flow != Flow::Custom
+                            && current.role == job.role
+                            && job.role != Role::Custom
+                    }
+                    _ => false,
+                })
+        {
             let current = current_jobs[index];
             if (job.created_at, job.updated_at, job.id.as_str())
                 > (current.created_at, current.updated_at, current.id.as_str())
@@ -254,9 +304,16 @@ pub(super) fn snapshot(state: &Manifest, hub: Option<&Hub>) -> Result<Snapshot, 
             pending_question: None,
             pending_authoring: None,
             active_turn_id: None,
+            bot_id: job.bot.as_ref().map(|bot| bot.id.clone()),
+            bot_replying: false,
+            bot_tool: None,
         };
         if let Some(session) = live.as_ref().and_then(|live| live.get(&job.id)) {
             let data = session.data.lock().map_err(|_| AgentError::internal())?;
+            card.bot_replying = bot_replying(&data);
+            if card.bot_id.is_some() {
+                card.bot_tool = current_bot_tool(&data);
+            }
             let (started_at, duration_ms, active_since, current_thought) = live_telemetry(&data);
             if started_at > 0 {
                 card.started_at = started_at;
@@ -471,14 +528,8 @@ pub async fn get_workflow_transcript(
             return Ok(snapshot);
         }
         let directory = storage::path(&home, &conversation_id)?;
-        let manifest = storage::load(&directory, &conversation_id)?
-            .ok_or_else(|| invalid("Fluxo não encontrado."))?;
-        if !manifest.jobs.contains_key(&agent_id) {
-            return Err(invalid("Agente não pertence a esta conversa."));
-        }
-        agent
-            .histories
-            .worker_snapshot(&directory.join(format!("{agent_id}.jsonl")), &agent_id)
+        let journal = storage::transcript_path(&directory, &conversation_id, &agent_id)?;
+        agent.histories.worker_snapshot(&journal, &agent_id)
     })
     .await
     .map_err(|_| AgentError::internal())?
@@ -688,6 +739,10 @@ mod tests {
         let (_fixture, hub) = super::super::tests::hub();
         let mut worker = super::super::tests::job(&hub, Role::Builder, ".");
         worker.status = Status::Running;
+        worker.bot = Some(bot_runtime::Speaker {
+            id: "builder".into(),
+            name: "Construtor".into(),
+        });
         let worker_id = worker.id.clone();
         let started_at = now().saturating_sub(2_000);
         {
@@ -699,6 +754,14 @@ mod tests {
             turn.turn.created_at = started_at;
             turn.turn.steps.push(Step {
                 summary: "Conferindo o contrato antes de editar".into(),
+                tools: vec![ToolCall {
+                    id: "read".into(),
+                    name: "read".into(),
+                    args: json!({"path":"/private/README.md"}),
+                    status: "running".into(),
+                    output: String::new(),
+                    duration_ms: 0,
+                }],
                 ..Step::default()
             });
         }
@@ -717,7 +780,59 @@ mod tests {
             card["currentThought"],
             "Conferindo o contrato antes de editar"
         );
+        assert_eq!(card["botTool"], "read");
+        assert!(!card.to_string().contains("/private/README.md"));
     }
+
+    #[test]
+    fn group_snapshot_keeps_each_bot_and_marks_only_the_one_streaming_a_reply() {
+        let (_fixture, hub) = super::super::tests::hub();
+        let mut first = super::super::tests::job(&hub, Role::Builder, ".");
+        first.status = Status::Running;
+        first.bot = Some(bot_runtime::Speaker {
+            id: "bot-first".into(),
+            name: "Construtor".into(),
+        });
+        let mut second = super::super::tests::job(&hub, Role::Builder, ".");
+        second.status = Status::Running;
+        second.bot = Some(bot_runtime::Speaker {
+            id: "bot-second".into(),
+            name: "Revisora".into(),
+        });
+        let (session, _signal) = super::super::storage::worker(&hub, &first, None).unwrap();
+        session
+            .data
+            .lock()
+            .unwrap()
+            .turns
+            .last_mut()
+            .unwrap()
+            .turn
+            .steps
+            .push(Step {
+                text: "Validei a configuração.".into(),
+                ..Step::default()
+            });
+        hub.live.lock().unwrap().insert(first.id.clone(), session);
+        let mut state = hub.manifest.lock().unwrap();
+        state.jobs.insert(first.id.clone(), first);
+        state.jobs.insert(second.id.clone(), second);
+
+        let value = serde_json::to_value(snapshot(&state, Some(&hub)).unwrap()).unwrap();
+        let workers = value["agents"].as_array().unwrap();
+        assert_eq!(workers.len(), 3);
+        let responding = workers
+            .iter()
+            .find(|card| card["botId"] == "bot-first")
+            .unwrap();
+        let other = workers
+            .iter()
+            .find(|card| card["botId"] == "bot-second")
+            .unwrap();
+        assert_eq!(responding["botReplying"], true);
+        assert!(other.get("botReplying").is_none());
+    }
+
     #[test]
     fn live_thought_keeps_latest_streamed_paragraph_instead_of_freezing_at_the_prefix() {
         let (_fixture, hub) = super::super::tests::hub();

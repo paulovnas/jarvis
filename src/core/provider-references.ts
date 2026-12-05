@@ -44,10 +44,21 @@ function modelTargetProblem(choice: ModelChoice, accounts: ProviderAccount[], ki
   const account = accounts.find(account => account.alias === choice.account);
   if (!account) return `O provedor ${choice.account} não existe mais. Escolha outro provedor e modelo.`;
   if (!account.enabled) return `O provedor ${providerDisplayName(account)} está desativado. Ative-o ou escolha outro.`;
+  if (kind === "image_generation" && (account.providerKind !== "antigravity" || choice.model !== imageModel.id)) {
+    return `O modelo ${choice.model || "configurado"} não está disponível para gerar imagens. Selecione uma conta Antigravity para usar ${imageModel.name} ou escolha Desligado.`;
+  }
+  if (kind !== "image_generation" && account.disabledModels?.includes(choice.model)) {
+    return `O modelo ${choice.model} está desativado neste provedor. Disponibilize-o nas configurações do provedor ou escolha outro modelo.`;
+  }
   if (choice.serviceTier === "priority" && fastModeUnavailable(account.providerKind, account.models.find(model => model.id === choice.model), choice.executor, kind !== "image_generation" && account.modelsStale)) return "Fast não está disponível neste provedor ou modelo. Selecione Normal ou outro modelo.";
   // A local/offline catalog cannot prove that a configured model was removed.
-  if (kind !== "image_generation" && account.modelsStale && !account.disabledModels?.includes(choice.model)) return null;
-  if (kind !== "image_generation" && !account.modelsAvailable) return `Os modelos de ${providerDisplayName(account)} estão indisponíveis. Revise a conexão do provedor.`;
+  if (kind !== "image_generation" && account.modelsStale) return null;
+  if (kind !== "image_generation" && !account.modelsAvailable) {
+    const provider = providerDisplayName(account);
+    return account.providerKind === "opencode-go"
+      ? `Não foi possível carregar o catálogo de ${provider}. Atualize os modelos em Configurações → Provedores.`
+      : `Os modelos de ${provider} estão indisponíveis. Revise a conexão do provedor.`;
+  }
   const model = compatibleModels(account, kind).find(model => model.id === choice.model);
   if (!model) return `O modelo ${choice.model || "configurado"} não está disponível para este item. Escolha outro modelo.`;
   if (choice.reasoning && !model.reasoningLevels.includes(choice.reasoning)) return "O nível de raciocínio configurado não está disponível neste modelo. Revise a seleção.";

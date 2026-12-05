@@ -15,7 +15,6 @@ import { FLOW_LABELS, ROLE_LABELS, ROLE_COLORS, type Workflow, type WorkflowAgen
 import type { ProviderAccount } from "@/core/provider-accounts";
 import { accountGroups } from "./workflow/workflow-models";
 import { modelProblem } from "@/core/provider-references";
-import { useModelProblemNotice } from "@/hooks/use-provider-references";
 import { Hint } from "@/components/ui/hint";
 
 type Role = WorkflowAgent["role"];
@@ -39,8 +38,6 @@ const GUIDANCE: Record<Role, string> = {
 };
 export function AgentSettings({ accounts, flowFilter }: { accounts: ProviderAccount[]; flowFilter?: Workflow }) {
   const models = useAgentModels();
-  const problems = Object.entries(models.data ?? {}).filter(([key]) => !flowFilter || key.startsWith(`${flowFilter}/`)).flatMap(([, choice]) => modelProblem(choice, accounts) ?? []);
-  useModelProblemNotice("Agentes Jarvis", problems.length ? [...new Set(problems)].join(" ") : null);
   const groups = accountGroups(accounts);
   if (models.error) return <div role="alert" className="space-y-3 text-xs"><p className="text-destructive">{models.error}</p><Button variant="outline" className="cursor-pointer" onClick={() => void models.refresh()}>Tentar novamente</Button></div>;
   if (!models.data) return <div role="status" aria-label="Carregando modelos dos agentes" className="settings-card-grid settings-card-grid-wide"><Skeleton className="h-24" /><Skeleton className="h-24" /><Skeleton className="h-24" /><Skeleton className="h-24" /></div>;

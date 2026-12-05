@@ -50,6 +50,7 @@ pub(crate) struct ComputerActivity {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ComputerSnapshot {
     pub mode: ComputerMode,
+    pub global_yolo: bool,
     pub capabilities: ComputerCapabilities,
     pub grants: Vec<ComputerGrant>,
     pub targets: Vec<TargetSummary>,
@@ -117,6 +118,7 @@ struct Conversation {
 #[derive(Clone)]
 pub(crate) struct ComputerState {
     yolo: Arc<AtomicBool>,
+    global_yolo: Arc<AtomicBool>,
     backend: Arc<dyn NativeBackend>,
     conversations: Arc<Mutex<HashMap<String, Conversation>>>,
     operations: Arc<AsyncMutex<()>>,
@@ -286,6 +288,7 @@ impl ComputerState {
     fn new(backend: Arc<dyn NativeBackend>) -> Self {
         Self {
             yolo: Arc::default(),
+            global_yolo: Arc::default(),
             backend,
             conversations: Arc::default(),
             operations: Arc::default(),
@@ -302,6 +305,10 @@ impl ComputerState {
         } else {
             ComputerMode::Manual
         }
+    }
+
+    pub(crate) fn set_global_yolo(&self, enabled: bool) -> bool {
+        self.global_yolo.swap(enabled, Ordering::SeqCst) != enabled
     }
 
     pub(crate) fn set_mode(&self, mode: ComputerMode) -> Result<(), AgentError> {
@@ -456,6 +463,7 @@ impl ComputerState {
         targets.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(ComputerSnapshot {
             mode: self.mode(),
+            global_yolo: self.global_yolo.load(Ordering::SeqCst),
             capabilities,
             grants,
             targets,

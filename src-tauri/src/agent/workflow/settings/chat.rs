@@ -170,6 +170,9 @@ pub(in crate::agent) fn hydrate_idle(
     if chat.active_turn_id.is_none() {
         if let Some(options) = options {
             state.with_connection(home, |db| {
+                if crate::bots::conversation_route(db, &chat.conversation_id)?.is_some() {
+                    return Ok(());
+                }
                 apply_saved(db, &chat.conversation_id, options)?;
                 capture(db, home, &chat.conversation_id, options)
             })?;
@@ -384,6 +387,9 @@ pub async fn get_chat_agent_models(
     tauri::async_runtime::spawn_blocking(move || {
         let (journal, _) = crate::library::agent_location(&state, &home, &conversation_id)?;
         state.with_connection(&home, |db| {
+            if crate::bots::conversation_route(db, &conversation_id)?.is_some() {
+                return Ok(ModelSettings::new());
+            }
             seed_history(db, &home, &conversation_id, &journal)?;
             read(db, &conversation_id)
         })
@@ -407,6 +413,14 @@ pub async fn set_chat_agent_model(
     let event_id = conversation_id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let (journal, _) = crate::library::agent_location(&state, &home, &conversation_id)?;
+        if state
+            .with_connection(&home, |db| {
+                crate::bots::conversation_route(db, &conversation_id)
+            })?
+            .is_some()
+        {
+            return Err(invalid("Altere o modelo e o raciocínio no perfil do bot."));
+        }
         validate_key(&home, &key)?;
         validate_choice(&state, &oauth, &home, &choice)?;
         state.with_connection(&home, |db| {

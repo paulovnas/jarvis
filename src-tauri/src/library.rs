@@ -134,6 +134,10 @@ impl LibraryError {
         self.code
     }
 
+    pub(crate) fn message(&self) -> &str {
+        self.message
+    }
+
     pub(crate) fn new(code: &'static str, message: &'static str) -> Self {
         Self { code, message }
     }
@@ -389,7 +393,7 @@ pub(crate) fn insert_workspace(
     Ok(result)
 }
 
-fn canonical_directory(path: &Path) -> Result<PathBuf, LibraryError> {
+pub(crate) fn canonical_directory(path: &Path) -> Result<PathBuf, LibraryError> {
     let path = fs::canonicalize(path).map_err(|_| {
         LibraryError::new(
             "project_directory",
@@ -740,25 +744,7 @@ fn insert_conversation(
         })();
         return result;
     }
-    let id = new_id()?;
-    tx.execute(
-        "INSERT INTO conversations (id, project_id, title, title_source) VALUES (?1, ?2, ?3, 'default')",
-        params![id, project_id, title],
-    )?;
-    let record = conversation(&tx, &id)?;
-    let path = session_path(home, project_id, &id, true)?;
-    persist_header(
-        &path,
-        &SessionHeader {
-            kind: "session".to_owned(),
-            version: 1,
-            id: id.clone(),
-            project_id: project_id.to_owned(),
-            cwd: project.path.clone(),
-            title: title.to_owned(),
-            created_at: record.created_at,
-        },
-    )?;
+    let (id, path) = write_conversation(&tx, home, &project, title, "default")?;
     let result = (|| {
         save_selection(&tx, &global::selection(&tx, &project, id)?)?;
         let snapshot = snapshot(&tx)?;
@@ -769,6 +755,49 @@ fn insert_conversation(
         let _ = fs::remove_file(path);
     }
     result
+}
+
+fn write_conversation(
+    tx: &Connection,
+    home: &Path,
+    project: &Project,
+    title: &str,
+    title_source: &str,
+) -> Result<(String, PathBuf), LibraryError> {
+    let id = new_id()?;
+    tx.execute(
+        "INSERT INTO conversations (id, project_id, title, title_source) VALUES (?1, ?2, ?3, ?4)",
+        params![id, project.id, title, title_source],
+    )?;
+    let record = conversation(tx, &id)?;
+    let path = session_path(home, &project.id, &id, true)?;
+    persist_header(
+        &path,
+        &SessionHeader {
+            kind: "session".into(),
+            version: 1,
+            id: id.clone(),
+            project_id: project.id.clone(),
+            cwd: project.path.clone(),
+            title: title.into(),
+            created_at: record.created_at,
+        },
+    )?;
+    Ok((id, path))
+}
+
+pub(crate) fn create_bot_conversation(
+    tx: &Connection,
+    home: &Path,
+    project_id: &str,
+) -> Result<(String, PathBuf), LibraryError> {
+    let project = if project_id == companion::GLOBAL_PROJECT_ID {
+        companion::ensure_global_project(tx, home)?
+    } else {
+        project_location(tx, project_id)?;
+        project(tx, project_id)?
+    };
+    write_conversation(tx, home, &project, "Nova conversa", "manual")
 }
 
 fn read_conversation(

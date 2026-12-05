@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderCog, FolderOpen, Save } from "lucide-react";
+import { FolderCog, FolderOpen, Save, Users } from "lucide-react";
 import { toast } from "sonner";
 import { AppearancePicker } from "@/components/settings/workflow/AppearancePicker";
 import { WorkflowIdentityIcon } from "@/components/agents/WorkflowIdentityIcon";
@@ -52,10 +52,14 @@ function validName(value: string) {
 export function ProjectIdentitySettings({
   project,
   updater,
+  onEditMembers,
 }: {
   project: Project;
   updater: ProjectUpdater;
+  onEditMembers?: () => void;
 }) {
+  const groupMode = onEditMembers !== undefined;
+  const scope = groupMode ? "grupo" : "projeto";
   const [draft, setDraft] = useState(() => draftOf(project));
   const [selecting, setSelecting] = useState(false);
 
@@ -74,7 +78,7 @@ export function ProjectIdentitySettings({
         directory: true,
         multiple: false,
         defaultPath: draft.path,
-        title: "Selecionar pasta do projeto",
+        title: `Selecionar pasta do ${scope}`,
       });
       if (typeof selected === "string") {
         setDraft((current) => ({ ...current, path: selected }));
@@ -98,8 +102,8 @@ export function ProjectIdentitySettings({
   };
 
   return (
-    <Card>
-      <CardHeader className="border-b border-border">
+    <Card size={groupMode ? "sm" : "default"}>
+      {!groupMode && <CardHeader className="border-b border-border">
         <div className="flex items-start gap-3">
           <span
             className="flex size-10 shrink-0 items-center justify-center rounded-md border bg-sidebar shadow-[inset_0_1px_0_rgb(255_255_255/0.04)]"
@@ -113,7 +117,7 @@ export function ProjectIdentitySettings({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <FolderCog className="size-4 text-muted-foreground" />
-              <CardTitle>Identidade do projeto</CardTitle>
+              <CardTitle>Identidade do {scope}</CardTitle>
             </div>
             <CardDescription className="mt-1 max-w-3xl leading-5">
               Ajuste o nome, a pasta vinculada e a aparência usada na barra
@@ -121,22 +125,22 @@ export function ProjectIdentitySettings({
             </CardDescription>
           </div>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-5 pt-5">
+      </CardHeader>}
+      <CardContent className={groupMode ? "space-y-4" : "space-y-5 pt-5"}>
         {updater.error && (
           <Alert variant="destructive">
             <FolderCog />
-            <AlertTitle>Não foi possível atualizar o projeto</AlertTitle>
+            <AlertTitle>Não foi possível atualizar o {scope}</AlertTitle>
             <AlertDescription>{updater.error}</AlertDescription>
           </Alert>
         )}
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
+        <div className={groupMode ? "min-w-0" : "grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]"}>
           <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="project-name">Nome</Label>
               <Input
                 id="project-name"
-                aria-label="Nome do projeto"
+                aria-label={`Nome do ${scope}`}
                 value={draft.name}
                 maxLength={120}
                 disabled={updater.pending}
@@ -148,16 +152,16 @@ export function ProjectIdentitySettings({
                   }));
                 }}
               />
-              <p className="text-[11px] text-muted-foreground">
+              {!groupMode && <p className="text-[11px] text-muted-foreground">
                 Este nome identifica o projeto na navegação e nas notificações.
-              </p>
+              </p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="project-directory">Pasta</Label>
               <div className="flex gap-2">
                 <Input
                   id="project-directory"
-                  aria-label="Pasta do projeto"
+                  aria-label={`Pasta do ${scope}`}
                   value={draft.path}
                   readOnly
                   className="min-w-0 flex-1 font-mono text-xs"
@@ -175,13 +179,13 @@ export function ProjectIdentitySettings({
                   {selecting ? "Selecionando…" : "Alterar"}
                 </Button>
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              {groupMode ? <p className="text-xs text-muted-foreground">Pasta de trabalho compartilhada pelos bots do grupo.</p> : <p className="text-[11px] text-muted-foreground">
                 O Jarvis passa a trabalhar na nova pasta e mantém o histórico
                 das conversas deste projeto.
-              </p>
+              </p>}
             </div>
           </div>
-          <AppearancePicker
+          {!groupMode && <AppearancePicker
             value={draft}
             icons={PROJECT_ICON_KEYS}
             disabled={updater.pending}
@@ -189,11 +193,13 @@ export function ProjectIdentitySettings({
               updater.clearError();
               setDraft((current) => ({ ...current, ...appearance }));
             }}
-          />
+          />}
         </div>
-        <div className="flex justify-end border-t border-border pt-4">
+        <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+          {onEditMembers && <Button type="button" variant="ghost" size="sm" onClick={onEditMembers} disabled={updater.pending} className="mr-auto cursor-pointer gap-2"><Users aria-hidden="true" />Participantes</Button>}
           <Button
             type="button"
+            size={groupMode ? "sm" : "default"}
             className="cursor-pointer gap-2"
             disabled={
               updater.pending ||
@@ -206,7 +212,7 @@ export function ProjectIdentitySettings({
             }}
           >
             <Save className="size-4" />
-            {updater.pending ? "Salvando…" : "Salvar projeto"}
+            {updater.pending ? "Salvando…" : `Salvar ${scope}`}
           </Button>
         </div>
       </CardContent>

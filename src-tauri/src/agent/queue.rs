@@ -10,6 +10,9 @@ pub(super) struct QueuedMessage {
     #[serde(default)]
     pub parts: Vec<skill_input::MessagePart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub(super) bot_speaker: Option<bot_runtime::Speaker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) auxiliary_for: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(type = "number", optional))]
@@ -34,7 +37,10 @@ fn validate_next_queued_executor(data: &SessionData) -> Result<(), AgentError> {
         .queue
         .iter()
         .find(|message| message.scheduled())
-        .is_some_and(|message| message.options.executor == crate::claude::Executor::Unavailable)
+        .is_some_and(|message| {
+            message.bot_speaker.is_none()
+                && message.options.executor == crate::claude::Executor::Unavailable
+        })
     {
         return Err(AgentError::new(
             "unsupported_executor",
@@ -45,18 +51,121 @@ fn validate_next_queued_executor(data: &SessionData) -> Result<(), AgentError> {
 }
 
 impl Session {
-    /// Live has its own durable queue; admission must never drain an unrelated recovered turn.
+    fn enqueue_bot_correction(
+        &self,
+        speaker: &bot_runtime::Speaker,
+        content: &str,
+        parts: &[skill_input::MessagePart],
+    ) -> Result<Option<QueuedMessage>, AgentError> {
+        let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
+        let Some(active) = data
+            .active
+            .as_ref()
+            .filter(|active| active.accepts_auxiliary())
+        else {
+            return Ok(None);
+        };
+        let last = data.turns.last().ok_or_else(AgentError::internal)?;
+        if last
+            .turn
+            .bot_speaker
+            .as_ref()
+            .is_none_or(|running| running.id != speaker.id)
+        {
+            return Ok(None);
+        }
+        if data.extras.queue.len() >= 20 {
+            return Err(AgentError::new(
+                "queue_full",
+                "A fila deste bot está cheia.",
+            ));
+        }
+        let message = QueuedMessage {
+            id: library::new_id()?,
+            content: content.to_owned(),
+            options: last.turn.options.clone(),
+            parts: parts.to_owned(),
+            bot_speaker: Some(speaker.clone()),
+            auxiliary_for: Some(active.id.clone()),
+            sent_at: Some(now()),
+            after_step: Some(last.turn.steps.len()),
+        };
+        let mut queue = data.extras.queue.clone();
+        queue.push(message.clone());
+        self.checkpoint(&mut data, "queue_checkpoint", &queue)?;
+        data.extras.queue = queue;
+        data.revision = next_revision();
+        Ok(Some(message))
+    }
+
+    pub(super) fn record_bot_correction(
+        &self,
+        run_id: &str,
+        worker: &Session,
+        speaker: &bot_runtime::Speaker,
+        content: &str,
+        parts: &[skill_input::MessagePart],
+    ) -> Result<bool, AgentError> {
+        let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
+        if data
+            .active
+            .as_ref()
+            .is_none_or(|active| active.id != run_id)
+        {
+            return Ok(false);
+        }
+        if data.storage_failed {
+            return Err(AgentError::storage());
+        }
+        let Some(mut turn) = data
+            .turns
+            .last()
+            .filter(|last| last.turn.id == run_id)
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        let Some(mut message) = worker.enqueue_bot_correction(speaker, content, parts)? else {
+            return Ok(false);
+        };
+        message.auxiliary_for = Some(turn.turn.id.clone());
+        message.after_step = Some(turn.turn.steps.len());
+        turn.wire.push(json!({
+            "role":"user","_jarvis_runtime":true,"_jarvis_bot_handoff":true,
+            "content":format!("The user redirected an active worker. This is a receipt for the coordinator, not a request for you to perform that work: {}",
+                json!({"to":message.bot_speaker,"correction":message.content}))
+        }));
+        turn.turn.auxiliary_messages.push(message);
+        self.persist_turn(&mut data, &turn)?;
+        *data.turns.last_mut().ok_or_else(AgentError::internal)? = turn;
+        data.revision = next_revision();
+        Ok(true)
+    }
+
+    #[cfg(test)]
     pub(super) fn submit_live_message(
         &self,
         content: String,
         options: TurnOptions,
         parts: Vec<skill_input::MessagePart>,
     ) -> Result<watch::Receiver<bool>, AgentError> {
+        self.submit_live_routed(content, options, parts, None)
+    }
+
+    /// Live has its own durable queue; admission must never drain an unrelated recovered turn.
+    pub(super) fn submit_live_routed(
+        &self,
+        content: String,
+        options: TurnOptions,
+        parts: Vec<skill_input::MessagePart>,
+        speaker: Option<bot_runtime::Speaker>,
+    ) -> Result<watch::Receiver<bool>, AgentError> {
         let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
         if self.journal_maintenance.load(Ordering::Acquire) {
             return Err(journal_maintenance::maintenance_error());
         }
-        let signal = self.reserve_locked(&mut data, content, options, None, parts)?;
+        let signal =
+            self.reserve_routed_locked(&mut data, content, options, None, parts, speaker)?;
         // The old interrupted turn remains in the journal; only explicit user retry can resume it.
         data.recovery = None;
         Ok(signal)
@@ -138,7 +247,25 @@ impl Session {
         options: TurnOptions,
         parts: Vec<skill_input::MessagePart>,
     ) -> Result<Option<watch::Receiver<bool>>, AgentError> {
-        self.submit_message_with_selection(content, options, parts, true)
+        self.submit_message_with_selection(content, options, parts, true, None, false)
+    }
+
+    pub(super) fn submit_bot_message(
+        &self,
+        content: String,
+        options: TurnOptions,
+        parts: Vec<skill_input::MessagePart>,
+        speaker: bot_runtime::Speaker,
+        correction: bool,
+    ) -> Result<Option<watch::Receiver<bool>>, AgentError> {
+        self.submit_message_with_selection(
+            content,
+            options,
+            parts,
+            false,
+            Some(speaker),
+            correction,
+        )
     }
 
     #[cfg(test)]
@@ -148,7 +275,7 @@ impl Session {
         options: TurnOptions,
         parts: Vec<skill_input::MessagePart>,
     ) -> Result<Option<watch::Receiver<bool>>, AgentError> {
-        self.submit_message_with_selection(content, options, parts, false)
+        self.submit_message_with_selection(content, options, parts, false, None, false)
     }
 
     fn submit_message_with_selection(
@@ -157,6 +284,8 @@ impl Session {
         options: TurnOptions,
         parts: Vec<skill_input::MessagePart>,
         inherit_active: bool,
+        bot_speaker: Option<bot_runtime::Speaker>,
+        correction: bool,
     ) -> Result<Option<watch::Receiver<bool>>, AgentError> {
         let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
         if self.journal_maintenance.load(Ordering::Acquire) {
@@ -176,7 +305,7 @@ impl Session {
         }
         if data.active.is_none() && data.recovery.is_none() && data.extras.queue.is_empty() {
             return self
-                .reserve_locked(&mut data, content, options, None, parts)
+                .reserve_routed_locked(&mut data, content, options, None, parts, bot_speaker)
                 .map(Some);
         }
         if data.extras.queue.len() >= 20 {
@@ -201,15 +330,34 @@ impl Session {
         }
         options.approval_mode = ApprovalMode::Yolo;
         options.executor.require_available()?;
+        let auxiliary_for = if correction {
+            data.active
+                .as_ref()
+                .filter(|active| active.accepts_auxiliary())
+                .filter(|_| {
+                    data.turns.last().is_some_and(|turn| {
+                        turn.turn.bot_speaker.as_ref().map(|speaker| &speaker.id)
+                            == bot_speaker.as_ref().map(|speaker| &speaker.id)
+                    })
+                })
+                .map(|active| active.id.clone())
+        } else {
+            None
+        };
+        let sent_at = auxiliary_for.as_ref().map(|_| now());
+        let after_step = auxiliary_for
+            .as_ref()
+            .and_then(|_| data.turns.last().map(|turn| turn.turn.steps.len()));
         let mut queue = data.extras.queue.clone();
         queue.push(QueuedMessage {
             id: library::new_id()?,
             content,
             options,
             parts,
-            auxiliary_for: None,
-            sent_at: None,
-            after_step: None,
+            bot_speaker,
+            auxiliary_for,
+            sent_at,
+            after_step,
         });
         self.checkpoint(&mut data, "queue_checkpoint", &queue)?;
         data.extras.queue = queue;
@@ -238,12 +386,13 @@ impl Session {
         else {
             return Ok(None);
         };
-        let signal = self.reserve_locked(
+        let signal = self.reserve_routed_locked(
             &mut data,
             message.content,
             message.options,
             Some(message.id),
             message.parts,
+            message.bot_speaker,
         )?;
         data.extras.queue.remove(index);
         Ok(Some(signal))
@@ -348,6 +497,16 @@ impl Session {
                     "A mensagem já começou a ser enviada ou foi retirada da fila.",
                 )
             })?;
+        if let Some(destination) = data.extras.queue[index].bot_speaker.as_ref() {
+            if data
+                .turns
+                .last()
+                .and_then(|stored| stored.turn.bot_speaker.as_ref())
+                .is_none_or(|active| active.id != destination.id)
+            {
+                return Ok(false);
+            }
+        }
         let mut queue = data.extras.queue.clone();
         queue[index].auxiliary_for = Some(turn_id);
         queue[index].sent_at = Some(now());
@@ -927,6 +1086,7 @@ mod tests {
                 content: "resume".into(),
                 options: tests_options(),
                 parts: vec![],
+                bot_speaker: None,
                 auxiliary_for: None,
                 sent_at: None,
                 after_step: None,

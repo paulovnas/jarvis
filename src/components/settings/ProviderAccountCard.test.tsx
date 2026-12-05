@@ -174,4 +174,26 @@ describe("ProviderAccountCard", () => {
     await user.click(screen.getByRole("button", { name: "Revisar nos Fluxos" }));
     expect(onReviewAgents).toHaveBeenCalledExactlyOnceWith("agents");
   });
+
+  it("só declara um modelo retirado depois de consultar o catálogo atual", async () => {
+    const user = userEvent.setup();
+    const props = { onDisconnect: vi.fn(), onEnabledChange: vi.fn() };
+    const modelRef = (itemKey: string, label: string, model: string) => ({
+      id: itemKey, itemKey, kind: "custom_agent", label, details: [],
+      choice: { account: account.alias, model, reasoning: null },
+    });
+    invokeMock.mockResolvedValue({ references: [
+      modelRef("agent:1", "Agente desativado", "test-model"),
+      modelRef("agent:2", "Agente de dados", "retired"),
+    ], bindings: [] });
+    const cached = { ...account, modelsStale: true, disabledModels: ["test-model"] };
+    const view = render(<ProviderAccountCard account={cached} {...props} />);
+    await user.click(screen.getByRole("button", { name: `Detalhes de ${account.alias}` }));
+    expect(await screen.findByText("Agente desativado")).toBeVisible();
+    expect(screen.queryByText("Agente de dados")).not.toBeInTheDocument();
+
+    view.rerender(<ProviderAccountCard account={{ ...cached, modelsStale: false }} {...props} />);
+    expect(screen.getByText("Agente de dados")).toBeVisible();
+    expect(screen.getByText(/retirado do catálogo/)).toBeVisible();
+  });
 });

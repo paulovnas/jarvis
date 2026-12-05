@@ -221,7 +221,8 @@ async fn start_question(
     };
     projection::start_tool(session, &tool).await.unwrap();
     let running = session.clone();
-    let task = tokio::spawn(async move { questions::execute(&running, &tool, signal, 30).await });
+    let task =
+        tokio::spawn(async move { questions::execute(&running, &tool, signal, 30, None).await });
     tokio::time::timeout(Duration::from_secs(2), async {
         while session.snapshot().unwrap().pending_question.is_none() {
             tokio::task::yield_now().await;

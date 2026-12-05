@@ -18,13 +18,11 @@ import { TerminalSettings } from "./TerminalSettings";
 import { BrowserSettings } from "./BrowserSettings";
 import { BackupSettings } from "./BackupSettings";
 import { WorkspaceSettings } from "./WorkspaceSettings";
-import { WorkflowSettings } from "./WorkflowSettings";
 import { skillsSnapshotSchema } from "@/core/skills";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   AlertTriangle,
   Anchor,
-  Users,
   Layers,
   BookOpen,
   ExternalLink,
@@ -75,7 +73,6 @@ const SETTINGS_SECTIONS = [
               { value: "browser", label: "Navegador", Icon: Globe, iconClassName: "bg-primary", description: "Navegação integrada ou controle do seu navegador pela extensão." },
               { value: "workspaces", label: "Espaços", Icon: Layers, iconClassName: "bg-onedark-cyan/55", description: "Projetos, conversas e armazenamento local." },
               { value: "tools", label: "Ferramentas", Icon: Plug, iconClassName: "bg-onedark-yellow/55", description: "Prepare e acompanhe as ferramentas do ambiente." },
-              { value: "agents", label: "Fluxos", Icon: Users, iconClassName: "bg-onedark-green/55", description: "Organize fluxos e agentes para o seu jeito de trabalhar." },
               { value: "providers", label: "Provedores", Icon: Sparkles, iconClassName: "bg-primary", description: "Contas, modelos e recursos de inteligência artificial." },
               { value: "skills", label: "Skills", Icon: BookOpen, iconClassName: "bg-onedark-purple/55", description: "Instruções especializadas disponíveis para os agentes." },
               { value: "mcps", label: "MCPs", Icon: Plug, iconClassName: "bg-onedark-cyan/55", description: "Conecte ferramentas e serviços aos seus agentes." },
@@ -176,9 +173,8 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
     section?.scrollIntoView({ block: "start" });
     section?.focus({ preventScroll: true });
   }, [activeTab, computerNavigation]);
-  const [workflowInitialTab, setWorkflowInitialTab] = useState<"flows" | "agents">("flows");
   const setActiveTab = (value: string) => {
-    if (value !== "general" && value !== "terminal" && value !== "browser" && value !== "tools" && value !== "providers" && value !== "agents" && value !== "skills" && value !== "mcps" && value !== "hooks" && value !== "plugins" && value !== "workspaces") return;
+    if (value !== "general" && value !== "terminal" && value !== "browser" && value !== "tools" && value !== "providers" && value !== "skills" && value !== "mcps" && value !== "hooks" && value !== "plugins" && value !== "workspaces") return;
     setTab(value);
   };
   const [mcpCount, setMcpCount] = useState<number | null>(null);
@@ -661,7 +657,6 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
                 refreshing={refreshingAlias === account.alias}
                 onModelEnabledChange={(alias, modelId, enabled) => { void handleModelEnabledChange(alias, modelId, enabled); }}
                 onRefreshModels={(alias) => { void handleRefreshModels(alias); }}
-                onReviewAgents={embeddedProviders ? undefined : tab => { setWorkflowInitialTab(tab); setActiveTab("agents"); }}
                 onEdit={setEditingCustom}
                 onReauthorize={handleReauthorize}
                 onUsageChange={(alias, showUsage, showThirdPartyUsage, showFiveHourUsage, showWeeklyUsage) => { void handleUsageChange(alias, showUsage, showThirdPartyUsage, showFiveHourUsage, showWeeklyUsage); }}
@@ -853,12 +848,11 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
                   <h2 className="text-lg font-semibold">{SETTINGS_SECTIONS.find(section => section.value === activeTab)?.label}</h2>
                 <p className="mt-1 text-xs text-muted-foreground">{SETTINGS_SECTIONS.find(section => section.value === activeTab)?.description}</p>
               </div>
-                <SettingsPage value="general">{activeTab === "general" && <div className="w-full space-y-6"><SystemSettings accounts={accounts} /><GlobalDirectorySettings /><ChatCleanupSettings /><BackupSettings accounts={accounts} onRestored={summary => { updateSkillCount(summary.skills); updateMcpCount(summary.mcps); }} /></div>}</SettingsPage>
+                <SettingsPage value="general">{activeTab === "general" && <div className="w-full space-y-6"><SystemSettings accounts={accounts} accountsReady={listState === "ready"} /><GlobalDirectorySettings /><ChatCleanupSettings /><BackupSettings accounts={accounts} onRestored={summary => { updateSkillCount(summary.skills); updateMcpCount(summary.mcps); }} /></div>}</SettingsPage>
                 <SettingsPage value="terminal">{activeTab === "terminal" && <TerminalSettings />}</SettingsPage>
                 <SettingsPage value="browser">{activeTab === "browser" && <BrowserSettings />}</SettingsPage>
                 <SettingsPage value="workspaces">{activeTab === "workspaces" && <WorkspaceSettings />}</SettingsPage>
                 <SettingsPage value="tools">{activeTab === "tools" && <div className="space-y-6"><ComputerUseSettings /><CoreSettings /></div>}</SettingsPage>
-                <SettingsPage value="agents">{activeTab === "agents" && <WorkflowSettings accounts={accounts} initialTab={workflowInitialTab} />}</SettingsPage>
                 <SettingsPage value="skills">{activeTab === "skills" && <SkillsSettings onCountChange={updateSkillCount} />}</SettingsPage>
                 <SettingsPage value="providers">{renderList()}</SettingsPage>
                 <SettingsPage value="mcps">{activeTab === "mcps" && <div className="w-full"><McpSettings onCountChange={updateMcpCount} /></div>}</SettingsPage>

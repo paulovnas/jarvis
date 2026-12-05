@@ -5,10 +5,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { WorkflowAgents } from "./WorkflowAgents";
 import { emptyChat, savedTurn } from "@/test/chat-fixtures";
 import { ROLE_COLORS, ROLE_LABELS, type WorkflowAgent } from "@/core/workflow";
+import { defaultAppearance, type BotItem } from "@/components/bots/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const agent: WorkflowAgent = { id:"worker1",parentId:"main",role:"builder",title:"Implementar busca",status:"running",createdAt:1,updatedAt:2,startedAt:1,durationMs:2_000,currentThought:"Conferindo o contrato atual",attempts:1,options:{account:"personal",model:"gpt-5.6-terra",reasoning:"high",mode:"build",workflow:"planned",approvalMode:"manual"},beadId:"task1",handoff:null,error:null,activeTurnId:"turn1",pendingApproval:null,pendingQuestion:null };
 beforeEach(() => { vi.mocked(invoke).mockReset(); });
+
+it("shows two bots in the same role as separate participants", () => {
+  const bot: BotItem = { id: "aurora", name: "Aurora", description: "", instructions: "", soul: "", memory: "", model: null, appearance: defaultAppearance, sectionId: null, conversationId: null, isDefault: false };
+  const second = { ...bot, id: "sol", name: "Sol" };
+  const agents = [{ ...agent, botId: bot.id, title: bot.name }, { ...agent, id: "worker2", botId: second.id, title: second.name }];
+  render(<WorkflowAgents conversationId="c1" bots={[bot, second]} workflow={{ data: { conversationId: "c1", revision: 1, flow: "standard", agents }, error: null, loading: false, retry: vi.fn() }} />);
+  expect(screen.getByRole("button", { name: "Abrir atividade de Aurora" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Abrir atividade de Sol" })).toBeVisible();
+});
+
 it("keeps distinct built-in role colors on waiting cards consistent with Settings", () => {
   const roles = (Object.keys(ROLE_COLORS) as WorkflowAgent["role"][]).filter(role => role !== "custom");
   const agents = roles.map(role => ({ ...agent, id: role, role, status: "waiting" as const }));

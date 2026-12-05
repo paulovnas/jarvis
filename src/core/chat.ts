@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { pendingQuestionSchema } from "./questions";
+import { pendingQuestionSchema, questionMessageSchema } from "./questions";
 import type { PendingQuestion } from "./questions";
 import { attachmentSchema } from "./attachments";
 import { pendingAuthoringSchema } from "./authoring";
@@ -57,7 +57,7 @@ export const turnOptionsSchema = z.object({
   workflow: z.enum(["standard", "designer", "video", "image_generator", "planned", "complete", "publication", "custom"]).nullable().optional(),
   customWorkflowId: z.string().nullable().optional(),
   customAgentId: z.string().nullable().optional(),
-  approvalMode: z.enum(["manual", "yolo"]),
+  approvalMode: z.enum(["manual", "yolo", "unattended"]),
   manualValidation: z.boolean().optional(),
   automaticPublication: z.object({ commit: z.boolean(), push: z.boolean(), pullRequest: z.boolean() }).optional(),
   modelSelection: modelChoiceSchema.transform(({ fallback, ...primary }) => ({ ...primary, ...(fallback ? { fallback } : {}) })).optional(),
@@ -137,15 +137,23 @@ export const agentStepSchema = z.object({
   usage: usageSchema.nullable(),
   generation: generationSchema.optional(),
 });
+const botSpeakerSchema = z.object({ id: z.string(), name: z.string() });
+export const botGroupMessageSchema = z.object({
+  id: z.string(), sender: botSpeakerSchema, recipient: botSpeakerSchema, content: z.string(),
+  createdAt: z.number().nonnegative(), afterStep: z.number().int().nonnegative().nullable(),
+  kind: z.enum(["assignment", "message", "reply", "question"]), assignmentId: z.string().optional(),
+  replyTo: z.string().optional(), question: questionMessageSchema.passthrough().optional(),
+});
 export const queuedMessageSchema = z.object({
   id: z.string(), content: z.string(), options: turnOptionsSchema,
-  parts: z.array(messagePartSchema).default([]), auxiliaryFor: z.string().nullable().optional(),
+  parts: z.array(messagePartSchema).default([]), botSpeaker: botSpeakerSchema.optional(), auxiliaryFor: z.string().nullable().optional(),
   sentAt: z.number().nonnegative().optional(), afterStep: z.number().int().nonnegative().nullable().optional(),
 });
 export const agentTurnSchema = z.object({
   id: z.string(), createdAt: z.number().nonnegative(), durationMs: z.number().nonnegative(),
   activeSince: z.number().nonnegative().nullable().optional(),
-  user: z.string(), options: turnOptionsSchema,
+  user: z.string(), botSpeaker: botSpeakerSchema.optional(), options: turnOptionsSchema,
+  botMessages: z.array(botGroupMessageSchema).optional(),
   parts: z.array(messagePartSchema).default([]),
   auxiliaryMessages: z.array(queuedMessageSchema).optional(),
   contextWindow: z.number().int().positive().nullable().default(null),

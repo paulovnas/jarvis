@@ -5,9 +5,8 @@ pub(crate) const GLOBAL_WORKSPACE_ID: &str = "00000000000000000000000000000001";
 pub(crate) const GLOBAL_PROJECT_ID: &str = "00000000000000000000000000000002";
 pub(crate) const GLOBAL_CONVERSATION_ID: &str = "00000000000000000000000000000003";
 
-pub(crate) fn ensure_global(connection: &mut Connection, home: &Path) -> Result<(), LibraryError> {
-    let root = global::directory(connection, home)?;
-    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+pub(super) fn ensure_global_project(tx: &Connection, home: &Path) -> Result<Project, LibraryError> {
+    let root = global::directory(tx, home)?;
     tx.execute(
         "INSERT OR IGNORE INTO workspaces(id,name) VALUES(?1,?2)",
         params![
@@ -19,7 +18,7 @@ pub(crate) fn ensure_global(connection: &mut Connection, home: &Path) -> Result<
         "INSERT OR IGNORE INTO projects(id,workspace_id,name,path,icon,color) VALUES(?1,?2,'Global',?3,'bot','cyan')",
         params![GLOBAL_PROJECT_ID, GLOBAL_WORKSPACE_ID, root.to_string_lossy()],
     )?;
-    let mut stored = project(&tx, GLOBAL_PROJECT_ID)?;
+    let mut stored = project(tx, GLOBAL_PROJECT_ID)?;
     if stored.name != "Global" {
         tx.execute(
             "UPDATE projects SET name='Global' WHERE id=?1",
@@ -40,6 +39,12 @@ pub(crate) fn ensure_global(connection: &mut Connection, home: &Path) -> Result<
         )?;
         stored.path = root.to_string_lossy().into_owned();
     }
+    Ok(stored)
+}
+
+pub(crate) fn ensure_global(connection: &mut Connection, home: &Path) -> Result<(), LibraryError> {
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let stored = ensure_global_project(&tx, home)?;
     let mut created_journal = None;
     let exists = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1)",
@@ -100,7 +105,8 @@ pub(crate) fn ensure_global(connection: &mut Connection, home: &Path) -> Result<
             _ => return Err(LibraryError::invalid_session()),
         }
     }
-    if tx.commit().is_err() {
+    let attached = crate::bots::bind_primary_conversation(&tx, GLOBAL_CONVERSATION_ID);
+    if attached.is_err() || tx.commit().is_err() {
         if let Some(path) = created_journal {
             let _ = fs::remove_file(path);
         }

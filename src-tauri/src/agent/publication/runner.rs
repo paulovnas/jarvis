@@ -85,6 +85,23 @@ pub(super) fn output(command: std::process::Command) -> Result<Output, AgentErro
     }
 }
 
+pub(super) fn pause(duration: Duration) -> Result<(), AgentError> {
+    let control = CONTROL.with(|slot| slot.borrow().clone());
+    if let Some(mut control) = control {
+        control.runtime.clone().block_on(async {
+            tokio::select! {
+                biased;
+                _ = crate::agent::cancelled(&mut control.signal) => Err(AgentError::cancelled()),
+                _ = cleanup_cancelled(&mut control.cleanup) => Err(AgentError::cancelled()),
+                _ = tokio::time::sleep(duration) => Ok(()),
+            }
+        })
+    } else {
+        std::thread::sleep(duration);
+        Ok(())
+    }
+}
+
 async fn run(command: std::process::Command, mut control: Control) -> Result<Output, AgentError> {
     if *control.signal.borrow()
         || control
@@ -265,6 +282,14 @@ mod tests {
         assert_eq!(task.join().unwrap().unwrap_err().code, "cancelled");
         assert!(other.join().unwrap().unwrap().status.success());
         assert!(!directory.path().join("orphan").exists());
+    }
+
+    #[test]
+    fn cancelled_delivery_leaves_the_poll_wait_immediately() {
+        let (cancel, signal) = watch::channel(false);
+        cancel.send(true).unwrap();
+        let result = scoped(signal, || pause(Duration::from_secs(30))).unwrap();
+        assert_eq!(result.unwrap_err().code, "cancelled");
     }
 
     #[test]

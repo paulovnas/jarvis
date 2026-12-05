@@ -288,13 +288,22 @@ pub(super) async fn execute(
             Ok(json!({"id":id,"cancellationRequested":true}).to_string())
         }
         "hub_complete" => {
-            complete(
-                exec,
-                serde_json::from_value(tool.args.clone())
-                    .map_err(|_| invalid("Handoff inválido."))?,
-                signal,
-            )
-            .await
+            let handoff = serde_json::from_value(tool.args.clone())
+                .map_err(|_| invalid("Handoff inválido."))?;
+            if exec.id != "main" && exec.hub.job(&exec.id)?.bot.is_some() {
+                let session = exec
+                    .hub
+                    .live
+                    .lock()
+                    .map_err(|_| AgentError::internal())?
+                    .get(&exec.id)
+                    .cloned()
+                    .ok_or_else(AgentError::cancelled)?;
+                if session.continue_for_auxiliary()? {
+                    return Err(invalid("Há orientação nova do usuário para este bot. Incorpore a correção antes de entregar o handoff."));
+                }
+            }
+            complete(exec, handoff, signal).await
         }
         "workflow_check" => {
             let _lock = tokio::select! { _ = cancelled(&mut signal) => return Err(AgentError::cancelled()), lock = exec.hub.check_lock.write() => lock };
@@ -447,6 +456,8 @@ fn prepare_spawn(exec: &Execution, input: Dispatch) -> Result<(Job, bool), Agent
             }
         }
         let job = Job {
+            bot: None,
+            bot_parent_scope: None,
             custom_agent: None,
             custom_step_id: None,
             phase: input.phase,
@@ -733,6 +744,15 @@ async fn complete(
     handoff: Handoff,
     signal: watch::Receiver<bool>,
 ) -> Result<String, AgentError> {
+    complete_with_visibility(exec, handoff, signal, true).await
+}
+
+pub(super) async fn complete_with_visibility(
+    exec: &Execution,
+    handoff: Handoff,
+    signal: watch::Receiver<bool>,
+    publish_reply: bool,
+) -> Result<String, AgentError> {
     if exec.id == "main" {
         return Err(invalid(
             "O agente principal entrega a resposta diretamente ao usuário.",
@@ -799,7 +819,17 @@ async fn complete(
             return Err(bead_changed_error(&checkpoint));
         }
     }
-    exec.hub.mutate(|state| {
+    let snapshot = exec.hub.mutate(|state| {
+        if let Some(recorded) = state.jobs.get(&exec.id).and_then(|job| job.handoff.as_ref()) {
+            return if recorded == &handoff {
+                Ok(None)
+            } else {
+                Err(invalid("Este agente já entregou seu handoff. Retome-o para solicitar uma nova etapa."))
+            };
+        }
+        if job.bot.is_some() && state.messages.iter().any(|message| message.to == exec.id) {
+            return Err(invalid("Há uma mensagem de grupo pendente para este bot. Leia o contexto atualizado antes de concluir."));
+        }
         if state
             .jobs
             .values()
@@ -809,13 +839,21 @@ async fn complete(
                 "Aguarde os agentes filhos antes de entregar o handoff.",
             ));
         }
+        let snapshot = if job.bot.is_some() && publish_reply {
+            bots::record_reply(&exec.hub, &job, &handoff)?
+        } else {
+            None
+        };
         state
             .jobs
             .get_mut(&exec.id)
             .ok_or_else(AgentError::internal)?
             .handoff = Some(handoff);
-        Ok(())
+        Ok(snapshot)
     })?;
+    if let Some(snapshot) = snapshot {
+        (exec.hub.root.emit)(snapshot);
+    }
     Ok("Handoff registrado; a conclusão será entregue ao responsável pelo runtime.".into())
 }
 
@@ -1274,7 +1312,9 @@ fn launch_inner(
                     &checkpoint,
                 )?;
             }
-            let flow = if task_job.role == Role::ImageGenerator {
+            let flow = if task_job.bot.is_some() {
+                Flow::Standard
+            } else if task_job.role == Role::ImageGenerator {
                 Flow::ImageGenerator
             } else if task_job.options.workflow == Some(Flow::Publication) {
                 Flow::Publication
@@ -1496,7 +1536,7 @@ fn settle_generation(
             .err()
             .filter(|error| matches!(error.code.as_str(), "interrupted" | "progress_paused"))
             .map(|_| RecoveryCheckpoint::new(vec![]));
-        let text = json!({"agent":job.id,"role":job.role,"status":job.status,"beadId":job.bead_id,"handoff":job.handoff,"error":job.error}).to_string();
+        let text = json!({"agent":job.id,"bot":job.bot,"role":job.role,"status":job.status,"beadId":job.bead_id,"handoff":job.handoff,"error":job.error}).to_string();
         let parent = job.parent_id.clone();
         let completed = job.status == Status::Completed;
         let run_id = job.run_id.clone();

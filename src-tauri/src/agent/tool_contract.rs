@@ -18,12 +18,14 @@ pub(super) enum ApprovalPolicy {
     AccordingToTurn,
     /// Also prompts in Plan mode; YOLO still preauthorizes execution.
     Always,
-    /// A human approves each input even in YOLO; reusable grants never apply.
+    /// Supervised operation requires each input to be approved; reusable grants do not apply.
     UserRequired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Handler {
+    Artifact,
+    Bot,
     Knowledge,
     Learning,
     Progress,
@@ -53,7 +55,11 @@ pub(super) enum Handler {
 
 impl Handler {
     fn native(name: &str) -> Self {
-        if name == "project_knowledge" {
+        if super::artifact_tool::handles(name) {
+            Self::Artifact
+        } else if super::bot_runtime::handles(name) {
+            Self::Bot
+        } else if name == "project_knowledge" {
             Self::Knowledge
         } else if name == super::learning::TOOL {
             Self::Learning
@@ -144,6 +150,9 @@ impl Capabilities {
         let read_only = matches!(
             name,
             "read"
+                | super::bot_runtime::GROUP_HISTORY
+                | super::artifact_tool::LIST
+                | super::artifact_tool::READ
                 | "project_knowledge"
                 | "search"
                 | "list"
@@ -209,6 +218,7 @@ impl Capabilities {
             approval,
             parallel_safe: effect == Effect::ReadOnly
                 && !name.starts_with("jarvito_")
+                && !super::artifact_tool::handles(name)
                 && !super::self_development::handles(name),
         }
     }

@@ -235,9 +235,11 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
     return () => { current = false; flights.forEach(controller => controller.abort()); window.clearInterval(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("focus", resume); window.removeEventListener("online", resume); window.removeEventListener("offline", offline); };
   }, [client, session, selection.conversationId]);
 
+  const selectedBundle = bundle?.chat.conversationId === selection.conversationId ? bundle : null;
+  const canLoadChatChoices = Boolean(selectedBundle && !selectedBundle.botManaged);
   useEffect(() => {
     const conversationId = selection.conversationId;
-    if (!session || !conversationId) return;
+    if (!session || !conversationId || !canLoadChatChoices) return;
     let current = true; let flight: AbortController | null = null;
     const refresh = async (force = false) => {
       if (!current || document.visibilityState === "hidden" || !navigator.onLine) return;
@@ -260,7 +262,7 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
     const timer = window.setInterval(resume, 15_000);
     window.addEventListener("focus", resume); window.addEventListener("online", resume); document.addEventListener("visibilitychange", resume);
     return () => { current = false; flight?.abort(); window.clearInterval(timer); window.removeEventListener("focus", resume); window.removeEventListener("online", resume); document.removeEventListener("visibilitychange", resume); };
-  }, [client, session, selection.conversationId]);
+  }, [client, session, selection.conversationId, canLoadChatChoices]);
 
   const loadUsage = useCallback(async (refresh = true) => {
     try { return await client.usage(refresh); }
@@ -286,7 +288,7 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
     return () => { if (frame !== null) window.cancelAnimationFrame(frame); viewport?.removeEventListener("resize", resize); window.removeEventListener("resize", resize); document.documentElement.style.removeProperty("--remote-height"); };
   }, []);
 
-  const selectedBundle = bundle?.chat.conversationId === selection.conversationId ? bundle : null;
+  const botManaged = selectedBundle?.botManaged === true;
   const selectedProject = library?.library.projects.find(project => project.id === selection.projectId);
   const selectedWorkspace = library?.library.workspaces.find(workspace => workspace.id === selection.workspaceId);
   const selectedConversation = library?.library.conversations.find(conversation => conversation.id === selection.conversationId);
@@ -303,7 +305,7 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
   const previousOptions = selectedBundle?.options ?? selectedBundle?.chat.latestOptions ?? selectedBundle?.chat.turns[selectedBundle.chat.turns.length - 1]?.options ?? null;
   const selectedFlow = active ? flowSelection(previousOptions ?? undefined) : flows[selection.conversationId ?? ""] ?? flowSelection(previousOptions ?? undefined);
   const selectedModel = currentChoices ? remoteModelChoice(currentChoices, selectedFlow, previousOptions) : null;
-  const modelProblem = choiceFailure ?? (currentChoices ? remoteModelProblem(currentChoices, selectedFlow, selectedModel) : null);
+  const modelProblem = botManaged ? null : choiceFailure ?? (currentChoices ? remoteModelProblem(currentChoices, selectedFlow, selectedModel) : null);
 
   useEffect(() => {
     const node = transcript.current;
@@ -421,12 +423,14 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
           <RemoteQueuedMessages conversationId={selectedBundle.chat.conversationId} messages={selectedBundle.chat.queuedMessages ?? []} running={active} compacting={!!selectedBundle.chat.compacting} busy={disabled} onAction={onAction} />
         </>}
       </div>
-      <footer hidden={focusedDecision} className="remote-footer shrink-0 border-t border-border bg-background px-3 pt-1"><RemoteComposer key={selection.conversationId} value={draft} working={active || !!selectedBundle?.chat.compacting} busy={disabled} sendDisabled={!currentChoices || !!modelProblem || !selectedModel} model={selectedModel?.model ?? "Escolher modelo"} activity={activity} selectors={currentChoices ? <>
+      <footer hidden={focusedDecision} className="remote-footer shrink-0 border-t border-border bg-background px-3 pt-1"><RemoteComposer key={selection.conversationId} value={draft} working={active || !!selectedBundle?.chat.compacting} busy={disabled} sendDisabled={!botManaged && (!currentChoices || !!modelProblem || !selectedModel)} model={botManaged ? selectedBundle?.options?.model || "Modelo do bot" : selectedModel?.model ?? "Escolher modelo"} activity={activity} selectors={botManaged ? undefined : currentChoices ? <>
         {active && <p className="micro-label px-2 text-muted-foreground">Próxima mensagem</p>}
         <RemoteChatSelectors catalog={currentChoices.catalog} modelGroups={currentChoices.models} flow={selectedFlow} choice={selectedModel} disabled={disabled || !!selectedBundle?.chat.compacting} flowDisabled={active} modelProblem={modelProblem} onFlowChange={flow => { const conversationId = selection.conversationId; if (conversationId && !active) setFlows(current => ({ ...current, [conversationId]: flow })); }} onModelChange={selectModel} />
       </> : <div role="status" aria-label="Carregando modelos e agentes"><Skeleton className="h-11 w-full" /></div>} selectionError={modelProblem} onChange={value => { const conversationId = selection.conversationId; if (conversationId) setDrafts(current => ({ ...current, [conversationId]: value })); }} onSubmit={() => {
         const conversationId = selection.conversationId; const content = draft.trim();
-        if (conversationId && content && currentChoices && selectedModel && !modelProblem) void onAction("message", { conversationId, content, options: remoteTurnOptions(selectedFlow, selectedModel, previousOptions) }).then(accepted => { if (accepted) setDrafts(current => current[conversationId] === draft ? { ...current, [conversationId]: "" } : current); });
+        if (!conversationId || !content || !botManaged && (!currentChoices || !selectedModel || modelProblem)) return;
+        const options = !botManaged && selectedModel ? remoteTurnOptions(selectedFlow, selectedModel, previousOptions) : undefined;
+        void onAction("message", { conversationId, content, ...(options ? { options } : {}) }).then(accepted => { if (accepted) setDrafts(current => current[conversationId] === draft ? { ...current, [conversationId]: "" } : current); });
       }} onCancel={selectedBundle?.chat.activeTurnId ? () => { void onAction("cancel", { conversationId: selection.conversationId, turnId: selectedBundle.chat.activeTurnId }); } : undefined} /></footer>
     </> : <div className="remote-scroll remote-library flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
       {!library ? <CardsSkeleton label="Carregando biblioteca" /> : <>

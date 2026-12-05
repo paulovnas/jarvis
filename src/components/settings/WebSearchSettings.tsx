@@ -10,7 +10,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { ProviderAccount } from "@/core/provider-accounts";
 import { webSearchConfigSchema } from "@/core/web-search";
 import { compatibleModels, modelProblem } from "@/core/provider-references";
-import { useModelProblemNotice } from "@/hooks/use-provider-references";
 import { museModels } from "@/core/executors";
 import { useMuseRuntime } from "@/hooks/use-muse-runtime";
 
@@ -48,7 +47,6 @@ export function WebSearchSettings({ accounts, kind = "web_search", onBusyChange 
   const modelValue = config.model ?? (imageGeneration ? imageModel.id : null);
   const museProblem = muse.error ?? (muse.data?.preferences?.enabled === false ? "Ative o Muse Code em Configurações → Provedores." : !muse.data?.installed ? "Instale o Muse Code em Configurações → Provedores." : !muse.data.authenticated ? "Conecte sua assinatura Muse Code em Configurações → Provedores." : muse.data.error ?? (!museCatalog.some(model => model.id === config.model) ? "O modelo de busca do Muse Code está indisponível. Selecione outro modelo." : null));
   const problem = loading || error || config.inheritChat ? null : museSelected ? muse.loading ? null : museProblem : config.accountAlias ? modelProblem({ account: config.accountAlias, model: modelValue ?? "", reasoning: null }, accounts, kind) : null;
-  useModelProblemNotice(title, problem);
   const accountItems = [...(imageGeneration ? [] : [{ value: INHERIT, label: "Herdar do chat" }]), { value: OFF, label: "Desligado" }, ...(kind === "web_search" ? [{ value: MUSE, label: "Muse Code" }] : []), ...compatible.map(account => ({ value: account.alias, label: providerDisplayName(account) })), ...(unavailable ? [{ value: config.accountAlias!, label: `${config.accountAlias} · Indisponível` }] : [])];
   const modelItems = models.map(model => ({ value: model.id, label: model.name }));
   if (config.model && !models.some(model => model.id === config.model)) modelItems.push({ value: config.model, label: `${config.model} · Indisponível` });

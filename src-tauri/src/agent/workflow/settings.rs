@@ -95,16 +95,26 @@ pub(crate) fn validate_choice(
 ) -> Result<(), AgentError> {
     choice.validate_shape()?;
     for selection in std::iter::once(choice).chain(choice.fallback.as_deref()) {
-        selection.executor.require_available()?;
-        if selection.executor == crate::claude::Executor::Claude {
-            crate::claude::validate_available_model(home, &selection.model)
-                .map_err(|message| AgentError::new("claude_provider", &message))?;
-        } else if selection.executor == crate::claude::Executor::Muse {
-            crate::muse::validate_available_model(home, &selection.model)
-                .map_err(|message| AgentError::new("muse_provider", &message))?;
-        } else {
-            oauth.validate_model_choice(state, home, selection)?;
-        }
+        validate_target(state, oauth, home, selection)?;
+    }
+    Ok(())
+}
+
+pub(in crate::agent) fn validate_target(
+    state: &AppState,
+    oauth: &OpenAiCodexState,
+    home: &Path,
+    selection: &ModelChoice,
+) -> Result<(), AgentError> {
+    selection.executor.require_available()?;
+    if selection.executor == crate::claude::Executor::Claude {
+        crate::claude::validate_available_model(home, &selection.model)
+            .map_err(|message| AgentError::new("claude_provider", &message))?;
+    } else if selection.executor == crate::claude::Executor::Muse {
+        crate::muse::validate_available_model(home, &selection.model)
+            .map_err(|message| AgentError::new("muse_provider", &message))?;
+    } else {
+        oauth.validate_model_choice(state, home, selection)?;
     }
     Ok(())
 }

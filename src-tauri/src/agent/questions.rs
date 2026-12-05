@@ -1,4 +1,9 @@
-use super::{cancelled, next_revision, AgentError, AgentState, ChatSnapshot, Session, ToolCall};
+use super::{
+    bot_runtime::{GroupMessage, GroupMessageKind, Speaker},
+    cancelled, next_revision,
+    workflow::Execution,
+    AgentError, AgentState, ChatSnapshot, Session, ToolCall,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -208,10 +213,26 @@ pub(super) async fn execute(
     tool: &ToolCall,
     mut signal: watch::Receiver<bool>,
     timeout_seconds: u16,
+    execution: Option<&Execution>,
 ) -> Result<String, AgentError> {
     let request = parse_request(&tool.args)?;
     if *signal.borrow() {
         return Err(AgentError::cancelled());
+    }
+    let (enabled, speaker, question_turn) = {
+        let data = session.data.lock().map_err(|_| AgentError::internal())?;
+        let turn = &data.turns.last().ok_or_else(AgentError::internal)?.turn;
+        (
+            !turn.options.unattended() || turn.bot_speaker.is_some(),
+            turn.bot_speaker.clone(),
+            turn.id.clone(),
+        )
+    };
+    if !enabled {
+        return Ok(json!({
+            "status":"unattended",
+            "guidance":"Continue with a documented assumption if the decision is reversible. If required access or information is missing, finish independent work and report the exact blocker. No user response was collected."
+        }).to_string());
     }
     let mut automatic = recommended_response(&request);
     let (reply, mut received) = oneshot::channel();
@@ -225,6 +246,44 @@ pub(super) async fn execute(
     let deadline_at = automatic
         .as_ref()
         .map(|_| now.saturating_add(u64::from(timeout_seconds) * 1_000));
+    let owner = execution.map_or(session, |run| run.root().as_ref());
+    let assignment = execution.and_then(Execution::bot_assignment_id);
+    let public_question = speaker
+        .map(|speaker| {
+            let root_turn = owner
+                .data
+                .lock()
+                .map_err(|_| AgentError::internal())?
+                .active
+                .as_ref()
+                .map(|active| active.id.clone())
+                .ok_or_else(AgentError::cancelled)?;
+            let id = format!("question:{question_turn}:{}", tool.id);
+            let mut message = GroupMessage::new(
+                id.clone(),
+                speaker,
+                Speaker {
+                    id: "human".into(),
+                    name: "Você".into(),
+                },
+                request
+                    .questions
+                    .iter()
+                    .map(|question| question.question.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                GroupMessageKind::Question,
+            );
+            message.assignment_id = assignment.map(str::to_owned);
+            message.question = Some(json!({
+                "turnId": question_turn, "toolId": tool.id, "questions": request.questions,
+            }));
+            if let Some(snapshot) = owner.record_group_message(&root_turn, message)? {
+                (owner.emit)(snapshot);
+            }
+            Ok::<_, AgentError>((root_turn, id))
+        })
+        .transpose()?;
     let mut turn_id = String::new();
     session
         .update_async(|data| {
@@ -248,16 +307,16 @@ pub(super) async fn execute(
     let _human_wait = session.measure(super::telemetry::Phase::HumanWait);
     let timeout = tokio::time::sleep(std::time::Duration::from_secs(u64::from(timeout_seconds)));
     tokio::pin!(timeout);
-    loop {
+    let result = loop {
         tokio::select! {
             biased;
             _ = cancelled(&mut signal) => {
                 if claimed.load(Ordering::Acquire) {
                     let _ = (&mut received).await;
                 }
-                return Err(AgentError::cancelled());
+                break Err(AgentError::cancelled());
             },
-            result = &mut received => return result.map_err(|_| AgentError::cancelled()),
+            result = &mut received => break result.map_err(|_| AgentError::cancelled()),
             _ = &mut timeout, if automatic.is_some() => {
                 let response = automatic.take().ok_or_else(AgentError::internal)?;
                 // Check interaction under the same lock that commits an answer. A
@@ -268,7 +327,34 @@ pub(super) async fn execute(
                 }
             },
         }
+    };
+    if let Some((root_turn, id)) = public_question {
+        let response = result
+            .as_ref()
+            .ok()
+            .and_then(|output| serde_json::from_str::<Response>(output).ok());
+        owner
+            .update_async(|data| {
+                let publication = data
+                    .turns
+                    .last_mut()
+                    .filter(|turn| turn.turn.id == root_turn)
+                    .and_then(|turn| {
+                        turn.turn
+                            .bot_messages
+                            .iter_mut()
+                            .find(|message| message.id == id)
+                    })
+                    .and_then(|message| message.question.as_mut());
+                if let Some(question) = publication {
+                    question["response"] = json!(response);
+                    question["closed"] = Value::Bool(true);
+                    question["resolvedAt"] = json!(super::now());
+                }
+            })
+            .await?;
     }
+    result
 }
 #[tauri::command]
 pub fn pause_agent_question(

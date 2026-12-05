@@ -30,7 +30,7 @@ struct Request {
 }
 
 pub(super) fn definition() -> Value {
-    json!({"type":"function","name":"jarvis_propose_project_instructions","description":"Propose creating or updating only Jarvis's section in the current project's root AGENTS.md. First read jarvis_catalog view=project_instructions and use its exact revision. Inspect project conventions and real validation commands; draft short grounded Markdown rather than copying generic rules. Supply only the section content, without managed markers. All user text, other managed sections and nested/global files remain untouched. Always waits for explicit native approval, including YOLO. Stale file changes are rejected; re-read instead of repeating an uncertain save. Read jarvis-authoring for guidance.","parameters":{
+    json!({"type":"function","name":"jarvis_propose_project_instructions","description":"Propose creating or updating only Jarvis's section in the current project's root AGENTS.md. First read jarvis_catalog view=project_instructions and use its exact revision. Inspect project conventions and real validation commands; draft short grounded Markdown rather than copying generic rules. Supply only the section content, without managed markers. All user text, other managed sections and nested/global files remain untouched. Supervised mode presents native review. Stale file changes are rejected; re-read instead of repeating an uncertain save. Read jarvis-authoring for guidance.","parameters":{
         "type":"object","additionalProperties":false,"required":["revision","summary","content"],
         "properties":{
             "revision":{"type":"string","minLength":1,"maxLength":64,"description":"Exact SHA256 revision or missing returned by view=project_instructions."},
@@ -121,7 +121,7 @@ pub(super) fn catalog(root: &Path) -> Result<Value, AgentError> {
         "path":PATH,"exists":content.is_some(),"revision":revision(content.as_deref()),
         "content":content,"editableContent":editable,"requiresNativeApproval":true,
         "authoringTool":"jarvis_propose_project_instructions",
-        "rules":["Only Jarvis's own section may change; preserve all other text.","Inspect project conventions and confirmed validation commands before drafting.","Nested and global instruction files are outside this proposal.","Explicit native approval is required, including YOLO."]
+        "rules":["Only Jarvis's own section may change; preserve all other text.","Inspect project conventions and confirmed validation commands before drafting.","Nested and global instruction files are outside this proposal.","Supervised mode requires native approval."]
     }))
 }
 

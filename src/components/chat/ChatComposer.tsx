@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Globe, Paperclip, Plus, Send, Sparkles, Square } from "lucide-react";
+import { ArrowUp, AtSign, Globe, Paperclip, Plus, Send, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/TextInput";
@@ -27,7 +27,6 @@ import { flowOptions, flowSelection, type FlowSelection } from "@/core/workflow-
 import { chatAgentModelKey } from "@/core/chat-models";
 import { rootRole } from "@/core/workflow";
 import { resolveChatModel, type ModelBinding } from "@/core/provider-references";
-import { useModelProblemNotice } from "@/hooks/use-provider-references";
 import { libraryError } from "@/core/library";
 import { mergeDrafts, type ChatDraft, type ChatSnapshot, type MessagePart, type QueuedMessage, type TurnOptions } from "@/core/chat";
 import { readComposerHistory } from "@/core/composer-history";
@@ -38,14 +37,20 @@ import { QueuedMessagesPanel } from "./QueuedMessagesPanel";
 import { ChatBehaviorSettings } from "./ChatBehaviorSettings";
 import { Hint } from "@/components/ui/hint";
 import type { ModelCatalogRefresh } from "@/core/provider-accounts";
-import { defaultReasoning } from "@/core/reasoning";
+import { defaultReasoning, reasoningLabel } from "@/core/reasoning";
+import { previewBotRecipient, type BotConversation } from "@/core/bots";
+import { BotAvatar } from "@/components/bots/BotAvatar";
 
 const SkillInput = lazy(() => import("./SkillInput").then(module => ({ default: module.SkillInput })));
+const unsetBotModel: ExecutionChoice = { account: "", model: "", reasoning: null };
+
+export type BotModelControl = { saving: boolean; onSave: (model: ModelChoice | null) => Promise<boolean> };
 
 interface ChatComposerProps {
   projectless?: boolean;
   companion?: boolean;
   computerControl?: ReactNode;
+  terminalControl?: ReactNode;
   draftInsertion?: { id: string; text: string };
   onOpenBrowser?: () => void;
   browserBusy?: boolean;
@@ -75,12 +80,16 @@ interface ChatComposerProps {
   onReorderQueued?: (ids: string[]) => Promise<boolean>;
   onResumeQueue?: () => Promise<void>;
   workflowSnapshot?: WorkflowSnapshot | null;
+  botConversation?: BotConversation;
+  botModelControl?: BotModelControl;
+  onEditBot?: (botId: string) => void;
 }
 
 export function ChatComposer({
   projectless = false,
   companion = false,
   computerControl,
+  terminalControl,
   draftInsertion,
   onOpenBrowser,
   browserBusy = false,
@@ -110,6 +119,9 @@ export function ChatComposer({
   onReorderQueued,
   onResumeQueue,
   workflowSnapshot,
+  botConversation,
+  botModelControl,
+  onEditBot,
 }: ChatComposerProps) {
   const [draft, updateDraft] = useState<ChatDraft>(() => draftKey ? drafts?.get(draftKey) ?? { content: "" } : { content: "" });
   const [localDrafts] = useState(() => new Map<string, ChatDraft>());
@@ -186,7 +198,7 @@ export function ChatComposer({
   const sendLock = useRef(false);
   const [selection, setSelection] = useState<ModelSelection | null>(executionSelection(initialOptions));
   const [localChoices, setLocalChoices] = useState<Record<string, ModelChoice>>({});
-  const catalog = useWorkflowCatalog();
+  const catalog = useWorkflowCatalog(!botConversation);
   const [manualBindings, setManualBindings] = useState<ModelBinding[] | null>(null);
   const [choosingModel, setChoosingModel] = useState(false);
   const choosingModelLock = useRef(false);
@@ -194,7 +206,7 @@ export function ChatComposer({
   const [manualValidation, setManualValidation] = useState(initialOptions?.manualValidation ?? false);
   const [automaticPublication, setAutomaticPublication] = useState<NonNullable<TurnOptions["automaticPublication"]> | null>(initialOptions?.automaticPublication ?? null);
   const [pendingWorkflow, setPendingWorkflow] = useState<FlowSelection | null>(null);
-  const selectedFlow = flowOptions(workflow);
+  const selectedFlow = flowOptions(botConversation ? "standard" : workflow);
   const modelKey = chatAgentModelKey(workflow);
   const manualValidationAvailable = selectedFlow.workflow === "planned"
     || selectedFlow.workflow === "complete"
@@ -216,9 +228,11 @@ export function ChatComposer({
     const submitted = draftRef.current;
     const trimmed = submitted.content.trim() || (submitted.parts?.some(part => part.type === "attachment") ? "Analise os anexos." : "");
     if (modelError) { toast.error("Revise o modelo antes de enviar", { description: modelError }); return false; }
-    if (!trimmed || disabled || !selectionReady || customUnavailable || compacting || refinement.pending() || importing.current || chatModels?.saving || choosingModelLock.current || sendLock.current || !currentModelDef) return false;
-    const choice = executionChoice({ executor: executorOf(effectiveSelection), model: currentModelDef.value, reasoning, ...(effectiveSelection?.serviceTier === "priority" ? { serviceTier: "priority" } : {}) });
-    if (choice.executor === "jarvis" && !choice.account) return false;
+    if (!trimmed || disabled || !selectionReady || customUnavailable || compacting || refinement.pending() || importing.current || chatModels?.saving || botModelControl?.saving || choosingModelLock.current || sendLock.current || (!botConversation && !currentModelDef)) return false;
+    const choice = botConversation
+      ? botSelection ? executionChoice(botSelection) : unsetBotModel
+      : executionChoice({ executor: executorOf(effectiveSelection), model: currentModelDef?.value ?? "", reasoning, ...(effectiveSelection?.serviceTier === "priority" ? { serviceTier: "priority" } : {}) });
+    if (!botConversation && choice.executor === "jarvis" && !choice.account) return false;
     sendLock.current = true;
     setSending(true);
     let cleared = false;
@@ -231,10 +245,10 @@ export function ChatComposer({
     };
     try {
       setDraft({ content: "" }); cleared = true;
-      const options: TurnOptions = running && initialOptions ? { ...initialOptions, approvalMode: "yolo" } : { ...choice, mode: "build", ...selectedFlow, approvalMode: "yolo" };
-      if (manualValidationAvailable && manualValidation && !githubSelected) options.manualValidation = true;
+      const options: TurnOptions = !botConversation && running && initialOptions ? { ...initialOptions, approvalMode: "yolo" } : { ...choice, mode: "build", ...selectedFlow, approvalMode: "yolo" };
+      if (!botConversation && manualValidationAvailable && manualValidation && !githubSelected) options.manualValidation = true;
       else delete options.manualValidation;
-      if (automaticPublication && !githubSelected) options.automaticPublication = automaticPublication;
+      if (!botConversation && automaticPublication && !githubSelected) options.automaticPublication = automaticPublication;
       else delete options.automaticPublication;
       const accepted = submitted.parts?.length ? await onSendMessage(trimmed, options, submitted.parts) : await onSendMessage(trimmed, options);
       if (!accepted) restoreSubmitted();
@@ -254,10 +268,12 @@ export function ChatComposer({
   const profile = selectedProfile ?? (!nativeModels.length && executorOf(defaultProfile) !== "jarvis" ? defaultProfile : undefined);
   const savedChoice = chatModels?.data?.[modelKey] ?? localChoices[modelKey];
   const historicalChoice = flowSelection(initialOptions) === workflow ? executionSelection(initialOptions) : null;
+  const recipient = botConversation ? previewBotRecipient(botConversation, text) : undefined;
+  const botSelection = executionSelection(recipient?.model);
   const baseSelection = executionSelection(savedChoice) ?? historicalChoice ?? executionSelection(selectedCustomAgent?.model) ?? executionSelection(profile) ?? selection;
-  const boundChoice = !chatModels?.data?.[modelKey] && baseSelection && manualBindings !== modelBindings ? resolveChatModel(modelBindings, draftKey, executionChoice(baseSelection), modelKey) : null;
-  const effectiveSelection = running && initialOptions ? executionSelection(initialOptions) : executionSelection(boundChoice) ?? baseSelection;
-  const configuredAgents = selectedFlow.customAgentId
+  const boundChoice = !botConversation && !chatModels?.data?.[modelKey] && baseSelection && manualBindings !== modelBindings ? resolveChatModel(modelBindings, draftKey, executionChoice(baseSelection), modelKey) : null;
+  const effectiveSelection = botConversation ? botSelection : running && initialOptions ? executionSelection(initialOptions) : executionSelection(boundChoice) ?? baseSelection;
+  const configuredAgents = botConversation ? [] : selectedFlow.customAgentId
     ? savedChoice ? [{ name: selectedAgent?.name ?? "Chat", choice: savedChoice }] : selectedCustomAgent?.model ? [{ name: selectedCustomAgent.name, choice: selectedCustomAgent.model }] : selectedBuiltinAgent && profile ? [{ name: selectedBuiltinAgent.name, choice: profile }] : []
     : selectedFlow.workflow === "custom"
       ? [...(savedChoice ? [{ name: customFlow?.name ?? "Chat", choice: savedChoice }] : []), ...(catalog.data?.agents.flatMap(agent => agent.model && customFlow?.steps.some(step => step.agentId === agent.id) ? [{ name: agent.name, choice: agent.model }] : []) ?? [])]
@@ -270,10 +286,10 @@ export function ChatComposer({
   const museRuntimeModels = museModels(muse.data);
   const modelsFor = (choice: ModelSelection | null): ModelOptionDef[] => executorOf(choice) === "claude" ? runtimeModels : executorOf(choice) === "muse" ? museRuntimeModels : executorOf(choice) === "unavailable" ? [] : nativeModels;
   const availableModels = modelsFor(effectiveSelection);
-  const selectionReady = (!chatModels || chatModels.data !== null && !chatModels.error) && (executorOf(effectiveSelection) !== "jarvis" || modelsReady) && (!claudeRequired || Boolean(claude.data) && !claude.loading) && (!museRequired || Boolean(muse.data) && !muse.loading);
+  const selectionReady = Boolean(botConversation) || (!chatModels || chatModels.data !== null && !chatModels.error) && (executorOf(effectiveSelection) !== "jarvis" || modelsReady) && (!claudeRequired || Boolean(claude.data) && !claude.loading) && (!museRequired || Boolean(muse.data) && !muse.loading);
   const currentModelDef =
     availableModels.find((availableModel) => availableModel.value === effectiveSelection?.model) ??
-    (effectiveSelection ? undefined : availableModels[0]);
+    (effectiveSelection || botConversation ? undefined : availableModels[0]);
   const invalidSelection = (choice: ModelSelection) => {
     if (executorOf(choice) === "claude" && !claude.data) return false;
     if (executorOf(choice) === "muse" && !muse.data) return false;
@@ -287,25 +303,27 @@ export function ChatComposer({
   const removedExecutor = executorOf(effectiveSelection) === "unavailable" || configuredAgents.some(agent => executorOf(agent.choice) === "unavailable" || executorOf(agent.choice.fallback) === "unavailable");
   const selectedGroup = modelGroups.find(group => group.models.some(item => item.value === effectiveSelection?.model));
   const fastProblem = selectionReady && effectiveSelection?.serviceTier === "priority" && fastModeUnavailable(selectedGroup?.providerKind, currentModelDef, effectiveSelection.executor, selectedGroup?.modelsStale) ? "Fast não está disponível neste provedor ou modelo. Selecione Normal ou outro modelo." : null;
-  const modelError = chatModels?.error ?? (removedExecutor ? "Este executor foi removido. Escolha um provedor e modelo disponíveis para continuar." : null) ?? claudeProblem ?? museProblem ?? fastProblem ?? (!selectionReady ? null : invalidAgent
+  const modelError = botConversation ? null : chatModels?.error ?? (removedExecutor ? "Este executor foi removido. Escolha um provedor e modelo disponíveis para continuar." : null) ?? claudeProblem ?? museProblem ?? fastProblem ?? (!selectionReady ? null : invalidAgent
     ? `O agente ${invalidAgent} usa um modelo indisponível. Selecione um modelo válido para este chat.`
     : effectiveSelection && invalidSelection(effectiveSelection) ? `O modelo ${effectiveSelection.model} está indisponível. Revise o provedor e o modelo deste chat.` : null);
-  useModelProblemNotice("Chat", modelError, `chat:${draftKey ?? "new"}`);
-  const reasoning =
+  const reasoning = botConversation ? botSelection?.reasoning ?? null :
     currentModelDef?.value === effectiveSelection?.model &&
     effectiveSelection?.reasoning &&
     currentModelDef?.reasoningLevels.includes(effectiveSelection.reasoning)
       ? effectiveSelection.reasoning
       : currentModelDef ? defaultReasoning(currentModelDef) : null;
   const effectiveExecutor = executorOf(effectiveSelection);
-  const effectiveModel = currentModelDef?.value;
+  const effectiveModel = botConversation ? botSelection?.model : currentModelDef?.value;
   const effectiveTier = effectiveSelection?.serviceTier;
-  const choiceReady = selectionReady && !modelError && !customUnavailable && !chatModels?.saving && !choosingModel && !compacting;
+  const botModelLabel = [currentModelDef?.label ?? recipient?.model?.model ?? "Padrão do Jarvis", reasoning && reasoningLabel(reasoning)].filter(Boolean).join(" · ");
+  const choiceReady = selectionReady && !modelError && !customUnavailable && !chatModels?.saving && !botModelControl?.saving && !choosingModel && !compacting;
+  const usesBotModel = Boolean(botConversation);
   useEffect(() => {
-    if (!choiceReady || !effectiveModel) { onExecutionChoiceChange?.(null); return; }
+    if (!choiceReady) { onExecutionChoiceChange?.(null); return; }
+    if (!effectiveModel) { onExecutionChoiceChange?.(usesBotModel ? unsetBotModel : null); return; }
     const choice = executionChoice({ executor: effectiveExecutor, model: effectiveModel, reasoning, ...(effectiveTier === "priority" ? { serviceTier: "priority" } : {}) });
     onExecutionChoiceChange?.(choice.executor === "jarvis" && !choice.account ? null : choice);
-  }, [choiceReady, effectiveExecutor, effectiveModel, effectiveTier, reasoning, onExecutionChoiceChange]);
+  }, [choiceReady, effectiveExecutor, effectiveModel, effectiveTier, reasoning, onExecutionChoiceChange, usesBotModel]);
   const chooseModel = (next: ModelSelection) => {
     const choice = selectModelChoice(savedChoice ?? selectedCustomAgent?.model ?? profile, executionChoice(next), "primary");
     if (choice.fallback && invalidSelection(executionSelection(choice.fallback)!)) choice.fallback = null;
@@ -394,20 +412,39 @@ export function ChatComposer({
 
           {/* Canto inferior direito: seletor de modo/agente, seletor de modelo e botão redondo de envio */}
           {computerControl}
+          {botConversation && botConversation.members.length > 1 && <DropdownMenu>
+            <Hint content="Mencionar bot"><DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Mencionar bot" className="cursor-pointer" disabled={disabled || compacting} />}><AtSign /></DropdownMenuTrigger></Hint>
+            <DropdownMenuContent side="top" align="start">{botConversation.members.map(bot => <DropdownMenuItem key={bot.id} className="cursor-pointer" onClick={() => {
+              const current = draftRef.current;
+              const duplicate = botConversation.members.some(member => member.id !== bot.id && member.name.toLowerCase() === bot.name.toLowerCase());
+              const mention = bot.name.includes('"') || duplicate ? `@${bot.id}` : `@"${bot.name}"`;
+              setDraft(mergeDrafts(current, { content: `${mention} ` }));
+              requestAnimationFrame(() => input.current?.focus());
+            }}><BotAvatar appearance={bot.appearance} />{bot.name}</DropdownMenuItem>)}</DropdownMenuContent>
+          </DropdownMenu>}
+          {terminalControl}
           <div className="composer-options flex flex-1 items-center gap-0.5">
-            <ChatBehaviorSettings projectless={projectless} manualAvailable={!projectless && manualValidationAvailable} manualValidation={manualValidation} onManualChange={setManualValidation} publication={githubSelected || projectless ? null : automaticPublication} onPublicationChange={setAutomaticPublication} disabled={running || sending || compacting} githubSelected={githubSelected} />
-            <FlowPicker projectless={projectless} customFlows={catalog.data?.flows} customAgents={catalog.data?.agents} builtinAgents={catalog.data?.builtinAgents} value={workflow} onChange={chooseWorkflow} disabled={running || sending || compacting || companion} />
+            {!botConversation && <><ChatBehaviorSettings projectless={projectless} manualAvailable={!projectless && manualValidationAvailable} manualValidation={manualValidation} onManualChange={setManualValidation} publication={githubSelected || projectless ? null : automaticPublication} onPublicationChange={setAutomaticPublication} disabled={running || sending || compacting} githubSelected={githubSelected} />
+              <FlowPicker projectless={projectless} customFlows={catalog.data?.flows} customAgents={catalog.data?.agents} builtinAgents={catalog.data?.builtinAgents} value={workflow} onChange={chooseWorkflow} disabled={running || sending || compacting || companion} /></>}
 
-            <ExecutorModelPicker modelGroups={modelGroups} selection={currentModelDef && !modelError ? { executor: executorOf(effectiveSelection), model: currentModelDef.value, reasoning, ...(effectiveSelection?.serviceTier === "priority" ? { serviceTier: "priority" as const } : {}) } : effectiveSelection} onSelect={chooseModel} disabled={running || sending || compacting || choosingModel || chatModels?.saving} invalid={Boolean(modelError)} showProviderIdentity allowFastMode onRefresh={onRefreshModels ? () => setRefreshDialogOpen(true) : undefined} refreshing={refreshingModels} />
+            {recipient && botModelControl ? <ExecutorModelPicker modelGroups={modelGroups} selection={botSelection} ariaLabel="Selecionar modelo do bot"
+              disabled={disabled || botModelControl.saving} showProviderIdentity allowModelDefault allowFastMode
+              clearLabel="Padrão do Jarvis" onClear={() => void botModelControl.onSave(null)}
+              onSelect={next => void botModelControl.onSave(selectModelChoice(recipient.model, executionChoice(next), "primary"))}
+              onRefresh={onRefreshModels ? () => setRefreshDialogOpen(true) : undefined} refreshing={refreshingModels}
+            /> : recipient ? onEditBot
+              ? <Hint content={`Editar modelo e raciocínio de ${recipient.name}`}><Button type="button" variant="ghost" size="sm" aria-label={`Editar modelo e raciocínio de ${recipient.name}`} className="h-7 max-w-48 min-w-0 cursor-pointer px-2 font-mono text-[10px] text-muted-foreground" onClick={() => onEditBot(recipient.id)}><span className="truncate">{botModelLabel}</span></Button></Hint>
+              : <span className="max-w-48 truncate px-2 font-mono text-[10px] text-muted-foreground">{botModelLabel}</span>
+              : <ExecutorModelPicker modelGroups={modelGroups} selection={currentModelDef && !modelError ? { executor: executorOf(effectiveSelection), model: currentModelDef.value, reasoning, ...(effectiveSelection?.serviceTier === "priority" ? { serviceTier: "priority" as const } : {}) } : effectiveSelection} onSelect={chooseModel} disabled={running || sending || compacting || choosingModel || chatModels?.saving} invalid={Boolean(modelError)} showProviderIdentity allowFastMode onRefresh={onRefreshModels ? () => setRefreshDialogOpen(true) : undefined} refreshing={refreshingModels} />}
 
             {/* Botão redondo com seta pra cima no canto inferior direito */}
             {running && !compacting && <Hint content="Interromper execução"><Button type="button" size="icon" variant="secondary" className="size-7.5 cursor-pointer rounded-full" aria-label="Interromper execução" onClick={() => { void onStop?.(); }}><Square className="size-3.5 text-onedark-red/80" /></Button></Hint>}
-            <Hint content={running ? "Agendar mensagem" : "Enviar mensagem"}><Button
+            <Hint content={running && !botConversation ? "Agendar mensagem" : "Enviar mensagem"}><Button
               type="button"
               size="icon"
               onClick={() => { void handleSend(); }}
-              disabled={(!text.trim() && !attachments.length) || disabled || !selectionReady || Boolean(modelError) || customUnavailable || compacting || refining || choosingModel || sending || uploading || !currentModelDef}
-              aria-label={running ? "Agendar mensagem" : "Enviar mensagem"}
+              disabled={(!text.trim() && !attachments.length) || disabled || !selectionReady || Boolean(modelError) || customUnavailable || compacting || refining || choosingModel || botModelControl?.saving || sending || uploading || (!botConversation && !currentModelDef)}
+              aria-label={running && !botConversation ? "Agendar mensagem" : "Enviar mensagem"}
               className={`size-7.5 cursor-pointer rounded-full transition-all ${
                 text.trim() || attachments.length
                   ? "bg-primary text-primary-foreground hover:bg-primary/90 active:scale-95"

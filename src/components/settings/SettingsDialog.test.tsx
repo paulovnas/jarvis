@@ -164,7 +164,7 @@ describe("SettingsDialog provider accounts", () => {
     await user.keyboard("{ArrowUp}{Enter}");
     expect(general).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Geral", level: 2 })).toBeVisible();
-    expect(within(navigation).getAllByRole("tab")).toHaveLength(11);
+    expect(within(navigation).getAllByRole("tab")).toHaveLength(10);
   });
 
   it("resets a native hook draft on reopening", async () => {
@@ -457,7 +457,7 @@ describe("SettingsDialog provider accounts", () => {
     expect(skills).toHaveAttribute("aria-selected", "true");
     expect(providers).not.toHaveAttribute("data-active");
     expect(navigation).toBeVisible();
-    expect(screen.getAllByRole("tab")).toHaveLength(11);
+    expect(screen.getAllByRole("tab")).toHaveLength(10);
     await user.click(screen.getByRole("tab", { name: "Geral" }));
     expect(screen.queryByRole("region", { name: "Core" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Ferramentas" }));
@@ -557,7 +557,7 @@ describe("SettingsDialog provider accounts", () => {
     const user = userEvent.setup();
     render(<SettingsDialog open onOpenChange={vi.fn()} />);
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map(tab => tab.textContent?.replace(/\\d/g, ""))).toEqual(["Geral", "Terminal", "Navegador", "Espaços", "Ferramentas", "Fluxos", "Provedores", "Skills", "MCPs", "Hooks", "Plugins"]);
+    expect(tabs.map(tab => tab.textContent?.replace(/\\d/g, ""))).toEqual(["Geral", "Terminal", "Navegador", "Espaços", "Ferramentas", "Provedores", "Skills", "MCPs", "Hooks", "Plugins"]);
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
     expect(within(screen.getByRole("tabpanel", { name: "Geral" })).queryByRole("heading", { name: "Core" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Ferramentas" }));

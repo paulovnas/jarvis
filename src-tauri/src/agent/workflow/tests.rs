@@ -1,6 +1,418 @@
 use super::*;
 
 #[test]
+fn bot_peer_message_reaches_the_addressed_durable_inbox() {
+    let (_fixture, hub) = hub();
+    let member = |id: &str| crate::bots::BotProfile {
+        id: id.into(),
+        name: id.into(),
+        ..Default::default()
+    };
+    let members = [member("admin"), member("sender"), member("peer")];
+    let public = (&members[0]).into();
+    let mut sender = job(&hub, Role::Builder, ".");
+    sender.bot = Some((&members[1]).into());
+    sender.status = Status::Running;
+    let mut peer = job(&hub, Role::Builder, ".");
+    peer.bot = Some((&members[2]).into());
+    let (worker, _signal) = storage::worker(&hub, &peer, None).unwrap();
+    hub.mutate(|state| {
+        state.jobs.insert(sender.id.clone(), sender.clone());
+        state.jobs.insert(peer.id.clone(), peer.clone());
+        bots::enqueue_message(
+            state,
+            &members,
+            &public,
+            &sender.id,
+            "peer",
+            "Verified result 42",
+        )
+    })
+    .unwrap();
+    assert_eq!(hub.job(&peer.id).unwrap().status, Status::Queued);
+    let saved = storage::load(&hub.directory, &hub.root.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.jobs.len(), 2);
+    assert!(hub.drain("main").unwrap().is_empty());
+    assert_eq!(saved.jobs[&peer.id].status, Status::Interrupted);
+    assert_eq!(saved.messages[0].to, peer.id);
+    let exec = Execution {
+        hub: hub.clone(),
+        id: peer.id.clone(),
+        role: Role::Builder,
+        flow: Flow::Standard,
+        scope: vec![".".into()],
+    };
+    exec.deliver(&worker).unwrap();
+    assert!(hub.drain(&peer.id).unwrap().is_empty());
+    let private = worker.data.lock().unwrap();
+    let wire = &private.turns.last().unwrap().wire;
+    assert!(wire.iter().any(|item| {
+        item["_jarvis_runtime"] == true
+            && item["_jarvis_bot_handoff"] == true
+            && item["content"]
+                .as_str()
+                .unwrap()
+                .contains("Verified result 42")
+    }));
+    drop(private);
+    hub.mutate(|state| {
+        bots::enqueue_message(
+            state,
+            &members,
+            &public,
+            &sender.id,
+            "admin",
+            "Internal correction",
+        )
+    })
+    .unwrap();
+    assert_eq!(hub.drain("main").unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn bot_handoff_posts_its_own_reply_after_the_addressed_assignment() {
+    use bot_runtime::{GroupMessage, GroupMessageKind, Speaker};
+    let (_fixture, hub) = hub();
+    let admin = Speaker {
+        id: "jarvito".into(),
+        name: "Jarvito".into(),
+    };
+    let member = Speaker {
+        id: "builder".into(),
+        name: "Construtor".into(),
+    };
+    let turn_id = hub.root.snapshot().unwrap().active_turn_id.unwrap();
+    let mut worker = job(&hub, Role::Builder, ".");
+    worker.run_id.clone_from(&turn_id);
+    worker.bot = Some(member.clone());
+    let mut assignment = GroupMessage::new(
+        worker.id.clone(),
+        admin.clone(),
+        member.clone(),
+        "Responda apenas OK.".into(),
+        GroupMessageKind::Assignment,
+    );
+    assignment.assignment_id = Some(worker.id.clone());
+    let sent = hub
+        .root
+        .record_group_message(&turn_id, assignment.clone())
+        .unwrap()
+        .unwrap();
+    assert_eq!(sent.turns[0].bot_messages, [assignment.clone()]);
+    let (worker_session, signal) = storage::worker(&hub, &worker, None).unwrap();
+    hub.live
+        .lock()
+        .unwrap()
+        .insert(worker.id.clone(), worker_session);
+    hub.mutate(|state| {
+        state.run_id.clone_from(&turn_id);
+        state.jobs.insert(worker.id.clone(), worker.clone());
+        Ok(())
+    })
+    .unwrap();
+    let exec = Execution {
+        hub: hub.clone(),
+        id: worker.id.clone(),
+        role: Role::Builder,
+        flow: Flow::Standard,
+        scope: vec![".".into()],
+    };
+    let mut catalog = vec![questions::definition()];
+    exec.filter(&mut catalog);
+    assert!(catalog.iter().any(|tool| tool["name"] == "ask_user"));
+    let complete = ToolCall {
+        id: "complete".into(),
+        name: "hub_complete".into(),
+        status: "running".into(),
+        args: json!({"verdict":"completed","summary":"OK","outcomes":["Respondi OK"],"evidence":[],"validation":[],"limitations":[],"taskIds":[]}),
+        output: String::new(),
+        duration_ms: 0,
+    };
+    dispatch::execute(&exec, &complete, signal.clone())
+        .await
+        .unwrap();
+    dispatch::execute(&exec, &complete, signal).await.unwrap();
+    let live = hub.root.snapshot().unwrap();
+    let messages = &live.turns[0].bot_messages;
+    assert!(live.revision > sent.revision);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].sender, member);
+    assert_eq!(messages[1].recipient, admin);
+    assert_eq!(messages[1].content, "OK");
+    assert_eq!(
+        messages[1].reply_to.as_deref(),
+        Some(assignment.id.as_str())
+    );
+    assert_eq!(
+        messages[1].assignment_id.as_deref(),
+        Some(worker.id.as_str())
+    );
+    let (saved, _) = super::super::journal::read_only(&hub.root.journal).unwrap();
+    assert_eq!(saved[0].turn.bot_messages, *messages);
+}
+
+#[tokio::test]
+async fn jarvito_direct_chat_keeps_personal_artifacts_and_questions_in_global_yolo() {
+    let (fixture, mut hub) = hub();
+    let id = library::companion::GLOBAL_CONVERSATION_ID;
+    let root = Arc::get_mut(&mut Arc::get_mut(&mut hub).unwrap().root).unwrap();
+    root.id = id.into();
+    root.project = library::companion::GLOBAL_PROJECT_ID.into();
+    hub.env.state.with_connection(&fixture.root, |db| {
+        library::companion::ensure_global(db, &fixture.root)?;
+        db.execute_batch(include_str!("../../bots/schema.sql"))?;
+        db.execute("INSERT INTO bot_migration(id,phase) VALUES(1,'completed')", [])?;
+        db.execute(
+            "INSERT INTO bots(id,name,description,instructions,shape,color,eyes,conversation_id) VALUES ('jarvito','Jarvito','','','round','cyan','round',?1)",
+            [id],
+        )?;
+        Ok::<_, library::LibraryError>(())
+    }).unwrap();
+    hub.root
+        .update(true, |data| {
+            let turn = &mut data.turns.last_mut().unwrap().turn;
+            turn.bot_speaker = Some(bot_runtime::Speaker {
+                id: "jarvito".into(),
+                name: "Jarvito".into(),
+            });
+            turn.options.approval_mode = ApprovalMode::Unattended;
+        })
+        .unwrap();
+    assert!(hub.root.global_companion());
+    let exec = Execution {
+        hub: hub.clone(),
+        id: "main".into(),
+        role: Role::Builder,
+        flow: Flow::Standard,
+        scope: vec![".".into()],
+    };
+    let context = bot_runtime::Context::load(&hub.root, &hub.env.state, &fixture.root, Some(&exec))
+        .unwrap()
+        .unwrap();
+    let mut definitions = super::super::companion_chat::tools();
+    definitions.extend([
+        questions::definition(),
+        super::super::tools::definitions(Mode::Build)
+            .into_iter()
+            .find(|tool| tool["name"] == "bash")
+            .unwrap(),
+    ]);
+    definitions.extend(artifact_tool::personal_definitions());
+    exec.filter(&mut definitions);
+    context.filter(&mut definitions);
+    hub.root.snapshot().unwrap().turns[0]
+        .options
+        .filter_interactive_tools(&mut definitions, true);
+    for name in [
+        "ask_user",
+        "artifact_list",
+        "artifact_read",
+        "artifact_publish",
+        "artifact_open",
+    ] {
+        assert!(
+            definitions.iter().any(|tool| tool["name"] == name),
+            "{name}"
+        );
+    }
+    assert!(!definitions.iter().any(|tool| tool["name"] == "bash"));
+    let publish = definitions
+        .iter()
+        .find(|tool| tool["name"] == "artifact_publish")
+        .unwrap();
+    assert!(publish["parameters"]["properties"]["path"].is_null());
+    let publish = ToolCall {
+        id: "publish-personal".into(),
+        name: "artifact_publish".into(),
+        args: json!({"title":"Resumo", "filename":"resumo.md", "content":"Resumo do chat pessoal.", "open":false}),
+        status: "running".into(),
+        output: String::new(),
+        duration_ms: 0,
+    };
+    assert!(exec.preflight(&publish).is_none());
+    let receipt = artifact_tool::execute(
+        &hub.root,
+        &hub.root,
+        Some(&exec),
+        &hub.env.state,
+        &fixture.root,
+        &publish,
+    )
+    .await
+    .unwrap();
+    let result: Value = serde_json::from_str(&receipt).unwrap();
+    assert_eq!(result["artifact"]["filename"], "resumo.md");
+    assert!(result["artifact"]["id"].as_str().is_some());
+}
+
+#[test]
+fn retained_worker_transcript_matches_its_parent_without_the_current_manifest_job() {
+    let (_fixture, hub) = hub();
+    let archived = job(&hub, Role::Builder, ".");
+    let _worker = storage::worker(&hub, &archived, None).unwrap();
+    assert!(!hub.manifest.lock().unwrap().jobs.contains_key(&archived.id));
+    let path = storage::transcript_path(&hub.directory, &hub.root.id, &archived.id).unwrap();
+    assert_eq!(path, hub.directory.join(format!("{}.jsonl", archived.id)));
+    assert!(storage::transcript_path(&hub.directory, &"f".repeat(32), &archived.id).is_err());
+    #[cfg(unix)]
+    {
+        let alias_id = "f".repeat(32);
+        let alias = hub.directory.join(format!("{alias_id}.jsonl"));
+        std::os::unix::fs::symlink(path, alias).unwrap();
+        assert!(storage::transcript_path(&hub.directory, &hub.root.id, &alias_id).is_err());
+    }
+}
+
+#[test]
+fn bot_messages_reject_self_nonmembers_and_inactive_or_historical_jobs() {
+    let (_fixture, hub) = hub();
+    let member = |id: &str| crate::bots::BotProfile {
+        id: id.into(),
+        name: id.into(),
+        ..Default::default()
+    };
+    let members = [
+        member("admin"),
+        member("sender"),
+        member("idle"),
+        member("old"),
+    ];
+    let public = (&members[0]).into();
+    let mut sender = job(&hub, Role::Builder, ".");
+    sender.bot = Some((&members[1]).into());
+    sender.status = Status::Running;
+    let mut idle = job(&hub, Role::Builder, ".");
+    idle.bot = Some((&members[2]).into());
+    idle.status = Status::Completed;
+    let mut old = job(&hub, Role::Builder, ".");
+    old.bot = Some((&members[3]).into());
+    old.status = Status::Running;
+    old.run_id = "previous".into();
+    let mut state = hub.manifest.lock().unwrap();
+    for job in [&sender, &idle, &old] {
+        state.jobs.insert(job.id.clone(), job.clone());
+    }
+    for target in ["sender", "idle", "old", "other-group"] {
+        assert!(bots::enqueue_message(
+            &mut state, &members, &public, &sender.id, target, "private"
+        )
+        .is_err());
+    }
+    assert!(
+        bots::enqueue_message(&mut state, &members, &public, &old.id, "admin", "private").is_err()
+    );
+    assert!(state.messages.is_empty());
+}
+
+#[tokio::test]
+async fn a_group_correction_reaches_the_active_native_worker_and_stays_out_of_root_authority() {
+    let (_fixture, hub) = hub();
+    let target = bot_runtime::Speaker {
+        id: "specialist".into(),
+        name: "Especialista".into(),
+    };
+    let mut worker_job = job(&hub, Role::Builder, ".");
+    worker_job.bot = Some(target.clone());
+    worker_job.status = Status::Running;
+    worker_job.prompt = "Inspect the test fixture.".into();
+    worker_job.options.workflow = Some(Flow::Standard);
+    worker_job.run_id = hub.root.snapshot().unwrap().active_turn_id.unwrap();
+    let (worker, _signal) = storage::worker(&hub, &worker_job, None).unwrap();
+    {
+        let mut manifest = hub.manifest.lock().unwrap();
+        manifest.run_id.clone_from(&worker_job.run_id);
+        manifest
+            .jobs
+            .insert(worker_job.id.clone(), worker_job.clone());
+    }
+    hub.live
+        .lock()
+        .unwrap()
+        .insert(worker_job.id.clone(), worker.clone());
+    let registry = Registry::default();
+    registry
+        .0
+        .lock()
+        .unwrap()
+        .insert(hub.root.id.clone(), hub.clone());
+
+    assert!(steer_active_bot(
+        &registry,
+        &hub.root,
+        &target,
+        "@Especialista observe o cenário B",
+        &[]
+    )
+    .unwrap());
+    queue::inject_pending_auxiliary(&worker, &hub.env.home)
+        .await
+        .unwrap();
+    let worker_data = worker.data.lock().unwrap();
+    let turn = worker_data.turns.last().unwrap();
+    assert_eq!(turn.turn.bot_speaker.as_ref().unwrap().id, target.id);
+    assert!(turn
+        .wire
+        .iter()
+        .any(|item| item["_jarvis_worker_dispatch"] == true && item["_jarvis_runtime"] == true));
+    assert!(turn
+        .wire
+        .iter()
+        .any(|item| item["_jarvis_auxiliary"] == true
+            && item["content"].as_str().unwrap().contains("cenário B")));
+    let root_data = hub.root.data.lock().unwrap();
+    let turn = root_data.turns.last().unwrap();
+    assert!(turn.wire.iter().any(|item| item["_jarvis_runtime"] == true
+        && item["content"].as_str().unwrap().contains("cenário B")));
+    assert_eq!(turn.turn.auxiliary_messages.len(), 1);
+}
+
+#[test]
+fn reopening_a_group_turn_preserves_confirmed_handoffs_and_marks_uncertain_workers_interrupted() {
+    let (_fixture, hub) = hub();
+    let speaker = bot_runtime::Speaker {
+        id: "specialist".into(),
+        name: "Especialista".into(),
+    };
+    let mut interrupted = job(&hub, Role::Builder, ".");
+    interrupted.bot = Some(speaker.clone());
+    interrupted.status = Status::Running;
+    let mut completed = job(&hub, Role::Builder, ".");
+    completed.bot = Some(speaker);
+    completed.status = Status::Running;
+    completed.handoff = Some(Handoff {
+        verdict: Verdict::Completed,
+        summary: "Verified existing output".into(),
+        outcomes: vec![],
+        evidence: vec![],
+        validation: vec![],
+        limitations: vec![],
+        task_ids: vec![],
+    });
+    hub.mutate(|manifest| {
+        manifest
+            .jobs
+            .insert(interrupted.id.clone(), interrupted.clone());
+        manifest
+            .jobs
+            .insert(completed.id.clone(), completed.clone());
+        Ok(())
+    })
+    .unwrap();
+    let mut manifest = storage::load(&hub.directory, &hub.root.id)
+        .unwrap()
+        .unwrap();
+    bots::reopen(&mut manifest, "run");
+    assert_eq!(manifest.jobs[&interrupted.id].status, Status::Interrupted);
+    assert_eq!(manifest.jobs[&completed.id].status, Status::Completed);
+    assert!(manifest.jobs[&completed.id].error.is_none());
+    assert_eq!(manifest.messages.len(), 2);
+    bots::reopen(&mut manifest, "run");
+    assert_eq!(manifest.messages.len(), 2);
+}
+
+#[test]
 fn retired_video_stays_readable_without_exposing_execution() {
     let flow = serde_json::from_value::<Flow>(json!("video")).unwrap();
     assert!(flow.require_available().is_err());
@@ -888,6 +1300,8 @@ pub(super) fn hub() -> (Fixture, Arc<Hub>) {
     let directory = fixture.root.join("workflow");
     std::fs::create_dir(&directory).unwrap();
     let manifest = Manifest {
+        bot_message_count: 0,
+        posted_bot_messages: vec![],
         worker_interruptions: BTreeMap::new(),
         custom_cursor: None,
         custom_definition: None,
@@ -939,6 +1353,8 @@ pub(super) fn hub() -> (Fixture, Arc<Hub>) {
 }
 pub(super) fn job(hub: &Hub, role: Role, scope: &str) -> Job {
     Job {
+        bot: None,
+        bot_parent_scope: None,
         custom_agent: None,
         custom_step_id: None,
         phase: Phase::Implementation,
@@ -1773,6 +2189,108 @@ async fn planner_reports_waiting_until_a_child_finishes_then_resumes_running() {
         .unwrap()
         .unwrap();
     assert_eq!(hub.manifest.lock().unwrap().root_status, Status::Running);
+}
+
+#[tokio::test]
+async fn coordinator_can_use_one_bot_reply_while_another_keeps_working() {
+    let (_fixture, hub) = hub();
+    let mut builder = job(&hub, Role::Builder, ".");
+    let mut reviewer = job(&hub, Role::Reviewer, ".");
+    for (job, id, name) in [
+        (&mut builder, "builder", "Construtor"),
+        (&mut reviewer, "reviewer", "Revisor"),
+    ] {
+        job.status = Status::Running;
+        job.bot = Some(bot_runtime::Speaker {
+            id: id.into(),
+            name: name.into(),
+        });
+    }
+    hub.mutate(|state| {
+        state.jobs.insert(builder.id.clone(), builder.clone());
+        state.jobs.insert(reviewer.id.clone(), reviewer.clone());
+        Ok(())
+    })
+    .unwrap();
+    let exec = Execution {
+        hub: hub.clone(),
+        id: "main".into(),
+        role: Role::Builder,
+        flow: Flow::Standard,
+        scope: vec![".".into()],
+    };
+    let signal = hub.root_signal.clone();
+    let waiting = tokio::spawn(async move { exec.wait_for_bots(signal).await });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while hub.manifest.lock().unwrap().root_status != Status::Waiting {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    hub.mutate(|state| {
+        state.jobs.get_mut(&builder.id).unwrap().status = Status::Completed;
+        state.messages.push(Message {
+            from: builder.id.clone(),
+            to: "main".into(),
+            text: "PONG".into(),
+        });
+        Ok(())
+    })
+    .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(2), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let output: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(output["internalHandoffs"][0]["text"], "PONG");
+    assert_eq!(
+        output["pendingBots"],
+        json!([{"id":"reviewer","name":"Revisor"}])
+    );
+    assert_eq!(hub.manifest.lock().unwrap().root_status, Status::Running);
+    assert_eq!(hub.job(&reviewer.id).unwrap().status, Status::Running);
+}
+
+#[tokio::test]
+async fn a_worker_can_complete_by_reaction_without_posting_a_duplicate_reply() {
+    let (_fixture, hub) = hub();
+    let mut worker = job(&hub, Role::Builder, ".");
+    worker.status = Status::Running;
+    worker.bot = Some(bot_runtime::Speaker {
+        id: "builder".into(),
+        name: "Construtor".into(),
+    });
+    hub.mutate(|state| {
+        state.jobs.insert(worker.id.clone(), worker.clone());
+        Ok(())
+    })
+    .unwrap();
+    let exec = Execution {
+        hub: hub.clone(),
+        id: worker.id.clone(),
+        role: Role::Builder,
+        flow: Flow::Custom,
+        scope: vec![".".into()],
+    };
+    exec.finish_with_bot_reaction("👍", hub.root_signal.clone())
+        .await
+        .unwrap();
+    assert!(exec.has_handoff().unwrap());
+    assert_eq!(
+        hub.job(&worker.id).unwrap().handoff.unwrap().summary,
+        "Reagiu com 👍"
+    );
+    assert!(hub
+        .root
+        .data
+        .lock()
+        .unwrap()
+        .turns
+        .iter()
+        .all(|turn| turn.turn.bot_messages.is_empty()));
 }
 
 #[test]

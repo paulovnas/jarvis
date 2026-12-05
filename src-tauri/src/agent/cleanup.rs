@@ -336,6 +336,7 @@ mod tests {
                 model_selection: None,
             },
             parts: vec![],
+            bot_speaker: None,
             auxiliary_for: None,
             sent_at: None,
             after_step: None,

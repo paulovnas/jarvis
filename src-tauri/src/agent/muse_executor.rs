@@ -20,13 +20,16 @@ fn error(message: impl AsRef<str>) -> AgentError {
 }
 
 fn reference(data: &SessionData) -> Option<String> {
-    let model = &data.turns.last()?.turn.options.model;
+    let current = &data.turns.last()?.turn;
+    let model = &current.options.model;
+    let speaker = current.bot_speaker.as_ref().map(|bot| &bot.id);
     data.turns
         .iter()
         .rev()
         .take_while(|turn| {
             turn.turn.options.executor == crate::claude::Executor::Muse
                 && turn.turn.options.model == *model
+                && turn.turn.bot_speaker.as_ref().map(|bot| &bot.id) == speaker
         })
         .flat_map(|turn| turn.wire.iter().rev())
         .take_while(|item| !model_fallback::boundary(item))
@@ -184,7 +187,7 @@ async fn start(
         let data = session.data.lock().map_err(|_| AgentError::internal())?;
         let current = data.turns.last().ok_or_else(AgentError::internal)?;
         (
-            initial_input(&data, existing.is_some())?,
+            bridge.with_bot_reference(initial_input(&data, existing.is_some())?),
             current.wire.len(),
             current.turn.parts.clone(),
         )
@@ -219,7 +222,8 @@ async fn start(
         .request("account/read", &json!({}))
         .await
         .map_err(error)?;
-    native::validate_account(&account).map_err(error)?;
+    native::validate_account(&account)
+        .map_err(|message| AgentError::new("muse_provider", &message))?;
     let _ = crate::muse::usage::observed(bridge.runtime.home, &account);
     native::validate_model(
         &control
@@ -229,7 +233,7 @@ async fn start(
         &bridge.options.model,
         bridge.options.reasoning.as_deref(),
     )
-    .map_err(error)?;
+    .map_err(|message| AgentError::new("muse_provider", &message))?;
     let mcp = json!({"mcpServers":{"jarvis":server.config()}});
     let resumed = if let Some(id) = existing.as_deref() {
         control

@@ -68,6 +68,7 @@ pub enum InspectorTab {
     Activities,
     Github,
     Explorer,
+    Artifacts,
     Designer,
 }
 
@@ -212,6 +213,7 @@ struct Preferences {
     layout: LayoutPreferences,
     window: WindowPreferences,
     companion_position: Option<CompanionPosition>,
+    companion_dock: crate::companion::dock::Preferences,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -227,6 +229,7 @@ impl Default for Preferences {
             layout: LayoutPreferences::default(),
             window: WindowPreferences::default(),
             companion_position: None,
+            companion_dock: Default::default(),
         }
     }
 }
@@ -310,6 +313,52 @@ impl DesktopState {
             .as_ref()?
             .preferences
             .companion_position
+    }
+
+    pub(crate) fn companion_dock(&self) -> crate::companion::dock::Preferences {
+        self.store
+            .lock()
+            .ok()
+            .and_then(|store| {
+                store
+                    .as_ref()
+                    .map(|store| store.preferences.companion_dock.clone())
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save_companion_dock(
+        &self,
+        preferences: crate::companion::dock::Preferences,
+    ) -> Result<(), String> {
+        self.update_companion_dock(|saved| *saved = preferences)
+            .map(|_| ())
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn save_companion_dock_vertical_position(
+        &self,
+        position: u16,
+    ) -> Result<crate::companion::dock::Preferences, String> {
+        self.update_companion_dock(|saved| saved.vertical_position = position)
+    }
+
+    fn update_companion_dock(
+        &self,
+        apply: impl FnOnce(&mut crate::companion::dock::Preferences),
+    ) -> Result<crate::companion::dock::Preferences, String> {
+        let mut guard = self.store.lock().map_err(|_| "Desktop lock poisoned")?;
+        let store = guard.as_mut().ok_or("Desktop preferences unavailable")?;
+        let previous = store.preferences.companion_dock.clone();
+        apply(&mut store.preferences.companion_dock);
+        if store.preferences.companion_dock == previous {
+            return Ok(previous);
+        }
+        if let Err(error) = store.save() {
+            store.preferences.companion_dock = previous;
+            return Err(error);
+        }
+        Ok(store.preferences.companion_dock.clone())
     }
 
     pub(crate) fn save_companion_position(
@@ -599,6 +648,46 @@ mod tests {
     }
 
     #[test]
+    fn dock_side_and_pinned_conversations_survive_restart_and_layout_edits() {
+        use crate::bots::BotChatTarget;
+        use crate::companion::dock::{Preferences as DockPreferences, Side};
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("desktop.json");
+        let state = DesktopState::default();
+        fs::write(&path, r#"{"version":1,"layout":{"sidebarCollapsed":true}}"#).unwrap();
+        *state.store.lock().unwrap() = Some(Store::open(path.clone()).unwrap());
+        assert_eq!(state.companion_dock(), DockPreferences::default());
+        let expected = DockPreferences {
+            side: Side::Left,
+            targets: vec![
+                BotChatTarget::Group("team".into()),
+                BotChatTarget::Bot("writer".into()),
+            ],
+            vertical_position: 7_500,
+        };
+        state
+            .save_companion_dock(DockPreferences {
+                vertical_position: 5_000,
+                ..expected.clone()
+            })
+            .unwrap();
+        assert_eq!(
+            state.save_companion_dock_vertical_position(7_500).unwrap(),
+            expected
+        );
+        {
+            let mut guard = state.store.lock().unwrap();
+            let store = guard.as_mut().unwrap();
+            store.preferences.layout.sidebar_collapsed = false;
+            store.save().unwrap();
+        }
+        let reopened = Store::open(path).unwrap().preferences;
+        assert_eq!(reopened.companion_dock, expected);
+        assert!(!reopened.layout.sidebar_collapsed);
+    }
+
+    #[test]
     fn companion_sound_survives_main_layout_edits_and_restart() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("desktop.json");
@@ -711,13 +800,15 @@ mod tests {
     }
 
     #[test]
-    fn designer_inspector_tab_round_trips() {
-        let value = serde_json::to_value(InspectorTab::Designer).unwrap();
-        assert_eq!(value, "designer");
-        assert_eq!(
-            serde_json::from_value::<InspectorTab>(value).unwrap(),
-            InspectorTab::Designer
-        );
+    fn inspector_tabs_round_trip() {
+        for (tab, expected) in [
+            (InspectorTab::Designer, "designer"),
+            (InspectorTab::Artifacts, "artifacts"),
+        ] {
+            let value = serde_json::to_value(&tab).unwrap();
+            assert_eq!(value, expected);
+            assert_eq!(serde_json::from_value::<InspectorTab>(value).unwrap(), tab);
+        }
     }
 
     #[test]

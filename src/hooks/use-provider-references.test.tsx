@@ -16,23 +16,23 @@ beforeEach(() => {
   vi.mocked(listen).mockImplementation(async (name, callback) => { listeners.set(name, callback); return () => { listeners.delete(name); }; });
 });
 
-it("waits for accounts, reports missing references once and clears the notice after repair", async () => {
+it("waits for accounts and applies model bindings without global notices for saved configurations", async () => {
   const { result, rerender, unmount } = renderHook(({ ready }) => useProviderReferences(accounts, ready), { initialProps: { ready: false } });
   expect(call).not.toHaveBeenCalled(); expect(toast.error).not.toHaveBeenCalled();
   rerender({ ready: true }); await waitFor(() => expect(result.current.loading).toBe(false));
-  expect(toast.error).toHaveBeenCalledWith("1 configuração precisa de outro provedor ou modelo", expect.objectContaining({ description: expect.stringContaining("Analista") }));
+  expect(toast.error).not.toHaveBeenCalled();
   await act(async () => { listeners.get("agent-models:changed")?.({ event: "agent-models:changed", id: 1, payload: null }); });
   await waitFor(() => expect(result.current.loading).toBe(false));
-  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(toast.error).not.toHaveBeenCalled();
   const target = { account: "novo", model: "gpt-test", reasoning: "high" };
   call.mockResolvedValue({ references: [{ ...item, choice: target }], bindings: [{ itemKey: "chat:c1", source: item.choice, target }] });
   await act(async () => { listeners.get("provider-model-bindings:changed")?.({ event: "provider-model-bindings:changed", id: 2, payload: null }); });
   await waitFor(() => expect(result.current.bindings[0]?.target).toEqual(target));
-  expect(toast.dismiss).toHaveBeenCalledWith("provider-invalid-models");
+  expect(toast.error).not.toHaveBeenCalled();
   unmount(); expect(listeners.size).toBe(0);
 });
 
-it("does not combine stale references with a new account list", async () => {
+it("waits for the current account list to settle", async () => {
   const old: ProviderAccount = { ...referenceAccount("antigo"), models: [{ id: "modelo-anterior", name: "Anterior", reasoningLevels: [], defaultReasoningLevel: null }] };
   const { result, rerender } = renderHook(({ providers }) => useProviderReferences(providers, true), { initialProps: { providers: [old] } });
   await waitFor(() => expect(result.current.loading).toBe(false));
@@ -65,23 +65,20 @@ it("keeps existing bindings ready while a model-change notification refreshes th
   expect(result.current.bindings).toEqual([updated]);
 });
 
-it("does not warn about saved Fast chats before their current capabilities arrive", async () => {
-  const cached = { ...referenceAccount(), modelsStale: true };
-  const choice = { account: cached.alias, model: cached.models[0].id, reasoning: "high", serviceTier: "priority" as const };
-  call.mockResolvedValue({ references: [
-    providerReference({ kind: "conversation", label: "Resolução de erro", choice }),
-    providerReference({ id: "ref-2", itemKey: "chat:c2", kind: "conversation", label: "Análise de atendimento via MCP", choice }),
-  ], bindings: [] });
-  const { result, rerender } = renderHook(({ providers }) => useProviderReferences(providers, true), { initialProps: { providers: [cached] } });
-  await waitFor(() => expect(result.current.loading).toBe(false));
+it("preserves confirmed bindings if a later refresh fails and recovers on the next change", async () => {
+  const target = { account: "novo", model: "gpt-test", reasoning: "high" };
+  const binding = { itemKey: "chat:c1", source: item.choice, target };
+  call.mockResolvedValue({ references: [], bindings: [binding] });
+  const { result } = renderHook(() => useProviderReferences(accounts, true));
+  await waitFor(() => expect(result.current.bindings).toEqual([binding]));
+
+  const notify = () => listeners.get("provider-model-bindings:changed")?.({ event: "provider-model-bindings:changed", id: 2, payload: null });
+  call.mockRejectedValueOnce({});
+  await act(async () => { notify(); });
+  expect(result.current.bindings).toEqual([binding]);
   expect(toast.error).not.toHaveBeenCalled();
 
-  const fresh = { ...cached, modelsStale: false, models: [{ ...cached.models[0], supportsFast: true }] };
-  rerender({ providers: [fresh] });
-  await waitFor(() => expect(result.current.loading).toBe(false));
-  expect(toast.error).not.toHaveBeenCalled();
-
-  rerender({ providers: [{ ...fresh, models: [{ ...fresh.models[0], supportsFast: false }] }] });
-  await waitFor(() => expect(result.current.loading).toBe(false));
-  expect(toast.error).toHaveBeenCalledWith("2 configurações precisam de outro provedor ou modelo", expect.objectContaining({ description: expect.stringContaining("Fast não está disponível") }));
+  call.mockResolvedValue({ references: [], bindings: [] });
+  await act(async () => { notify(); });
+  expect(result.current.bindings).toEqual([]);
 });

@@ -18,6 +18,7 @@ const permissions = [
 export function ComputerUseSettings() {
   const computer = useComputerUse();
   const capabilities = computer.snapshot?.capabilities;
+  const globalYolo = computer.snapshot?.globalYolo === true;
   const request = async (permission: ComputerPermission) => {
     if (await computer.requestPermission(permission)) toast.info("Solicitação enviada ao macOS. Atualize o estado após conceder a permissão.");
   };
@@ -33,9 +34,9 @@ export function ComputerUseSettings() {
     {capabilities?.supported && <Card className="settings-group"><CardContent className="divide-y divide-border p-0">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5">
         <Monitor aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1 basis-56"><Label htmlFor="computer-use-mode" className="text-sm">Modo de uso do computador</Label><p className="mt-1 text-xs leading-5 text-muted-foreground">{computerModeDescriptions[computer.snapshot?.mode ?? "manual"]}</p></div>
-        <Select value={computer.snapshot?.mode ?? "manual"} items={[{ value: "manual", label: "Manual" }, { value: "yolo", label: "YOLO" }]} disabled={!!computer.busy} onValueChange={mode => { if (mode) void computer.setMode(mode).then(saved => { if (saved) toast.success("Modo de uso do computador salvo"); }); }}>
-          <SelectTrigger id="computer-use-mode" aria-label="Modo de uso do computador" className="w-40 cursor-pointer"><SelectValue /></SelectTrigger>
+        <div className="min-w-0 flex-1 basis-56"><Label htmlFor="computer-use-mode" className="text-sm">Modo de uso do computador</Label><p id="computer-use-mode-description" className="mt-1 text-xs leading-5 text-muted-foreground">{globalYolo ? "O modo YOLO está ativo em Geral e também se aplica ao uso do computador." : computerModeDescriptions[computer.snapshot?.mode ?? "manual"]}</p></div>
+        <Select value={computer.snapshot?.mode ?? "manual"} items={[{ value: "manual", label: "Manual" }, { value: "yolo", label: "YOLO" }]} disabled={!!computer.busy || globalYolo} onValueChange={mode => { if (mode) void computer.setMode(mode).then(saved => { if (saved) toast.success("Modo de uso do computador salvo"); }); }}>
+          <SelectTrigger id="computer-use-mode" aria-label="Modo de uso do computador" aria-describedby="computer-use-mode-description" className="w-40 cursor-pointer"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="manual" className="cursor-pointer">Manual</SelectItem><SelectItem value="yolo" className="cursor-pointer">YOLO</SelectItem></SelectContent>
         </Select>
       </div>

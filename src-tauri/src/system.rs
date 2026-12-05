@@ -199,9 +199,18 @@ pub(crate) enum CloseBehavior {
     Exit,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum OperationMode {
+    Supervised,
+    #[default]
+    Yolo,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Preferences {
+    pub(crate) operation_mode: OperationMode,
     pub prevent_sleep: SleepMode,
     pub(crate) close_behavior: CloseBehavior,
     pub notifications: bool,
@@ -237,6 +246,7 @@ fn discard_retired_cli_preferences<'de, D: serde::Deserializer<'de>>(
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            operation_mode: OperationMode::default(),
             prevent_sleep: SleepMode::Off,
             close_behavior: CloseBehavior::default(),
             notifications: false,

@@ -75,6 +75,10 @@ pub(super) fn history_preview(mut turn: Turn) -> Turn {
         "id",
     ];
     for tool in turn.steps.iter_mut().flat_map(|step| &mut step.tools) {
+        if bot_runtime::handles(&tool.name) {
+            bot_runtime::redact_tool(tool);
+            continue;
+        }
         if matches!(tool.status.as_str(), "pending" | "running")
             || matches!(
                 tool.name.as_str(),
@@ -91,7 +95,10 @@ pub(super) fn history_preview(mut turn: Turn) -> Turn {
         }
         args.insert(DEFERRED_DETAIL_KEY.into(), Value::Bool(true));
         tool.args = Value::Object(args);
-        tool.output = if tool.name == "read_skill" {
+        tool.output = if matches!(tool.name.as_str(), "artifact_publish" | "artifact_open") {
+            // Keep the small library receipt linkable after a transcript reload.
+            tool.output.chars().take(2048).collect()
+        } else if tool.name == "read_skill" {
             tool.output
                 .lines()
                 .next()
@@ -1169,6 +1176,47 @@ impl HistoryCache {
 #[derive(Clone, Default)]
 pub(super) struct HistoryState(Arc<Mutex<HistoryCache>>);
 impl HistoryState {
+    pub(super) fn matches_turn(
+        &self,
+        path: &Path,
+        id: &str,
+        matches: impl FnOnce(&Turn) -> bool,
+    ) -> Result<bool, AgentError> {
+        self.with_persistence(path, false, |index| {
+            let Some(offset) = index.entries.iter().position(|entry| entry.excerpt.id == id) else {
+                return Ok(false);
+            };
+            Ok(matches(&index.stored_turn(path, offset)?.turn))
+        })
+    }
+
+    pub(super) fn indexed_group_turn(
+        &self,
+        path: &Path,
+        turn_index: Option<usize>,
+    ) -> Result<Option<(usize, Turn)>, AgentError> {
+        self.with_persistence(path, false, |index| {
+            let Some(position) = turn_index.or_else(|| index.entries.len().checked_sub(1)) else {
+                return Ok(None);
+            };
+            if position >= index.entries.len() {
+                return Err(AgentError::new(
+                    "group_history",
+                    "Turno fora do histórico deste grupo. Omita turnIndex para abrir o mais recente.",
+                ));
+            }
+            let mut turn = index.stored_turn(path, position)?.turn;
+            for message in &index.queue {
+                if message.auxiliary_for.as_deref() == Some(turn.id.as_str())
+                    && !turn.auxiliary_messages.iter().any(|entry| entry.id == message.id)
+                {
+                    turn.auxiliary_messages.push(message.clone());
+                }
+            }
+            Ok(Some((position, turn)))
+        })
+    }
+
     pub(super) fn worker_duration(&self, path: &Path) -> Result<Option<u64>, AgentError> {
         self.with(path, |index| {
             Ok(index.entries.last().map(|entry| entry.duration_ms))
@@ -1287,13 +1335,27 @@ impl HistoryState {
         path: &Path,
         action: impl FnOnce(&Index) -> Result<T, AgentError>,
     ) -> Result<T, AgentError> {
+        self.with_persistence(path, true, action)
+    }
+
+    fn with_persistence<T>(
+        &self,
+        path: &Path,
+        persist: bool,
+        action: impl FnOnce(&Index) -> Result<T, AgentError>,
+    ) -> Result<T, AgentError> {
         let cached = self.cached_index(path)?;
         let Ok(mut index) = cached.lock() else {
             self.finish(path, &cached, 0, false);
             return Err(AgentError::internal());
         };
         let (result, weight) = {
-            let result = index.refresh(path).and_then(|()| action(&index));
+            let result = if persist {
+                index.refresh(path)
+            } else {
+                index.refresh_internal(path, false)
+            }
+            .and_then(|()| action(&index));
             (result, index.weight())
         };
         drop(index);
@@ -1628,7 +1690,9 @@ pub async fn get_chat_tool_call(
     let agent = agent.inner().clone();
     let home = app.path().home_dir().map_err(|_| AgentError::storage())?;
     tauri::async_runtime::spawn_blocking(move || {
-        agent.chat_tool_call(&state, &home, &conversation_id, &turn_id, &tool_id)
+        let mut tool = agent.chat_tool_call(&state, &home, &conversation_id, &turn_id, &tool_id)?;
+        bot_runtime::redact_tool(&mut tool);
+        Ok(tool)
     })
     .await
     .map_err(|_| AgentError::internal())?
@@ -1718,6 +1782,8 @@ mod tests {
                 created_at: index as u64,
                 duration_ms: 0,
                 user: format!("Pedido {index}"),
+                bot_speaker: None,
+                bot_messages: vec![],
                 parts: vec![],
                 auxiliary_messages: vec![],
                 options: TurnOptions {

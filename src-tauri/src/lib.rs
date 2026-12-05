@@ -3,9 +3,11 @@ mod agent;
 mod app_exit;
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod artifacts;
 mod auxiliary_windows;
 mod background;
 mod backup;
+mod bots;
 mod claude;
 mod companion;
 mod core;
@@ -38,6 +40,57 @@ fn application_context() -> tauri::Context {
     tauri::generate_context!()
 }
 
+#[derive(Default)]
+struct BotServices {
+    ready: std::sync::atomic::AtomicBool,
+    initialization: std::sync::Mutex<()>,
+}
+
+pub(crate) fn bot_services_active(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    app.try_state::<BotServices>()
+        .is_some_and(|services| services.ready.load(std::sync::atomic::Ordering::Acquire))
+}
+
+pub(crate) fn activate_bot_services(app: &tauri::AppHandle) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    use tauri::Manager;
+    let services = app.state::<BotServices>();
+    let _guard = services
+        .initialization
+        .lock()
+        .map_err(|error| error.to_string())?;
+    if services.ready.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let agent = app.state::<agent::AgentState>();
+    let terminals = &agent.terminals;
+    match terminals.configure(&home, app.state::<persistence::AppState>().inner().clone()) {
+        Ok(()) => {
+            if let Err(error) = terminals.restore(agent::terminals::events(app.clone())) {
+                eprintln!(
+                    "Não foi possível restaurar os terminais: {}",
+                    error.message()
+                );
+            }
+        }
+        Err(error) => eprintln!(
+            "Não foi possível configurar os terminais: {}",
+            error.message()
+        ),
+    }
+    services.ready.store(true, Ordering::Release);
+    companion::setup(app);
+    #[cfg(all(
+        feature = "browser-probe",
+        any(target_os = "macos", target_os = "linux", target_os = "windows")
+    ))]
+    agent::browser::probe::observe_companion(app);
+    remote::setup(app);
+    Ok(())
+}
+
 #[cfg(feature = "browser-probe")]
 pub fn run_browser_probe() {
     initialize_tls();
@@ -51,7 +104,18 @@ fn initialize_tls() {
 }
 
 fn main_only(invoke: tauri::ipc::Invoke, handler: fn(tauri::ipc::Invoke) -> bool) -> bool {
-    if !application_command_allowed(invoke.message.webview().label(), invoke.message.command()) {
+    use tauri::Manager;
+    let window = invoke.message.webview();
+    let label = window.label();
+    let command = invoke.message.command();
+    let allowed = application_command_allowed(label, command)
+        && (label != "companion"
+            || !companion::dock::scoped_command(command)
+            || companion::dock::command_targets_selection(
+                window.app_handle(),
+                invoke.message.payload(),
+            ));
+    if !allowed {
         invoke
             .resolver
             .reject("This command is unavailable in this window.");
@@ -64,34 +128,21 @@ fn application_command_allowed(label: &str, command: &str) -> bool {
     label == "main"
         || auxiliary_windows::command_allowed(label, command)
         || (label == "companion"
-            && matches!(
-                command,
-                "get_companion_snapshot"
-                    | "ack_companion_item"
-                    | "get_companion_usage"
-                    | "get_companion_sound"
-                    | "set_companion_sound"
-                    | "companion_set_hit_rect"
-                    | "set_companion_expanded"
-                    | "set_companion_bubble"
-                    | "companion_start_drag"
-                    | "companion_move_horizontal"
-                    | "companion_finish_drag"
-                    | "companion_set_interacting"
-                    | "companion_open_conversation"
-                    | "companion_answer_question"
-                    | "companion_pause_question"
-                    | "get_companion_chat"
-                    | "get_chat_prediction"
-                    | "dismiss_chat_prediction"
-                    | "send_companion_message"
-                    | "confirm_companion_project"
-                    | "get_companion_conversations"
-                    | "stop_companion_chat"
-                    | "clear_companion_chat"
-                    | "get_companion_models"
-                    | "set_chat_agent_model"
-            ))
+            && (companion::dock::scoped_command(command)
+                || matches!(
+                    command,
+                    "get_companion_dock"
+                        | "save_companion_dock"
+                        | "open_companion_dock_chat"
+                        | "get_companion_roster"
+                        | "get_companion_snapshot"
+                        | "get_agent_activity"
+                        | "set_companion_expanded"
+                        | "companion_set_hit_rect"
+                        | "companion_set_interacting"
+                        | "companion_start_drag"
+                        | "companion_finish_drag"
+                )))
 }
 
 #[cfg(test)]
@@ -103,28 +154,20 @@ mod companion_policy_tests {
             "main",
             "save_system_preferences"
         ));
+        assert!(application_command_allowed("main", "save_bot_model"));
         for command in [
-            "get_companion_snapshot",
-            "ack_companion_item",
-            "get_companion_usage",
-            "get_companion_sound",
-            "set_companion_sound",
+            "get_companion_dock",
+            "save_companion_dock",
+            "open_companion_dock_chat",
+            "get_companion_roster",
+            "get_agent_activity",
             "companion_set_hit_rect",
-            "companion_move_horizontal",
+            "companion_start_drag",
             "companion_finish_drag",
-            "set_companion_bubble",
-            "companion_answer_question",
-            "companion_open_conversation",
-            "get_companion_chat",
-            "get_chat_prediction",
-            "dismiss_chat_prediction",
-            "send_companion_message",
-            "confirm_companion_project",
-            "get_companion_conversations",
-            "stop_companion_chat",
-            "clear_companion_chat",
-            "get_companion_models",
-            "set_chat_agent_model",
+            "start_agent_turn",
+            "subscribe_chat",
+            "set_chat_reaction",
+            "answer_workflow_question",
         ] {
             assert!(application_command_allowed("companion", command));
             assert!(!application_command_allowed("browser-1", command));
@@ -133,7 +176,10 @@ mod companion_policy_tests {
             "save_system_preferences",
             "browser_command",
             "get_chat",
-            "subscribe_chat",
+            "send_companion_message",
+            "clear_companion_chat",
+            "get_bots_snapshot",
+            "save_bot_model",
             "run_shell",
             "disconnect_provider_account",
         ] {
@@ -230,6 +276,7 @@ pub fn run() {
         .manage(updater::UpdateState::default())
         .manage(app_exit::ExitState::default())
         .manage(system::SystemState::default())
+        .manage(BotServices::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -274,29 +321,13 @@ pub fn run() {
             system::setup(app.handle())?;
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             windows_tray::install(app.handle())?;
-            companion::setup(app.handle());
-            #[cfg(all(
-                feature = "browser-probe",
-                any(target_os = "macos", target_os = "linux", target_os = "windows")
-            ))]
-            agent::browser::probe::observe_companion(app.handle());
-            let agent = app.state::<agent::AgentState>();
-            agent
-                .terminals
-                .configure(&home, app.state::<persistence::AppState>().inner().clone())
-                .map_err(|error| std::io::Error::other(error.message().to_owned()))?;
-            if let Err(error) = agent
-                .terminals
-                .restore(agent::terminals::events(app.handle().clone()))
+            if app
+                .state::<persistence::AppState>()
+                .with_connection(&home, |db| bots::migration_completed(db))?
             {
-                // A damaged snapshot must not prevent access to projects or settings.
-                eprintln!(
-                    "Não foi possível restaurar os terminais: {}",
-                    error.message()
-                );
+                activate_bot_services(app.handle()).map_err(std::io::Error::other)?;
             }
             agent::browser::extension::start_if_configured(app.handle());
-            remote::setup(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -307,12 +338,31 @@ pub fn run() {
             // Remote child views must never call privileged application commands,
             // even if a site navigates to a local URL matching the development origin.
             let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+                bots::get_bots_snapshot,
+                bots::migrate_bots,
+                bots::save_bot,
+                bots::save_bot_model,
+                bots::save_bot_group,
+                bots::save_bot_section,
+                bots::delete_bot,
+                bots::delete_bot_section,
+                bots::open_bot_conversation,
+                bots::navigation::move_bot_sidebar_entry,
+                bots::navigation::move_bot_sidebar_section,
+                artifacts::list_project_artifacts,
+                artifacts::read_project_artifact,
+                artifacts::import_project_artifact,
+                artifacts::export_project_artifact,
                 auxiliary_windows::open_auxiliary_window,
                 remote::get_remote_status,
                 remote::set_remote_enabled,
                 remote::refresh_remote_pairing,
                 remote::revoke_remote_device,
                 companion::get_companion_snapshot,
+                companion::dock::get_companion_dock,
+                companion::dock::save_companion_dock,
+                companion::dock::open_companion_dock_chat,
+                bots::get_companion_roster,
                 companion::ack_companion_item,
                 companion::get_companion_usage,
                 companion::get_companion_sound,
@@ -333,6 +383,7 @@ pub fn run() {
                 agent::companion_chat::get_companion_conversations,
                 agent::companion_chat::stop_companion_chat,
                 agent::companion_chat::clear_companion_chat,
+                agent::companion_chat::clear_bot_chat,
                 agent::companion_chat::get_companion_models,
                 http_client::get_project_http_settings,
                 http_client::save_project_http_settings,
@@ -506,6 +557,8 @@ pub fn run() {
                 core::beads::dashboard::add_bead_comment,
                 core::beads::dashboard::close_conversation_plan,
                 agent::get_chat,
+                agent::reactions::list_chat_reactions,
+                agent::reactions::set_chat_reaction,
                 agent::subscribe_chat,
                 agent::terminals::get_terminal_activity,
                 agent::terminals::list_project_terminals,

@@ -9,11 +9,8 @@ use std::sync::{
 use std::time::Duration;
 use tauri::{Emitter, Listener, Manager, PhysicalPosition, PhysicalSize};
 
-pub(crate) const SUPPORTED: bool = cfg!(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux"
-));
+pub(crate) mod dock;
+pub(crate) const SUPPORTED: bool = cfg!(target_os = "macos");
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -240,9 +237,8 @@ fn requested_height(height: Option<f64>) -> Result<u32, String> {
 
 #[derive(Default)]
 pub(crate) struct CompanionState {
+    dock_selection: Mutex<Option<dock::Selection>>,
     enabled: AtomicBool,
-    worker_started: AtomicBool,
-    wake: tokio::sync::Notify,
     expanded: AtomicBool,
     collapse_requested: AtomicBool,
     dragging: AtomicBool,
@@ -254,6 +250,8 @@ pub(crate) struct CompanionState {
     hit_rect: Mutex<Option<[f64; 4]>>,
     canvas_size: Mutex<Option<[f64; 2]>>,
     drag_origin: Mutex<Option<(CompanionPosition, Screen, i32)>>,
+    #[cfg(target_os = "macos")]
+    dock_drag: Mutex<Option<dock::Drag>>,
     error: Mutex<Option<String>>,
     usage: Mutex<Vec<CompanionUsage>>,
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -295,6 +293,9 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
 }
 
 pub(crate) fn configure(app: &tauri::AppHandle) {
+    if !crate::bot_services_active(app) {
+        return;
+    }
     let state = app.state::<CompanionState>();
     let enabled = SUPPORTED
         && app
@@ -306,7 +307,7 @@ pub(crate) fn configure(app: &tauri::AppHandle) {
     } else {
         state.expanded.store(false, Ordering::SeqCst);
         state.collapse_requested.store(false, Ordering::SeqCst);
-        state.dragging.store(false, Ordering::SeqCst);
+        finish_drag(app);
         state.bubble.store(false, Ordering::SeqCst);
         #[cfg(target_os = "macos")]
         macos::close(app, true);
@@ -320,29 +321,7 @@ pub(crate) fn configure(app: &tauri::AppHandle) {
     state.enabled.store(enabled, Ordering::SeqCst);
     if let Ok(mut error) = state.error.lock() {
         *error = result.err();
-    }
-    if enabled && !state.worker_started.swap(true, Ordering::SeqCst) {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            loop {
-                let state = app.state::<CompanionState>();
-                if state.enabled.load(Ordering::SeqCst) {
-                    let usage = refresh_usage(&app).await;
-                    if state.enabled.load(Ordering::SeqCst) {
-                        if let Ok(mut cache) = state.usage.lock() {
-                            *cache = usage;
-                        }
-                        let _ = app.emit_to(LABEL, "companion:usage", ());
-                    }
-                }
-                tokio::select! {
-                    _ = state.wake.notified() => {},
-                    _ = tokio::time::sleep(Duration::from_secs(61)) => {},
-                }
-            }
-        });
-    }
-    state.wake.notify_one();
+    };
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     native::start_pointer_watch(app);
 }
@@ -517,8 +496,15 @@ fn apply_geometry(app: &tauri::AppHandle, expanded: bool) -> Result<Geometry, St
     } else {
         Presentation::Compact
     };
-    let placement =
-        placement(anchor, &screens(&window)?, mode).ok_or("Nenhuma tela disponível.")?;
+    #[cfg(target_os = "macos")]
+    let dock =
+        macos::dock_screen().map(|screen| dock::placement(screen, &dock::layout(app), expanded));
+    #[cfg(not(target_os = "macos"))]
+    let dock = None;
+    let placement = match dock {
+        Some(dock) => dock,
+        None => placement(anchor, &screens(&window)?, mode).ok_or("Nenhuma tela disponível.")?,
+    };
     *state
         .canvas_size
         .lock()
@@ -661,6 +647,8 @@ fn finish_drag(app: &tauri::AppHandle) {
         if let Ok(mut origin) = app.state::<CompanionState>().drag_origin.lock() {
             *origin = None;
         }
+        #[cfg(target_os = "macos")]
+        dock::finish_drag(app);
         let _ = app.emit_to(LABEL, "companion:drag-end", ());
     }
 }
@@ -807,6 +795,7 @@ pub(crate) fn set_companion_expanded(
     height: Option<f64>,
 ) -> Result<Geometry, String> {
     let state = app.state::<CompanionState>();
+    #[cfg(not(target_os = "macos"))]
     if state.dragging.load(Ordering::SeqCst) {
         return compact_geometry(&app);
     }
@@ -912,8 +901,7 @@ pub(crate) fn companion_start_drag(
     robot_x: Option<f64>,
     robot_y: Option<f64>,
 ) -> Result<(), String> {
-    // Retain the optional arguments for old renderers; dragging is now owned by
-    // the black header and never uses the character's visual position.
+    // The native pointer owns the gesture, including on Retina displays.
     let _ = (robot_x, robot_y);
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
@@ -951,7 +939,9 @@ pub(crate) fn companion_start_drag(
         state.dragging.store(true, Ordering::SeqCst);
         state.pointer_wake.notify_one();
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    macos::start_dock_drag(&app)?;
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let _ = app;
     Ok(())
 }
@@ -1250,7 +1240,7 @@ mod macos {
                     defer: false
                 ]
             };
-            panel.setTitle(ns_string!("Jarvito"));
+            panel.setTitle(ns_string!("Dock do Jarvis"));
             panel.setOpaque(false);
             panel.setBackgroundColor(Some(&NSColor::clearColor()));
             panel.setHasShadow(false);
@@ -1303,7 +1293,10 @@ mod macos {
 
     pub(super) fn show(app: &tauri::AppHandle) -> Result<(), String> {
         let result = run_on_main(|mtm| {
-            panel(app, mtm)?.orderFrontRegardless();
+            let panel = panel(app, mtm)?;
+            if !panel.isVisible() {
+                panel.orderFrontRegardless();
+            }
             Ok(())
         });
         refresh_pointer(app);
@@ -1397,11 +1390,38 @@ mod macos {
         })
     }
 
+    pub(super) fn dock_screen() -> Option<Screen> {
+        run_on_main(|mtm| {
+            let screen = NSScreen::screens(mtm).firstObject()?;
+            let frame = screen.visibleFrame();
+            Some(Screen {
+                x: frame.origin.x.round() as i32,
+                y: (primary_height(mtm) - frame.origin.y - frame.size.height).round() as i32,
+                width: frame.size.width.round().max(1.0) as u32,
+                height: frame.size.height.round().max(1.0) as u32,
+                scale: 1.0,
+                ..Screen::default()
+            })
+        })
+    }
+
+    pub(super) fn start_dock_drag(app: &tauri::AppHandle) -> Result<(), String> {
+        run_on_main(|_| {
+            if NSEvent::pressedMouseButtons() & 1 == 0 {
+                return Ok(());
+            }
+            let screen = dock_screen().ok_or("Nenhuma tela disponível.")?;
+            dock::start_drag(app, screen, NSEvent::mouseLocation().y)?;
+            refresh_pointer(app);
+            Ok(())
+        })
+    }
+
     pub(super) fn set_geometry(
         window: &tauri::WebviewWindow,
         placement: &Placement,
     ) -> Result<(), String> {
-        run_on_main(|mtm| {
+        run_on_main(|mtm| -> Result<(), String> {
             let scale = f64::from(placement.size.width) / placement.geometry.width;
             let frame = NSRect::new(
                 NSPoint::new(
@@ -1435,7 +1455,9 @@ mod macos {
             })();
             state.applying_geometry.store(false, Ordering::SeqCst);
             result
-        })
+        })?;
+        refresh_pointer(window.app_handle());
+        Ok(())
     }
 
     pub(super) fn set_interacting(app: &tauri::AppHandle, active: bool) -> Result<(), String> {
@@ -1518,10 +1540,17 @@ mod macos {
     fn pointer_event(app: &tauri::AppHandle, event: NonNull<NSEvent>) {
         // SAFETY: AppKit owns this live event for the duration of the monitor callback.
         let kind = unsafe { event.as_ref() }.r#type();
-        refresh_pointer(app);
+        if matches!(
+            kind,
+            NSEventType::LeftMouseDragged | NSEventType::LeftMouseUp
+        ) {
+            dock::move_drag(app, NSEvent::mouseLocation().y);
+        }
         if kind == NSEventType::LeftMouseUp {
             finish_drag(app);
-        } else if matches!(
+        }
+        refresh_pointer(app);
+        if matches!(
             kind,
             NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown
         ) {

@@ -1,6 +1,7 @@
 import { FileCode2, User } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Hint } from "@/components/ui/hint";
+import { Button } from "@/components/ui/button";
 import type { ChatMessage } from "./types";
 import { MessageContent } from "./MessageContent";
 import { LiveRequestCard } from "./LiveRequestCard";
@@ -8,14 +9,18 @@ import { liveRequestMessage } from "./live-request-message";
 
 interface UserMessageBubbleProps {
   message: ChatMessage;
+  conversational?: boolean;
+  onOpenExecution?: () => void;
+  reactionPicker?: ReactNode;
+  reactions?: ReactNode;
 }
 
-export function UserMessageBubble({ message }: UserMessageBubbleProps) {
+export function UserMessageBubble({ message, conversational = false, onOpenExecution, reactionPicker, reactions }: UserMessageBubbleProps) {
   const liveRequest = useMemo(() => liveRequestMessage(message.content), [message.content]);
   return (
     <div
       data-testid={`user-message-${message.id}`}
-      className="my-5 flex w-full justify-end"
+      className={`${conversational ? "my-3" : "my-5"} flex w-full justify-end`}
     >
       <div className={`flex min-w-0 max-w-[90%] flex-col items-end gap-2 ${liveRequest ? "w-[min(32rem,90%)]" : ""}`}>
         {message.attachments && message.attachments.length > 0 && (
@@ -37,13 +42,17 @@ export function UserMessageBubble({ message }: UserMessageBubbleProps) {
           </div>
         )}
 
-        {liveRequest ? <LiveRequestCard request={liveRequest} timestamp={message.timestamp} /> : <div className="instrument-panel group relative min-w-0 max-w-full border-primary/15 bg-secondary/60 px-4 py-3 text-sm leading-relaxed text-foreground">
+        <div className="group/message relative flex min-w-0 max-w-full flex-col items-end">
+        {liveRequest ? <LiveRequestCard request={liveRequest} timestamp={message.timestamp} /> : <div className={`group relative min-w-0 max-w-full text-sm leading-relaxed text-foreground ${conversational ? "rounded-2xl rounded-br-md border border-primary/15 bg-primary/10 px-3.5 py-2.5" : "instrument-panel border-primary/15 bg-secondary/60 px-4 py-3"}`}>
           <div className="markdown-editor-prose min-w-0 break-words [&_p]:whitespace-pre-wrap"><MessageContent content={message.content} parts={message.parts} markdown /></div>
           <div className="mt-2 flex items-center justify-end gap-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
-            <span>{message.timestamp}</span>
-            <User className="size-3 text-[#61afef]" />
+            {onOpenExecution ? <Hint content="Abrir detalhes da execução"><Button type="button" variant="ghost" size="sm" className="h-5 cursor-pointer px-1 font-mono text-[10px] text-muted-foreground" aria-label="Abrir a execução desta mensagem" onClick={onOpenExecution}><time>{message.timestamp}</time></Button></Hint> : <time>{message.timestamp}</time>}
+            {!conversational && <User className="size-3 text-[#61afef]" />}
           </div>
         </div>}
+        {reactionPicker}
+        {reactions}
+        </div>
       </div>
     </div>
   );

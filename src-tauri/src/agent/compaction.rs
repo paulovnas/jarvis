@@ -80,7 +80,11 @@ pub(super) struct ContextInfo {
 fn raw(data: &SessionData) -> Vec<Value> {
     data.turns
         .iter()
-        .flat_map(|turn| turn.wire.clone())
+        .flat_map(|turn| {
+            let mut wire = turn.wire.clone();
+            super::bot_runtime::redact_wire(&mut wire);
+            wire
+        })
         .collect()
 }
 
@@ -151,6 +155,9 @@ pub(super) fn input(data: &SessionData) -> Vec<Value> {
                 || options.model != turn.turn.options.model
         }) {
             super::model_fallback::portable(&mut items);
+        }
+        if index + 1 != data.turns.len() {
+            super::bot_runtime::redact_wire(&mut items);
         }
         input.extend(items);
     }

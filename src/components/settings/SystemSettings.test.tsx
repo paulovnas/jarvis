@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
 const call = vi.mocked(invoke);
 const initial: SystemSnapshot = {
-  preferences: { preventSleep: "off", closeBehavior: "tray", notifications: false, companionEnabled: false, messagePredictionsEnabled: true, askUserTimeoutSeconds: 30, responseLanguage: "pt-BR", terminal: { shell: null, arguments: [], fontFamily: null, fontSize: 13 }, browser: { mode: "embedded", application: "chrome" } },
+  preferences: { operationMode: "supervised", preventSleep: "off", closeBehavior: "tray", notifications: false, companionEnabled: false, messagePredictionsEnabled: true, askUserTimeoutSeconds: 30, responseLanguage: "pt-BR", terminal: { shell: null, arguments: [], fontFamily: null, fontSize: 13 }, browser: { mode: "embedded", application: "chrome" } },
   sleepInhibited: false,
   sleepError: null,
   notificationError: null,
@@ -28,6 +28,33 @@ const initial: SystemSnapshot = {
 };
 
 describe("system preferences", () => {
+  it("defaults installations without a saved mode to YOLO and preserves explicit Supervisionado", async () => {
+    const legacy = { ...initial, preferences: { ...initial.preferences, operationMode: undefined, computerUseMode: "manual" } };
+    call.mockResolvedValue(legacy);
+    const user = userEvent.setup();
+    const view = render(<SystemSettings />);
+    const control = await screen.findByRole("combobox", { name: "Modo de operação" });
+    expect(control).toHaveTextContent("YOLO");
+
+    const supervised = { ...legacy, preferences: { ...legacy.preferences, operationMode: "supervised" } };
+    call.mockResolvedValue(supervised);
+    await user.click(control);
+    await user.click(await screen.findByRole("option", { name: "Supervisionado" }));
+    await waitFor(() => expect(control).toHaveTextContent("Supervisionado"));
+    expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences: supervised.preferences });
+    view.unmount();
+
+    render(<SystemSettings />);
+    const restored = await screen.findByRole("combobox", { name: "Modo de operação" });
+    expect(restored).toHaveTextContent("Supervisionado");
+    const yolo = { ...supervised.preferences, operationMode: "yolo" };
+    call.mockResolvedValue({ ...supervised, preferences: yolo });
+    await user.click(restored);
+    await user.click(await screen.findByRole("option", { name: "YOLO" }));
+    await waitFor(() => expect(restored).toHaveTextContent("YOLO"));
+    expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences: yolo });
+  });
+
   it("offers the close behavior when the native tray is supported and saves it independently", async () => {
     call.mockResolvedValue({ ...initial, traySupported: true });
     const user = userEvent.setup();
@@ -49,7 +76,7 @@ describe("system preferences", () => {
     render(<SystemSettings />);
     const application = await screen.findByRole("region", { name: "Preferências do aplicativo" });
     expect(within(application).getByRole("switch", { name: "Notificações do sistema" })).toBeVisible();
-    expect(within(application).getByRole("switch", { name: "Assistente na área de trabalho" })).toBeVisible();
+    expect(within(application).getByRole("switch", { name: "Dock na área de trabalho" })).toBeVisible();
     const conversations = screen.getByRole("region", { name: "Preferências das conversas" });
     expect(within(conversations).getByRole("combobox", { name: "Idioma dos agentes" })).toBeVisible();
     expect(within(conversations).getByRole("spinbutton", { name: "Tempo para resposta recomendada" })).toBeVisible();
@@ -110,13 +137,13 @@ describe("system preferences", () => {
   });
   it("enables and disables the optional desktop companion without changing the other preferences", async () => {
     const user = userEvent.setup(); render(<SystemSettings />);
-    const toggle = await screen.findByRole("switch", { name: "Assistente na área de trabalho" });
+    const toggle = await screen.findByRole("switch", { name: "Dock na área de trabalho" });
     expect(toggle).not.toBeChecked();
     call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, companionEnabled: true } });
     await user.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
     expect(call).toHaveBeenCalledWith("save_system_preferences", { preferences: { ...initial.preferences, companionEnabled: true } });
-    expect(screen.getByText(/arraste a área preta do cabeçalho/)).toBeVisible();
+    expect(screen.getByText(/Fixe bots e grupos na lateral da tela/)).toBeVisible();
     call.mockResolvedValue(initial);
     await user.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
@@ -126,12 +153,12 @@ describe("system preferences", () => {
     call.mockResolvedValue({ ...initial, companionSupported: false });
     const view = render(<SystemSettings />);
     await screen.findByRole("combobox", { name: "Idioma dos agentes" });
-    expect(screen.queryByRole("switch", { name: "Assistente na área de trabalho" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Dock na área de trabalho" })).not.toBeInTheDocument();
     view.unmount();
     call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, companionEnabled: true }, companionError: "Não foi possível abrir o assistente." });
     render(<SystemSettings />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível abrir o assistente");
-    expect(screen.getByRole("switch", { name: "Assistente na área de trabalho" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Dock na área de trabalho" })).toBeChecked();
   });
   it.each([["open", "Enquanto Jarvis aberto"], ["off", "Desligado"], ["active", "Enquanto houver agentes/chats ativos"]])("saves sleep mode %s without changing notifications", async (value, label) => {
     const user = userEvent.setup();
@@ -177,6 +204,30 @@ describe("system preferences", () => {
     await waitFor(() => expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences: { ...initial.preferences, responseLanguage: "en" } }));
     expect(select).toHaveTextContent("English");
     expect(screen.getByText(/A interface permanece em pt-BR\./)).toBeVisible();
+  });
+  it("keeps model preferences while showing confirmed problems beside the impacted controls", async () => {
+    const account: ProviderAccount = {
+      alias: "opencode-go-pessoal", providerKind: "opencode-go", enabled: true,
+      createdAt: 1, email: null, accountType: "unknown", modelsAvailable: true,
+      models: [{ id: "hy4-flash", name: "Hy4 Flash", reasoningLevels: ["high"], defaultReasoningLevel: "high" }],
+    };
+    const choice = { account: account.alias, model: "hy4-flash", reasoning: "high" };
+    call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, chatTitleModel: choice, messagePredictionModel: choice } });
+    const view = render(<SystemSettings accounts={[]} accountsReady={false} />);
+    const titles = await screen.findByRole("button", { name: "Modelo para títulos das conversas" });
+    const predictions = screen.getByRole("button", { name: "Modelo para previsão de mensagens" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    view.rerender(<SystemSettings accounts={[{ ...account, modelsAvailable: false, models: [] }]} />);
+    expect(within(screen.getByRole("region", { name: "Preferências das conversas" })).getByRole("alert")).toHaveTextContent("Atualize os modelos em Configurações → Provedores.");
+    expect(within(screen.getByRole("region", { name: "Preferências do editor" })).getByRole("alert")).toHaveTextContent("Atualize os modelos em Configurações → Provedores.");
+    expect(titles).toHaveAttribute("aria-invalid", "true");
+
+    view.rerender(<SystemSettings accounts={[account]} />);
+    expect(titles).toHaveTextContent("Hy4 Flash");
+    expect(predictions).toHaveTextContent("Hy4 Flash");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(call).toHaveBeenCalledExactlyOnceWith("get_system_preferences");
   });
   it("saves an independent title model and restores automatic mode without changing other settings", async () => {
     const user = userEvent.setup();

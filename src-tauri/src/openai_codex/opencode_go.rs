@@ -238,30 +238,55 @@ pub(super) fn discover() -> Result<Vec<Config>, ProviderError> {
 }
 fn load(state: &AppState, home: &Path, alias: &str) -> Result<Vec<Config>, ProviderError> {
     state.with_connection(home, |db| {
+        let unavailable = || error("Atualize o catálogo OpenCode Go nas configurações.");
         let raw: String = db
             .query_row(
                 "SELECT catalog FROM opencode_go_catalogs WHERE alias=?1",
                 [alias],
                 |row| row.get(0),
             )
-            .map_err(|_| error("Atualize o catálogo OpenCode Go nas configurações."))?;
-        let mut configs: Vec<Config> = serde_json::from_str(&raw)
-            .map_err(|_| error("Atualize o catálogo OpenCode Go nas configurações."))?;
-        if configs.is_empty()
-            || configs.len() > 100
-            || configs
-                .iter()
-                .any(|c| c.base_url != BASE_URL || c.models.len() != 1 || c.validate().is_err())
-        {
-            return Err(error("Atualize o catálogo OpenCode Go nas configurações."));
+            .map_err(|_| unavailable())?;
+        let entries: Vec<Value> = serde_json::from_str(&raw).map_err(|_| unavailable())?;
+        if entries.len() > 100 {
+            return Err(unavailable());
         }
-        // Apply corrected contracts to already-connected accounts without
-        // rewriting their stored catalog, identity, key or selected effort.
-        for config in &mut configs {
-            normalize_contract(config);
-            config
-                .validate()
-                .map_err(|_| error("Atualize o catálogo OpenCode Go nas configurações."))?;
+
+        let mut configs = Vec::with_capacity(entries.len());
+        for mut entry in entries {
+            let models = entry
+                .get_mut("models")
+                .and_then(Value::as_array_mut)
+                .ok_or_else(unavailable)?;
+            let [model] = models.as_mut_slice() else {
+                return Err(unavailable());
+            };
+            let fields = model.as_object_mut().ok_or_else(unavailable)?;
+            // Older stored catalogs included output capabilities that are not in Config.
+            let supports_chat = match fields.remove("supportsChat") {
+                Some(Value::Bool(supports_chat)) => supports_chat,
+                None => true,
+                _ => return Err(unavailable()),
+            };
+            if fields
+                .remove("supportsImageGeneration")
+                .is_some_and(|flag| !flag.is_boolean())
+            {
+                return Err(unavailable());
+            }
+            let mut config: Config = serde_json::from_value(entry).map_err(|_| unavailable())?;
+            if config.base_url != BASE_URL {
+                return Err(unavailable());
+            }
+            if !supports_chat {
+                continue;
+            }
+            config.validate().map_err(|_| unavailable())?;
+            normalize_contract(&mut config);
+            config.validate().map_err(|_| unavailable())?;
+            configs.push(config);
+        }
+        if configs.is_empty() {
+            return Err(unavailable());
         }
         Ok(configs)
     })

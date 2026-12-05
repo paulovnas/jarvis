@@ -5,6 +5,7 @@ import { ProviderIcon } from "@/components/ProviderIcon";
 import { reasoningLabel, selectableReasoningLevels } from "@/core/reasoning";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Hint } from "@/components/ui/hint";
+import { cn } from "@/lib/utils";
 
 export interface ModelOptionDef extends Pick<ProviderModel, "reasoningLevels" | "defaultReasoningLevel"> {
   value: string;
@@ -24,7 +25,7 @@ export interface ProviderModelGroup {
 
 
 export type ModelSelection = ExecutionSelection;
-export function ModelPicker({ modelGroups, selection, onSelect, onClear, clearLabel = "Nenhum", disabled = false, invalid = false, ariaLabel = "Selecionar modelo de IA", showProviderIdentity = false, allowFastMode = false, onRefresh, refreshing = false, emptyMessage = "Conecte um provedor em Configurações." }: { modelGroups: ProviderModelGroup[]; selection?: ModelSelection | null; onSelect: (selection: ModelSelection) => void; onClear?: () => void; clearLabel?: string; disabled?: boolean; invalid?: boolean; ariaLabel?: string; showProviderIdentity?: boolean; allowFastMode?: boolean; onRefresh?: () => void; refreshing?: boolean; emptyMessage?: string }) {
+export function ModelPicker({ modelGroups, selection, onSelect, onClear, clearLabel = "Nenhum", disabled = false, invalid = false, ariaLabel = "Selecionar modelo de IA", showProviderIdentity = false, allowFastMode = false, onRefresh, refreshing = false, emptyMessage = "Conecte um provedor em Configurações.", triggerClassName, side = "top", allowModelDefault = false }: { modelGroups: ProviderModelGroup[]; selection?: ModelSelection | null; onSelect: (selection: ModelSelection) => void; onClear?: () => void; clearLabel?: string; disabled?: boolean; invalid?: boolean; ariaLabel?: string; showProviderIdentity?: boolean; allowFastMode?: boolean; onRefresh?: () => void; refreshing?: boolean; emptyMessage?: string; triggerClassName?: string; side?: "top" | "bottom"; allowModelDefault?: boolean }) {
   const currentGroup = modelGroups.find(group => executorOf(group) === executorOf(selection) && group.models.some(model => model.value === selection?.model));
   const currentModelDef = currentGroup?.models.find(model => model.value === selection?.model);
   const reasoning = selection?.reasoning;
@@ -40,7 +41,7 @@ export function ModelPicker({ modelGroups, selection, onSelect, onClear, clearLa
                 aria-label={ariaLabel}
                 aria-invalid={invalid || fastUnavailable || undefined}
                 disabled={disabled}
-                className={`composer-model flex h-7.5 max-w-full cursor-pointer items-center gap-1 rounded-md px-2 font-mono text-[10px] font-medium shadow-none transition-colors focus-visible:ring-1 focus-visible:ring-ring ${invalid || fastUnavailable ? "border border-destructive bg-destructive/10 text-destructive hover:bg-destructive/15" : "border-0 bg-transparent text-foreground hover:bg-secondary hover:text-foreground"}`}
+                className={cn("composer-model flex h-7.5 max-w-full cursor-pointer items-center gap-1 rounded-md px-2 font-mono text-[10px] font-medium shadow-none transition-colors focus-visible:ring-1 focus-visible:ring-ring", invalid || fastUnavailable ? "border border-destructive bg-destructive/10 text-destructive hover:bg-destructive/15" : "border-0 bg-transparent text-foreground hover:bg-secondary hover:text-foreground", triggerClassName)}
               >
                 {providerLabel && <ProviderIcon kind={currentGroup?.executor === "claude" ? "claude-code" : currentGroup?.executor === "muse" ? "muse-code" : currentGroup?.providerKind ?? "custom"} className="size-3.5 text-onedark-cyan" />}
                 <Hint content={showProviderIdentity ? displayLabel : selection?.model} whenTruncated><span className="min-w-0 truncate">{displayLabel}</span></Hint>
@@ -49,7 +50,7 @@ export function ModelPicker({ modelGroups, selection, onSelect, onClear, clearLa
 
               <DropdownMenuContent
                 align="end"
-                side="top"
+                side={side}
                 sideOffset={8}
                 className="min-w-[220px] border-border bg-card p-1.5 text-foreground"
               >
@@ -105,6 +106,7 @@ export function ModelPicker({ modelGroups, selection, onSelect, onClear, clearLa
                                     <DropdownMenuLabel className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
                                       Raciocínio
                                     </DropdownMenuLabel>
+                                    {allowModelDefault && <DropdownMenuItem onClick={() => select(group, option, null)} className="cursor-pointer px-2.5 py-1.5 text-xs">Padrão do modelo</DropdownMenuItem>}
                                     {levels.map((level) => (
                                       <DropdownMenuItem
                                         key={level}

@@ -90,6 +90,16 @@ fn resolve(root: &Path, relative: &str) -> Result<PathBuf, LibraryError> {
     Ok(path)
 }
 
+pub(crate) fn resolve_project_file(root: &Path, path: &str) -> Result<PathBuf, LibraryError> {
+    let relative = relative_path(path, false)?;
+    let resolved = resolve(root, &relative)?;
+    // Agent path permissions refer to the named path, including nested scopes.
+    if resolved != root.join(relative) {
+        return Err(unavailable());
+    }
+    Ok(resolved)
+}
+
 fn directory(root: &Path, relative: &str) -> Result<DirectoryListing, LibraryError> {
     let relative = relative_path(relative, true)?;
     let path = resolve(root, &relative)?;

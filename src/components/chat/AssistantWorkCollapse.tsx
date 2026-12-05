@@ -15,8 +15,8 @@ import { useStreamedText } from "./use-streamed-text";
 
 const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 
-export function AssistantWorkCollapse({ work, isStreaming = false, streamId, renderHeader }: { work: AssistantWorkData; isStreaming?: boolean; streamId?: string; renderHeader?: (summary?: ReactNode) => ReactNode }) {
-  const [expanded, setExpanded] = useState(false);
+export function AssistantWorkCollapse({ work, isStreaming = false, streamId, renderHeader, defaultExpanded = false }: { work: AssistantWorkData; isStreaming?: boolean; streamId?: string; renderHeader?: (summary?: ReactNode) => ReactNode; defaultExpanded?: boolean }) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const identity = streamId ?? (work.detailContext ? `${work.detailContext.conversationId}:${work.detailContext.turnId}` : "");
   const phases = useMemo(() => buildExecutionPhases(work.steps, work.auxiliaryMessages), [work.steps, work.auxiliaryMessages]);
   const { failures, heading, retry, tools, warnings } = useMemo(() => describeExecution(work, isStreaming), [work, isStreaming]);
@@ -24,7 +24,7 @@ export function AssistantWorkCollapse({ work, isStreaming = false, streamId, ren
   if (isStreaming) return <section aria-label="Atividades da execução atual" className="flex min-w-0 flex-col gap-1.5 text-muted-foreground">
     {renderHeader?.()}
     {retry && <p className="rounded-md border border-onedark-yellow/20 bg-onedark-yellow/5 px-3 py-2 text-xs text-onedark-yellow">{retry.message}</p>}
-    <ExecutionPhases phases={phases} detailContext={work.detailContext} isStreaming streamId={identity} retrying={Boolean(work.retry)} />
+    <ExecutionPhases phases={phases} detailContext={work.detailContext} isStreaming streamId={identity} retrying={Boolean(work.retry)} expandLatest={defaultExpanded} />
     <CoreActivitySummary steps={work.steps} />
     {work.steps.length === 0 && !retry && <p className="py-1 text-xs">Conectando ao provedor…</p>}
   </section>;
@@ -41,7 +41,7 @@ export function AssistantWorkCollapse({ work, isStreaming = false, streamId, ren
     <Collapsible open={expanded} onOpenChange={setExpanded} render={<section aria-label="Processamento do Jarvis" />} className="min-w-0 text-muted-foreground">
       {renderHeader ? renderHeader(summary) : summary}
       <CollapsibleContent className="flex min-w-0 flex-col gap-1.5 py-2">
-        <ExecutionPhases phases={phases} detailContext={work.detailContext} isStreaming={false} streamId={identity} />
+        <ExecutionPhases phases={phases} detailContext={work.detailContext} isStreaming={false} streamId={identity} expandLatest={defaultExpanded} />
         <CoreActivitySummary steps={work.steps} />
         {work.steps.length === 0 && <p className="py-1 text-xs">Nenhuma atividade registrada.</p>}
       </CollapsibleContent>
@@ -117,8 +117,9 @@ function buildExecutionPhases(steps: AssistantWorkData["steps"], messages: Assis
   return phases.filter(phase => phase.message || phase.observation || phase.activity.length > 0);
 }
 
-function ExecutionPhases({ phases, detailContext, isStreaming, streamId, retrying = false }: { phases: ExecutionPhase[]; detailContext?: AssistantWorkData["detailContext"]; isStreaming: boolean; streamId: string; retrying?: boolean }) {
+function ExecutionPhases({ phases, detailContext, isStreaming, streamId, retrying = false, expandLatest = false }: { phases: ExecutionPhase[]; detailContext?: AssistantWorkData["detailContext"]; isStreaming: boolean; streamId: string; retrying?: boolean; expandLatest?: boolean }) {
   if (phases.length === 0) return null;
+  const latestActivity = expandLatest ? [...phases].reverse().find(phase => phase.activity.length > 0) : undefined;
   return <div role="list" aria-label="Etapas da execução" className="flex min-w-0 flex-col gap-5">
     {phases.map((phase, phaseIndex) => {
       const current = isStreaming && phaseIndex === phases.length - 1;
@@ -129,7 +130,7 @@ function ExecutionPhases({ phases, detailContext, isStreaming, streamId, retryin
             <Suspense fallback={<p className="whitespace-pre-wrap">{phase.observation}</p>}><ChatMarkdown content={phase.observation} isStreaming={current && !retrying} streamId={`${streamId}:${phase.id}`} /></Suspense>
           </div>
         </div>}
-        {phase.activity.length > 0 && <PhaseActivityGroup phase={phase} phaseIndex={phaseIndex} current={current} detailContext={detailContext} isStreaming={isStreaming} streamId={`${streamId}:${phase.id}`} retrying={retrying} />}
+        {phase.activity.length > 0 && <PhaseActivityGroup phase={phase} phaseIndex={phaseIndex} current={current} detailContext={detailContext} isStreaming={isStreaming} streamId={`${streamId}:${phase.id}`} retrying={retrying} defaultOpen={phase === latestActivity} />}
       </section>;
     })}
   </div>;
@@ -139,7 +140,7 @@ function phaseTools(activity: ActivityItem[]): ToolCallItem[] {
   return activity.flatMap(item => item.kind === "tool-group" ? item.group.tools : item.kind === "tool" ? [item.tool] : []);
 }
 
-function PhaseActivityGroup({ phase, phaseIndex, current, detailContext, isStreaming, streamId, retrying }: { phase: ExecutionPhase; phaseIndex: number; current: boolean; detailContext?: AssistantWorkData["detailContext"]; isStreaming: boolean; streamId: string; retrying: boolean }) {
+function PhaseActivityGroup({ phase, phaseIndex, current, detailContext, isStreaming, streamId, retrying, defaultOpen }: { phase: ExecutionPhase; phaseIndex: number; current: boolean; detailContext?: AssistantWorkData["detailContext"]; isStreaming: boolean; streamId: string; retrying: boolean; defaultOpen: boolean }) {
   const tools = phaseTools(phase.activity);
   const reasoningCount = phase.activity.reduce((total, item) => total + (item.kind === "reasoning" ? item.thoughts.length : 0), 0);
   const actionCount = tools.length + reasoningCount;
@@ -148,7 +149,7 @@ function PhaseActivityGroup({ phase, phaseIndex, current, detailContext, isStrea
   const active = (current && isStreaming) || tools.some(tool => tool.status === "running" || tool.status === "pending");
   const summary = tools.length > 0 ? summarizeToolActivity(tools) : reasoningCount > 0 ? "Analisou o contexto" : "Processou a etapa";
 
-  return <Collapsible className="mt-1 min-w-0">
+  return <Collapsible defaultOpen={defaultOpen} className="mt-1 min-w-0">
     <CollapsibleTrigger render={<Button variant="ghost" size="sm" />} className="group flex h-auto min-h-9 w-full cursor-pointer justify-start gap-2 px-1 text-left text-xs text-muted-foreground hover:bg-transparent hover:text-foreground">
       <Layers3 aria-hidden="true" data-icon="inline-start" className="size-3.5 shrink-0 text-onedark-cyan/80" />
       <Hint content={summary} whenTruncated><span className="min-w-0 flex-1 truncate">{summary}</span></Hint>

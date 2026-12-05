@@ -14,12 +14,13 @@ import { ModelPicker } from "@/components/chat/ModelPicker";
 import { accountGroups } from "./workflow/workflow-models";
 import { executionChoice, executionSelection } from "@/core/executors";
 import type { ProviderAccount } from "@/core/provider-accounts";
+import { modelProblem, type ModelChoice, type ReferenceKind } from "@/core/provider-references";
 import { libraryError } from "@/core/library";
-import { closeBehaviors, responseLanguages, sleepModes, systemSnapshotSchema, type SystemPreferences, type SystemSnapshot } from "@/core/system-preferences";
+import { closeBehaviors, operationModes, responseLanguages, sleepModes, systemSnapshotSchema, type SystemPreferences, type SystemSnapshot } from "@/core/system-preferences";
 
 const systemError = (cause: unknown, fallback: string) => typeof cause === "string" ? cause : libraryError(cause, fallback);
 
-export function SystemSettings({ accounts = [] }: { accounts?: ProviderAccount[] }) {
+export function SystemSettings({ accounts = [], accountsReady = true }: { accounts?: ProviderAccount[]; accountsReady?: boolean }) {
   const [snapshot, setSnapshot] = useState<SystemSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,10 +73,34 @@ export function SystemSettings({ accounts = [] }: { accounts?: ProviderAccount[]
     if (value !== snapshot.preferences.askUserTimeoutSeconds) void save({ askUserTimeoutSeconds: value });
   };
   const problem = error ?? snapshot?.sleepError ?? snapshot?.notificationError ?? snapshot?.companionError;
+  const operationMode = snapshot?.preferences.operationMode ?? "yolo";
+  const configuredModelProblem = (choice: ModelChoice | null | undefined, kind: ReferenceKind) =>
+    accountsReady && choice ? modelProblem(choice, accounts, kind) : null;
+  const titleProblem = configuredModelProblem(snapshot?.preferences.chatTitleModel, "chat_title");
+  const refinementProblem = configuredModelProblem(snapshot?.preferences.promptRefinementModel, "prompt_refinement");
+  const predictionProblem = configuredModelProblem(snapshot?.preferences.messagePredictionModel, "message_prediction");
   return <section aria-labelledby="system-settings-title" className="space-y-3">
     <h2 id="system-settings-title" className="settings-section-title"><Monitor aria-hidden="true" className="size-4" />Aplicativo</h2>
-    {!snapshot ? error ? <div className="space-y-2"><p role="alert" className="text-xs text-destructive">{error}</p><Button size="sm" variant="outline" className="cursor-pointer" onClick={() => { setError(null); setAttempt(n => n + 1); }}>Tentar novamente</Button></div> : <Card role="status" aria-label="Carregando preferências do sistema" size="sm" className="settings-group">{[0, 1, 2, 3, 4, 5, 6].map((key) => <div key={key} className="settings-row"><div className="settings-row-copy space-y-2"><Skeleton className="h-4 w-36" /><Skeleton className="h-3 w-3/4" /></div><Skeleton className="h-8 w-56 max-w-full" /></div>)}</Card> : <>
+    {!snapshot ? error ? <div className="space-y-2"><p role="alert" className="text-xs text-destructive">{error}</p><Button size="sm" variant="outline" className="cursor-pointer" onClick={() => { setError(null); setAttempt(n => n + 1); }}>Tentar novamente</Button></div> : <Card role="status" aria-label="Carregando preferências do sistema" size="sm" className="settings-group">{[0, 1, 2, 3, 4, 5, 6, 7].map((key) => <div key={key} className="settings-row"><div className="settings-row-copy space-y-2"><Skeleton className="h-4 w-36" /><Skeleton className="h-3 w-3/4" /></div><Skeleton className="h-8 w-56 max-w-full" /></div>)}</Card> : <>
       <Card role="region" aria-label="Preferências do aplicativo" size="sm" className="settings-group">
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <Label htmlFor="operation-mode" className="cursor-pointer text-sm font-medium">Modo de operação</Label>
+            <p id="operation-mode-description" className="mt-1 text-xs leading-5 text-muted-foreground">
+              {operationMode === "yolo"
+                ? "Os agentes podem executar comandos no Mac e concluir tarefas de Git sem aprovações do Jarvis. Vale para tarefas novas ou retomadas."
+                : "O Jarvis pede aprovação nas ações previstas pelo fluxo. O modo YOLO dá autonomia aos agentes em tarefas novas ou retomadas."}
+            </p>
+          </div>
+          <div className="settings-row-control w-full sm:w-64">
+            <Select value={operationMode} disabled={busy} onValueChange={value => {
+              if (value === "supervised" || value === "yolo") void save({ operationMode: value });
+            }}>
+              <SelectTrigger id="operation-mode" aria-describedby="operation-mode-description" size="sm" className="w-full cursor-pointer text-sm"><SelectValue>{operationModes[operationMode]}</SelectValue></SelectTrigger>
+              <SelectContent>{Object.entries(operationModes).map(([value, label]) => <SelectItem key={value} value={value} className="cursor-pointer text-xs">{label}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        </div>
         {snapshot.traySupported && <div className="settings-row">
           <div className="settings-row-copy">
             <Label htmlFor="close-behavior" className="cursor-pointer text-sm font-medium">Ao fechar o Jarvis</Label>
@@ -112,8 +137,8 @@ export function SystemSettings({ accounts = [] }: { accounts?: ProviderAccount[]
         </div>
         {snapshot.companionSupported && <div className="settings-row">
           <div className="settings-row-copy">
-            <Label htmlFor="desktop-companion" className="flex cursor-pointer items-center gap-2 text-sm font-medium"><Bot aria-hidden="true" className="size-4 text-muted-foreground" />Assistente na área de trabalho</Label>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">Converse com o Jarvito, acompanhe atividades, responda perguntas e veja os limites de uso, mesmo com o Jarvis minimizado. Clique para abrir a ilha ou arraste a área preta do cabeçalho para reposicionar.</p>
+            <Label htmlFor="desktop-companion" className="flex cursor-pointer items-center gap-2 text-sm font-medium"><Bot aria-hidden="true" className="size-4 text-muted-foreground" />Dock na área de trabalho</Label>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">Fixe bots e grupos na lateral da tela para abrir conversas, responder perguntas e acompanhar atividades com o Jarvis minimizado.</p>
           </div>
           <div className="settings-row-control"><Switch id="desktop-companion" size="sm" checked={snapshot.preferences.companionEnabled} disabled={busy} onCheckedChange={companionEnabled => void save({ companionEnabled })} className="shrink-0 cursor-pointer" /></div>
         </div>}
@@ -147,9 +172,10 @@ export function SystemSettings({ accounts = [] }: { accounts?: ProviderAccount[]
             <p className="flex items-center gap-2 text-sm font-medium"><MessageSquareText aria-hidden="true" className="size-4 text-muted-foreground" />Títulos das conversas</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">Escolha um modelo de um provedor conectado só para gerar títulos, sem alterar o modelo dos agentes.</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">Automático segue o modelo da conversa; com Claude Code, usa um título local sem abrir outra sessão.</p>
+            {titleProblem && <p role="alert" className="mt-1 text-xs text-destructive">{titleProblem}</p>}
           </div>
           <div className="settings-row-control min-w-0 flex-wrap gap-2">
-            <ModelPicker modelGroups={accountGroups(accounts)} selection={executionSelection(snapshot.preferences.chatTitleModel)} disabled={busy} ariaLabel="Modelo para títulos das conversas" showProviderIdentity clearLabel="Automático" onClear={() => void save({ chatTitleModel: null })} onSelect={selection => void save({ chatTitleModel: executionChoice(selection) })} />
+            <ModelPicker modelGroups={accountGroups(accounts)} selection={executionSelection(snapshot.preferences.chatTitleModel)} disabled={busy} invalid={Boolean(titleProblem)} ariaLabel="Modelo para títulos das conversas" showProviderIdentity clearLabel="Automático" onClear={() => void save({ chatTitleModel: null })} onSelect={selection => void save({ chatTitleModel: executionChoice(selection) })} />
           </div>
         </div>
       </Card>
@@ -159,9 +185,10 @@ export function SystemSettings({ accounts = [] }: { accounts?: ProviderAccount[]
           <div className="settings-row-copy">
             <p className="flex items-center gap-2 text-sm font-medium"><Sparkles aria-hidden="true" className="size-4 text-muted-foreground" />Refinar prompt</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">Escolha o modelo e o nível de raciocínio usados para refinar seus rascunhos com CO-STAR, sem alterar o modelo do chat.</p>
+            {refinementProblem && <p role="alert" className="mt-1 text-xs text-destructive">{refinementProblem}</p>}
           </div>
           <div className="settings-row-control min-w-0 flex-wrap gap-2">
-            <ModelPicker modelGroups={accountGroups(accounts)} selection={executionSelection(snapshot.preferences.promptRefinementModel)} disabled={busy} ariaLabel="Modelo para refinar prompts" showProviderIdentity clearLabel="Não configurado" onClear={() => void save({ promptRefinementModel: null })} onSelect={selection => void save({ promptRefinementModel: executionChoice(selection) })} />
+            <ModelPicker modelGroups={accountGroups(accounts)} selection={executionSelection(snapshot.preferences.promptRefinementModel)} disabled={busy} invalid={Boolean(refinementProblem)} ariaLabel="Modelo para refinar prompts" showProviderIdentity clearLabel="Não configurado" onClear={() => void save({ promptRefinementModel: null })} onSelect={selection => void save({ promptRefinementModel: executionChoice(selection) })} />
           </div>
         </div>
         <div className="settings-row">
@@ -169,8 +196,8 @@ export function SystemSettings({ accounts = [] }: { accounts?: ProviderAccount[]
           <div className="settings-row-control"><Switch id="message-predictions" size="sm" checked={snapshot.preferences.messagePredictionsEnabled} disabled={busy} onCheckedChange={messagePredictionsEnabled => void save({ messagePredictionsEnabled })} className="cursor-pointer" /></div>
         </div>
         {snapshot.preferences.messagePredictionsEnabled && <div className="settings-row">
-          <div className="settings-row-copy"><p className="text-sm font-medium">Modelo para previsões</p><p className="mt-1 text-xs leading-5 text-muted-foreground">Automático segue o modelo da conversa. Para Claude Code, selecione um provedor conectado.</p></div>
-          <div className="settings-row-control min-w-0 flex-wrap gap-2"><ModelPicker modelGroups={accountGroups(accounts)} selection={executionSelection(snapshot.preferences.messagePredictionModel)} disabled={busy} ariaLabel="Modelo para previsão de mensagens" showProviderIdentity clearLabel="Automático" onClear={() => void save({ messagePredictionModel: null })} onSelect={selection => void save({ messagePredictionModel: executionChoice(selection) })} /></div>
+          <div className="settings-row-copy"><p className="text-sm font-medium">Modelo para previsões</p><p className="mt-1 text-xs leading-5 text-muted-foreground">Automático segue o modelo da conversa. Para Claude Code, selecione um provedor conectado.</p>{predictionProblem && <p role="alert" className="mt-1 text-xs text-destructive">{predictionProblem}</p>}</div>
+          <div className="settings-row-control min-w-0 flex-wrap gap-2"><ModelPicker modelGroups={accountGroups(accounts)} selection={executionSelection(snapshot.preferences.messagePredictionModel)} disabled={busy} invalid={Boolean(predictionProblem)} ariaLabel="Modelo para previsão de mensagens" showProviderIdentity clearLabel="Automático" onClear={() => void save({ messagePredictionModel: null })} onSelect={selection => void save({ messagePredictionModel: executionChoice(selection) })} /></div>
         </div>}
       </Card>
       {problem && <p role="alert" className="text-xs text-destructive">{problem}</p>}

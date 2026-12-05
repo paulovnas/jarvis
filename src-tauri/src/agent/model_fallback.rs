@@ -5,6 +5,10 @@ use workflow::settings::ModelChoice;
 pub(super) fn used(turn: &StoredTurn) -> bool {
     turn.wire
         .iter()
+        .rev()
+        .take_while(|item| {
+            turn.turn.bot_speaker.is_none() || !item["_jarvis_retry_model"].is_object()
+        })
         .any(|item| item["_jarvis_model_fallback"].is_object())
 }
 
@@ -13,13 +17,33 @@ pub(super) fn boundary(item: &Value) -> bool {
 }
 
 fn eligible(turn: &StoredTurn, choice: &ModelChoice, error: &AgentError, cancelled: bool) -> bool {
-    !cancelled && allows_switch(error) && different_choice(turn, choice)
+    !cancelled
+        && allows_switch(error, turn.turn.bot_speaker.is_some())
+        && different_choice(turn, choice)
 }
 
-fn allows_switch(error: &AgentError) -> bool {
+fn allows_switch(error: &AgentError, bot: bool) -> bool {
     matches!(
         error.code.as_str(),
         "provider_retry_exhausted" | "provider_quota"
+    ) || (bot && bot_target_unavailable(error))
+}
+
+pub(super) fn bot_target_unavailable(error: &AgentError) -> bool {
+    matches!(
+        error.code.as_str(),
+        "unsupported_executor"
+            | "provider_auth"
+            | "provider_limit"
+            | "provider_unavailable"
+            | "account_missing"
+            | "account_disabled"
+            | "catalog_unavailable"
+            | "invalid_model"
+            | "credential_missing"
+            | "account_mismatch"
+            | "claude_provider"
+            | "muse_provider"
     )
 }
 
@@ -53,7 +77,7 @@ pub(super) async fn recover(
     execution: Option<&workflow::Execution>,
     error: &AgentError,
 ) -> Result<bool, AgentError> {
-    if !allows_switch(error) || *signal.borrow() {
+    if !allows_switch(error, true) || *signal.borrow() {
         return Ok(false);
     }
     let Some(execution) = execution else {
@@ -97,10 +121,15 @@ fn switch(data: &mut SessionData, choice: &ModelChoice, quota: bool) {
     let reason = if quota {
         "atingiu o limite de uso informado pelo provedor"
     } else {
-        "ficou indisponível durante a recuperação"
+        "ficou indisponível"
+    };
+    let backup_label = if current.turn.bot_speaker.is_some() {
+        "modelo reserva"
+    } else {
+        "modelo secundário"
     };
     let notice = format!(
-        "O modelo {} {reason}. Continuando com o modelo secundário {} e preservando o progresso desta tarefa.",
+        "O modelo {} {reason}. Continuando com o {backup_label} {} e preservando o progresso desta tarefa.",
         previous.model, choice.model,
     );
     let source = ModelChoice {
@@ -117,7 +146,7 @@ fn switch(data: &mut SessionData, choice: &ModelChoice, quota: bool) {
             "from": source,
             "to": choice,
         },
-        "content":"The primary provider could not continue due to a connection or usage-limit failure. Continue the same task using the confirmed conversation and tool receipts. Do not repeat completed actions. Verify uncertain effects before retrying them.",
+        "content":"The primary model or provider was unavailable. Continue the same task using the confirmed conversation and tool receipts. Do not repeat completed actions. Verify uncertain effects before retrying them.",
     }));
     choice.apply(&mut current.turn.options);
     current.turn.context_window = None;
@@ -322,5 +351,62 @@ mod tests {
             .unwrap();
         assert!(marker["from"].get("serviceTier").is_none());
         assert_eq!(marker["to"]["serviceTier"], "priority");
+    }
+
+    #[test]
+    fn unavailable_bot_account_uses_the_reserve_for_only_one_execution() {
+        let fixture = Fixture::new();
+        let session = session(&fixture);
+        let reserve = secondary();
+        let primary = ModelChoice {
+            account: "primary-account".into(),
+            model: "primary-model".into(),
+            fallback: Some(Box::new(reserve.clone())),
+            ..secondary()
+        };
+        let mut bot_options = options(ApprovalMode::Yolo);
+        bot_model::apply(&primary, &mut bot_options);
+        let speaker = bot_runtime::Speaker {
+            id: "bot".into(),
+            name: "Bot".into(),
+        };
+        let unavailable = AgentError::new("account_missing", "Disconnected account");
+        session
+            .reserve("First".into(), bot_options.clone())
+            .unwrap();
+        session
+            .update(true, |data| {
+                let turn = data.turns.last_mut().unwrap();
+                assert!(!eligible(turn, &reserve, &unavailable, false));
+                turn.turn.bot_speaker = Some(speaker.clone());
+                assert!(eligible(turn, &reserve, &unavailable, false));
+                assert!(eligible(
+                    turn,
+                    &reserve,
+                    &AgentError::new("provider_auth", "Invalid credentials"),
+                    false
+                ));
+                assert!(!eligible(
+                    turn,
+                    &reserve,
+                    &AgentError::new("provider_refusal", "Refused"),
+                    false
+                ));
+                switch(data, &reserve, false);
+                let turn = data.turns.last().unwrap();
+                assert_eq!(turn.turn.options.model, reserve.model);
+                assert!(bot_model::on_confirmed_secondary(turn, &primary));
+                assert!(!eligible(turn, &reserve, &unavailable, false));
+            })
+            .unwrap();
+        finish(&session, Ok(()));
+        session
+            .submit_bot_message("Next".into(), bot_options, vec![], speaker, false)
+            .unwrap();
+        let data = session.data.lock().unwrap();
+        let next = data.turns.last().unwrap();
+        assert_eq!(next.turn.options.model, primary.model);
+        assert_eq!(next.turn.options.model_selection.as_ref(), Some(&primary));
+        assert!(!used(next));
     }
 }

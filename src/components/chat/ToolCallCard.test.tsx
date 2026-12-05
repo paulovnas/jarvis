@@ -9,6 +9,13 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn().mockResolvedValue
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 describe("ToolCallCard Web Search", () => {
+  it("shows the confirmed name and group membership of a bot created in chat", async () => {
+    const user = userEvent.setup();
+    render(<ToolCallCard tool={{ id: "r1", name: "bot_create", status: "completed", args: { name: "Revisora" }, output: JSON.stringify({ botId: "review", name: "Revisora", created: true, addedToGroup: true }) }} />);
+    await user.click(screen.getByRole("button", { name: /Criar bot.*Revisora/ }));
+    expect(screen.getByText("Bot Revisora criado e adicionado ao grupo.")).toBeVisible();
+  });
+
   it("names native observation and distinguishes native input from read-only activity", () => {
     const { rerender } = render(<ToolCallCard tool={{ id: "observe", name: "computer_observe", status: "completed", args: { targetId: "safari-window" }, output: "observação" }} />);
     expect(screen.getByRole("button", { name: /Computador · Observar janela.*safari-window/ })).toBeVisible();

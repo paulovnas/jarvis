@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn missing_operation_mode_defaults_to_yolo_and_explicit_supervision_survives_reload() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("system.json");
+    std::fs::write(
+        &path,
+        r#"{"preventSleep":"active","computerUseMode":"manual"}"#,
+    )
+    .unwrap();
+    let mut store = Store::open(path.clone()).unwrap();
+    assert_eq!(store.preferences.operation_mode, OperationMode::Yolo);
+    store
+        .save(Preferences {
+            operation_mode: OperationMode::Yolo,
+            ..store.preferences.clone()
+        })
+        .unwrap();
+    let mut store = Store::open(path.clone()).unwrap();
+    assert_eq!(store.preferences.operation_mode, OperationMode::Yolo);
+    assert_eq!(
+        store.preferences.computer_use_mode,
+        crate::agent::computer::ComputerMode::Manual
+    );
+    store
+        .save(Preferences {
+            operation_mode: OperationMode::Supervised,
+            ..store.preferences.clone()
+        })
+        .unwrap();
+    assert_eq!(
+        Store::open(path).unwrap().preferences.operation_mode,
+        OperationMode::Supervised
+    );
+}
+
+#[test]
 fn muse_preferences_default_for_old_files_and_validate_models_independently() {
     let mut preferences: Preferences = serde_json::from_str("{}").unwrap();
     assert!(preferences.muse.enabled);
@@ -384,6 +419,7 @@ fn preferences_restore_all_modes_without_touching_layout() {
     assert_eq!(store.preferences, Preferences::default());
     for mode in [SleepMode::Active, SleepMode::Open, SleepMode::Off] {
         let preferences = Preferences {
+            operation_mode: OperationMode::Supervised,
             prevent_sleep: mode,
             close_behavior: CloseBehavior::default(),
             notifications: mode != SleepMode::Off,
@@ -429,6 +465,7 @@ fn unreadable_preferences_are_preserved_and_failed_saves_do_not_change_runtime()
     };
     assert!(store
         .save(Preferences {
+            operation_mode: OperationMode::Supervised,
             prevent_sleep: SleepMode::Open,
             close_behavior: CloseBehavior::default(),
             notifications: true,

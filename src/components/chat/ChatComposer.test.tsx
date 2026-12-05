@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ChatComposer, type ProviderModelGroup } from "./ChatComposer";
 import type { ChatDraft } from "@/core/chat";
+import type { BotConversation } from "@/core/bots";
 import { chatOptions, emptyChat, savedTurn } from "@/test/chat-fixtures";
 import { toast } from "sonner";
 import { invoke } from "@tauri-apps/api/core";
@@ -36,6 +37,86 @@ async function openModel(user: ReturnType<typeof userEvent.setup>, name: RegExp)
 }
 
 describe("ChatComposer model reasoning", () => {
+  it("inserts a bot mention into a multipart group draft without losing its attachment", async () => {
+    const user = userEvent.setup();
+    const lead: BotConversation["recipient"] = { id: "lead", name: "Planejador", description: "", instructions: "", soul: "", memory: "", model: null, appearance: { color: "cyan", shape: "round", eyes: "round" }, isDefault: false, sectionId: null, conversationId: null };
+    const reviewer = { ...lead, id: "review", name: "Revisora" };
+    const attachment = { id: "doc", conversationId: "c1", name: "contrato.md", mime: "text/markdown", size: 10, kind: "document" as const };
+    const drafts = new Map<string, ChatDraft>([["c1", { content: "Confira o contrato", parts: [{ type: "text", text: "Confira o contrato" }, { type: "attachment", attachment }] }]]);
+    const send = vi.fn().mockResolvedValue(true);
+    await renderComposer(<ChatComposer draftKey="c1" drafts={drafts} modelGroups={models} onSendMessage={send} botConversation={{ recipient: lead, members: [lead, reviewer], bots: [lead, reviewer] }} />);
+    await user.click(screen.getByRole("button", { name: "Mencionar bot" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Revisora" }));
+    expect(screen.getByRole("textbox", { name: "Mensagem" })).toHaveTextContent('@"Revisora"');
+    await user.click(screen.getByRole("button", { name: "Enviar mensagem" }));
+    expect(send).toHaveBeenCalledWith(expect.stringContaining('@"Revisora"'), expect.any(Object), expect.arrayContaining([{ type: "attachment", attachment }, { type: "text", text: '@"Revisora" ' }]));
+  });
+
+  it("uses the mentioned bot's saved model and reasoning while another bot is running", async () => {
+    const user = userEvent.setup();
+    const admin: BotConversation["recipient"] = { id: "admin", name: "Planejador", description: "", instructions: "", soul: "", memory: "", model: { account: "pessoal", model: "compact", reasoning: "medium" }, appearance: { color: "cyan", shape: "round", eyes: "round" }, isDefault: false, sectionId: null, conversationId: null };
+    const reviewer = { ...admin, id: "review", name: "Revisora", model: { account: "pessoal", model: "flexible", reasoning: "high" } };
+    const draft = '@"Revisora" Confira a autorização.';
+    const drafts = new Map([["c1", { content: draft }]]);
+    const send = vi.fn().mockResolvedValue(true);
+    const edit = vi.fn();
+    await renderComposer(<ChatComposer draftKey="c1" drafts={drafts} modelGroups={models} running initialOptions={savedTurn().options}
+      onSendMessage={send} onEditBot={edit} botConversation={{ recipient: admin, members: [admin, reviewer], bots: [admin, reviewer] }} />);
+    const model = screen.getByRole("button", { name: "Editar modelo e raciocínio de Revisora" });
+    expect(model).toHaveTextContent("Flexible · Alto");
+    expect(screen.queryByRole("button", { name: "Selecionar modelo de IA" })).not.toBeInTheDocument();
+    await user.click(model);
+    expect(edit).toHaveBeenCalledWith("review");
+    await user.click(screen.getByRole("button", { name: "Enviar mensagem" }));
+    expect(send).toHaveBeenCalledWith(draft, expect.objectContaining({ account: "pessoal", model: "flexible", reasoning: "high" }));
+  });
+
+  it("lets the native bot resolve its default without borrowing a model from the chat history", async () => {
+    const user = userEvent.setup();
+    const bot: BotConversation["recipient"] = { id: "main", name: "Jarvito", description: "", instructions: "", soul: "", memory: "", model: null, appearance: { color: "cyan", shape: "round", eyes: "round" }, isDefault: true, sectionId: null, conversationId: "c1" };
+    const send = vi.fn().mockResolvedValue(true);
+    await renderComposer(<ChatComposer modelGroups={[]} initialOptions={savedTurn().options} onSendMessage={send}
+      botConversation={{ recipient: bot, members: [], bots: [bot] }} />);
+    expect(screen.getByText("Padrão do Jarvis")).toBeVisible();
+    await user.type(screen.getByRole("textbox", { name: "Mensagem" }), "Crie um bot Planejador");
+    await user.click(screen.getByRole("button", { name: "Enviar mensagem" }));
+    expect(send).toHaveBeenCalledWith("Crie um bot Planejador", expect.objectContaining({ account: "", model: "", reasoning: null }));
+  });
+
+  it("changes a direct bot's next execution from the composer while a turn is running", async () => {
+    const user = userEvent.setup();
+    const fallback = { account: "pessoal", model: "plain", reasoning: null };
+    const initial = { account: "pessoal", model: "compact", reasoning: "medium", fallback };
+    const bot: BotConversation["recipient"] = {
+      id: "main", name: "Jarvito", description: "", instructions: "", soul: "", memory: "",
+      model: initial, appearance: { color: "cyan", shape: "round", eyes: "round" },
+      isDefault: true, sectionId: null, conversationId: "c1",
+    };
+    const onSave = vi.fn();
+    const onSendMessage = vi.fn().mockResolvedValue(true);
+    const props = { modelGroups: models, onSendMessage, running: true };
+    const view = await renderComposer(<ChatComposer {...props}
+      botConversation={{ recipient: bot, members: [], bots: [bot] }} botModelControl={{ saving: false, onSave }} />);
+    const picker = screen.getByRole("button", { name: "Selecionar modelo do bot" });
+    expect(picker).toHaveTextContent("Compact");
+    await user.click(picker);
+    (await screen.findByRole("menuitem", { name: "OpenAI Codex · pessoal" })).focus();
+    await user.keyboard("{ArrowRight}");
+    (await screen.findByRole("menuitem", { name: /^Flexible/ })).focus();
+    await user.keyboard("{ArrowRight}");
+    await user.click(await screen.findByRole("menuitem", { name: "Alto" }));
+    const selected = { ...initial, executor: "jarvis" as const, model: "flexible", reasoning: "high" };
+    expect(onSave).toHaveBeenCalledWith(selected);
+
+    const updatedBot = { ...bot, model: selected };
+    view.rerender(<ChatComposer {...props}
+      botConversation={{ recipient: updatedBot, members: [], bots: [updatedBot] }} botModelControl={{ saving: false, onSave }} />);
+    expect(picker).toHaveTextContent("Flexible · Alto");
+    await user.type(screen.getByRole("textbox", { name: "Mensagem" }), "Agora verifique os testes.");
+    await user.click(screen.getByRole("button", { name: "Enviar mensagem" }));
+    expect(onSendMessage).toHaveBeenCalledWith("Agora verifique os testes.", expect.objectContaining({ model: "flexible", reasoning: "high" }));
+  });
+
   it("omits the redundant execution label while preserving compaction, stop, and drafts", async () => {
     const user = userEvent.setup();
     const stop = vi.fn().mockResolvedValue(undefined);
@@ -172,7 +253,7 @@ describe("ChatComposer model reasoning", () => {
     expect(screen.getByRole("button", { name: "Selecionar modelo de IA" })).toHaveTextContent("Indisponível");
     await user.type(screen.getByRole("textbox"), "Meu pedido{Enter}");
     expect(send).not.toHaveBeenCalled(); expect(screen.getByRole("textbox")).toHaveTextContent("Meu pedido");
-    expect(notice).toHaveBeenCalledWith("Chat: modelo indisponível", expect.anything());
+    expect(notice).not.toHaveBeenCalledWith("Chat: modelo indisponível", expect.anything());
   });
   it("uses the explicit chat remap when it arrives, without switching conversations", async () => {
     const user = userEvent.setup(); const send = vi.fn().mockResolvedValue(true);

@@ -81,12 +81,12 @@ impl StepContext {
 
     pub(super) fn capture_with_observations(
         session: &Session,
-        home: &Path,
-        conversation: &str,
+        observation: (&Path, &str),
         options: &TurnOptions,
         instructions: &str,
         tools: &[Value],
         capabilities: &Arc<super::provider::ModelCapabilities>,
+        bot_reference: Option<&str>,
     ) -> Result<Self, AgentError> {
         let data = session.data.lock().map_err(|_| AgentError::internal())?;
         Self::from_data(
@@ -95,7 +95,7 @@ impl StepContext {
             instructions,
             tools,
             capabilities,
-            Some((home, conversation)),
+            Some((observation.0, observation.1, bot_reference)),
         )
     }
 
@@ -105,7 +105,7 @@ impl StepContext {
         instructions: &str,
         tools: &[Value],
         capabilities: &Arc<super::provider::ModelCapabilities>,
-        observations: Option<(&Path, &str)>,
+        observations: Option<(&Path, &str, Option<&str>)>,
     ) -> Result<Self, AgentError> {
         let authorized: Vec<Value> = data
             .turns
@@ -133,6 +133,10 @@ impl StepContext {
                 "O contexto perdeu a solicitação original do usuário. A execução foi interrompida antes de consultar o provedor.",
             ));
         }
+        if let Some((_, _, Some(reference))) = observations {
+            input.push(serde_json::json!({"role":"user","content":reference}));
+            digest.update(ItemKind::Runtime.label().as_bytes());
+        }
         let mut encoded_input = serde_json::to_vec(&input).map_err(|_| AgentError::internal())?;
         if encoded_input.len() > MAX_PROVIDER_CONTEXT_BYTES {
             return Err(AgentError::new(
@@ -142,7 +146,7 @@ impl StepContext {
         }
         let mut instructions = Cow::Borrowed(instructions);
         if capabilities.input.image {
-            if let Some(image) = observations.and_then(|(home, conversation)| {
+            if let Some(image) = observations.and_then(|(home, conversation, _)| {
                 observation_image(data, home, conversation, &input)
             }) {
                 input.push(image);
@@ -584,12 +588,12 @@ mod tests {
         capabilities.input.image = supports_images;
         StepContext::capture_with_observations(
             session,
-            &fixture.root,
-            &session.id,
+            (&fixture.root, &session.id),
             &options(ApprovalMode::Yolo),
             "stable",
             &[super::super::vision::definition()],
             &Arc::new(capabilities),
+            None,
         )
         .unwrap()
     }
@@ -702,12 +706,12 @@ mod tests {
         assert!(outgoing_images(&observation_step(&fixture, &child, true)).is_empty());
         let step = StepContext::capture_with_observations(
             &child,
-            &fixture.root,
-            owner,
+            (&fixture.root, owner),
             &options(ApprovalMode::Yolo),
             "stable",
             &[],
             &capabilities(),
+            None,
         )
         .unwrap();
         assert_eq!(outgoing_images(&step).len(), 1);

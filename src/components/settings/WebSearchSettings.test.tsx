@@ -59,7 +59,9 @@ describe("WebSearchSettings", () => {
     render(<WebSearchSettings kind="image_generation" accounts={[account("codex"), account("google", "antigravity")]} />);
     expect(await screen.findByRole("combobox", { name: "Provedor de Gerar imagens" })).toHaveTextContent("codex · Indisponível");
     expect(screen.getByRole("combobox", { name: "Modelo de Gerar imagens" })).toHaveTextContent("gpt-image-2 · Indisponível");
-    expect(screen.getByRole("alert")).toHaveTextContent("O modelo gpt-image-2 não está disponível");
+    expect(screen.getByRole("alert")).toHaveTextContent("O modelo gpt-image-2 não está disponível para gerar imagens. Selecione uma conta Antigravity para usar Gemini 3.1 Flash Image ou escolha Desligado.");
+    expect(invokeMock).toHaveBeenCalledExactlyOnceWith("get_image_generation_config");
+    expect(toast.error).not.toHaveBeenCalled();
   });
   it("disponibiliza Vision Custom pela capacidade declarada, sem presumir pelo nome", async () => {
     const custom = customAccountFixture(); const user = userEvent.setup();
@@ -185,7 +187,7 @@ describe("WebSearchSettings", () => {
     render(<WebSearchSettings accounts={[account("openai-codex-outra")]} />);
     expect(await screen.findByRole("combobox", { name: "Provedor de Web Search" })).toHaveTextContent("openai-codex-ausente · Indisponível");
     expect(screen.getByRole("alert")).toHaveTextContent("O provedor openai-codex-ausente não existe mais");
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Web Search: modelo indisponível", expect.objectContaining({ description: expect.stringContaining("openai-codex-ausente") })));
+    expect(toast.error).not.toHaveBeenCalled();
     expect(invokeMock).toHaveBeenCalledTimes(1);
   });
 });

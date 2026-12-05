@@ -110,7 +110,7 @@ export function ProjectLearningSettings({ projectId }: { projectId: string }) {
         {snapshot.pending > 0 && <p role="status" className="text-xs text-muted-foreground">{snapshot.pending} feedback(s) aguardando análise em segundo plano. O chat continua normalmente.</p>}
         {snapshot.notice && <Alert><AlertDescription>{snapshot.notice}</AlertDescription></Alert>}
         <div className="flex flex-wrap items-center gap-2">
-          <Input aria-label="Buscar aprendizados" placeholder="Buscar por assunto ou pasta…" value={filter} onChange={e => setFilter(e.target.value)} className="min-w-0 flex-1 sm:max-w-sm" />
+          <Input aria-label="Buscar aprendizados" placeholder="Buscar por assunto ou pasta…" value={filter} onChange={e => setFilter(e.target.value)} className="min-w-0 flex-1 sm:max-w-sm @max-xl/group-options:max-w-none @max-xl/group-options:basis-full" />
           <Button variant="outline" size="sm" disabled={busy || snapshot.lessons.length === 0} onClick={() => void exportLessons()}><Download className="size-3.5" />Exportar</Button>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void previewImport()}><Upload className="size-3.5" />Importar</Button>
           <span className="text-xs text-muted-foreground">{snapshot.lessons.length}/200 lições</span>
