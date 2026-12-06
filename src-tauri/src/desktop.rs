@@ -306,6 +306,7 @@ impl DesktopState {
         Ok(())
     }
 
+    #[cfg(any(not(target_os = "windows"), test))]
     pub(crate) fn companion_position(&self) -> Option<CompanionPosition> {
         self.store
             .lock()
@@ -335,7 +336,7 @@ impl DesktopState {
             .map(|_| ())
     }
 
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     pub(crate) fn save_companion_dock_vertical_position(
         &self,
         position: u16,
@@ -361,6 +362,7 @@ impl DesktopState {
         Ok(store.preferences.companion_dock.clone())
     }
 
+    #[cfg(any(not(target_os = "windows"), test))]
     pub(crate) fn save_companion_position(
         &self,
         position: CompanionPosition,

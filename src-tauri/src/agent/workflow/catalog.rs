@@ -713,7 +713,7 @@ fn apply(catalog: &mut Catalog, mutation: Mutation) -> Result<(), AgentError> {
     match mutation {
         Mutation::SaveAgent { agent } => {
             if !storage::valid_id(&agent.id) {
-                return Err(invalid("Agentes Jarvis são somente leitura."));
+                return Err(invalid("Agentes do Mutira são somente leitura."));
             }
             if let Some(current) = catalog.agents.iter_mut().find(|a| a.id == agent.id) {
                 *current = agent;
@@ -723,7 +723,7 @@ fn apply(catalog: &mut Catalog, mutation: Mutation) -> Result<(), AgentError> {
         }
         Mutation::SaveFlow { flow } => {
             if !storage::valid_id(&flow.id) {
-                return Err(invalid("Fluxos Jarvis são somente leitura."));
+                return Err(invalid("Fluxos do Mutira são somente leitura."));
             }
             if let Some(current) = catalog.flows.iter_mut().find(|f| f.id == flow.id) {
                 *current = flow;

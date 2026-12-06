@@ -59,7 +59,7 @@ describe("settings backup", () => {
     await user.click(screen.getByRole("button", { name: "Escolher destino" }));
 
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("export_settings_backup", { path: "/tmp/Jarvis-backup.zip" }));
-    expect(saveMock).toHaveBeenCalledWith(expect.objectContaining({ filters: [{ name: "Backup do Jarvis", extensions: ["zip"] }] }));
+    expect(saveMock).toHaveBeenCalledWith(expect.objectContaining({ title: "Salvar backup do Mutira", defaultPath: expect.stringMatching(/^Mutira-backup-.*\.zip$/), filters: [{ name: "Backup do Mutira", extensions: ["zip"] }] }));
     expect(toast.success).toHaveBeenCalledWith("Backup criado", expect.objectContaining({ description: expect.stringContaining("2 KB") }));
   });
 

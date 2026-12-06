@@ -60,6 +60,7 @@ it("requires essential Core tools but leaves Context7 optional before providers"
   const user = userEvent.setup(); const complete = vi.fn();
   render(<Onboarding saving={false} onComplete={complete} />);
   expect(screen.getByRole("heading", { name: "Bem-vindo ao Mutira" })).toBeVisible();
+  expect(screen.getByText("Monte uma equipe de bots para planejar, construir e revisar código.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Avançar" }));
   await screen.findByText("6/6 essenciais");
   expect(screen.getByRole("heading", { name: "Graft" })).toBeVisible();
@@ -100,6 +101,7 @@ it("keeps tool settings visible after connection and sets the initial bot model 
   await waitFor(() => expect(screen.getByRole("button", { name: "Avançar" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Avançar" }));
   expect(screen.queryByLabelText("Espaço padrão")).not.toBeInTheDocument();
+  expect(screen.getByText("Converse com Muti ou crie seu primeiro grupo.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Começar" }));
   expect(complete).toHaveBeenCalledWith(expect.objectContaining({ executor: "jarvis", account: expect.any(String), model: expect.any(String) }));
   expect(invokeMock).not.toHaveBeenCalledWith("set_agent_model", expect.anything());

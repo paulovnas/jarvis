@@ -6,7 +6,7 @@ const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 pub(super) async fn capture(view: &tauri::Webview) -> Result<Vec<u8>, AgentError> {
     let window = view.window();
     if window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false) {
-        return Err(error("Restaure a janela do Jarvis para capturar a página."));
+        return Err(error("Restaure a janela do Mutira para capturar a página."));
     }
     let session = cdp::session(view)?;
     #[cfg(windows)]

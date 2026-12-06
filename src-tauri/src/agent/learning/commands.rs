@@ -211,8 +211,8 @@ pub(crate) async fn export_project_learning(
             .dialog()
             .file()
             .set_title("Exportar aprendizados do projeto")
-            .add_filter("Aprendizados Jarvis", &["json"])
-            .set_file_name("aprendizados-jarvis.json")
+            .add_filter("Aprendizados do Mutira", &["json"])
+            .set_file_name("aprendizados-mutira.json")
             .blocking_save_file()
         else {
             return Ok(false);
@@ -236,7 +236,7 @@ pub(crate) async fn preview_project_learning_import(
             .dialog()
             .file()
             .set_title("Importar aprendizados do projeto")
-            .add_filter("Aprendizados Jarvis", &["json"])
+            .add_filter("Aprendizados do Mutira", &["json"])
             .blocking_pick_file()
         else {
             return Ok(None);

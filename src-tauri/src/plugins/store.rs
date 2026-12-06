@@ -941,7 +941,7 @@ async fn prepare_package(
     if stage.path().starts_with(&input) {
         return Err(error(
             "invalid_plugin_path",
-            "Importe a pasta do pacote, não uma pasta que contenha o armazenamento do Jarvis.",
+            "Importe a pasta do pacote, não uma pasta que contenha o armazenamento do Mutira.",
         ));
     }
     copy_package(&input, &root)?;

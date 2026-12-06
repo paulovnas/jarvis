@@ -23,6 +23,7 @@ use std::{collections::HashSet, fs, path::Path};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub(crate) const PRIMARY_BOT_ID: &str = "jarvito";
+pub(crate) const PRIMARY_BOT_NAME: &str = "Muti";
 pub(crate) const MAX_DOCUMENT: usize = 16 * 1024;
 const MAX_LABEL_LENGTH: usize = 120;
 const PROFILE_COLUMNS: &str =
@@ -1050,7 +1051,7 @@ async fn run<T: Send + 'static>(
     let home = app
         .path()
         .home_dir()
-        .map_err(|_| error("Não foi possível localizar a pasta de dados do Jarvis."))?;
+        .map_err(|_| error("Não foi possível localizar a pasta de dados do Mutira."))?;
     tauri::async_runtime::spawn_blocking(move || {
         state.with_connection(&home, |db| operation(db, &home))
     })

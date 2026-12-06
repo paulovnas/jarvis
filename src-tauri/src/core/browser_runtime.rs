@@ -126,7 +126,7 @@ pub(super) fn snapshot() -> Status {
             diagnostics: vec![Check::result(
                 "Aplicativo",
                 Err(error(
-                    "Não foi possível verificar o navegador incluído no Jarvis.",
+                    "Não foi possível verificar o navegador incluído no Mutira.",
                 )),
                 "",
             )],

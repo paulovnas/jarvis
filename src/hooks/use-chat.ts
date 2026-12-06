@@ -379,7 +379,7 @@ export function useChat(conversationId: string | null) {
     try {
       const result = await invoke<unknown>("retry_agent_turn", { conversationId: id, turnId, choice });
       if (generation.current === request) accept(result, id);
-      toast.success("Execução retomada", { description: "O Jarvis continuará do último estado salvo sem repetir ações automaticamente." });
+      toast.success("Execução retomada", { description: "O Mutira continuará do último estado salvo sem repetir ações automaticamente." });
       return true;
     } catch (cause) {
       toast.error(libraryError(cause, "Não foi possível retomar esta execução."));

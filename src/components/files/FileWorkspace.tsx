@@ -40,7 +40,7 @@ function FileSkeleton() {
 class ViewerBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  render() { return this.state.failed ? <p role="alert" className="p-5 text-sm text-destructive">Não foi possível carregar o visualizador. Reabra o Jarvis para tentar novamente.</p> : this.props.children; }
+  render() { return this.state.failed ? <p role="alert" className="p-5 text-sm text-destructive">Não foi possível carregar o visualizador. Reabra o Mutira para tentar novamente.</p> : this.props.children; }
 }
 
 export function FileWorkspace({ files, browser, http, onAnalyzeHttp, terminalLauncher, browserBanner, artifacts, onReviseArtifact, kanban, projectChats, children }: { files?: ProjectFilesController; browser?: BrowserController; http?: HttpClientController; onAnalyzeHttp?: (run: HttpRun) => void; terminalLauncher?: ReactNode; browserBanner?: ReactNode; artifacts?: ArtifactWorkspaceController; onReviseArtifact?: (artifact: Artifact) => void; kanban?: { selected: boolean; onSelect: (selected: boolean) => void; content: ReactNode }; projectChats?: ProjectChatTabs; children: ReactNode }) {

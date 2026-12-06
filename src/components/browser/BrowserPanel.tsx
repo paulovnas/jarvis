@@ -24,7 +24,7 @@ function ExternalViewport({ browser, tab }: { browser: BrowserController; tab: B
     <Badge variant="outline" className={connected ? "text-onedark-green" : "text-muted-foreground"}>{connected ? "Extensão conectada" : "Aguardando conexão"}</Badge>
     {(browser.snapshot.extensionError || error || status?.error) && <p role="alert" className="max-w-md text-xs text-destructive">{browser.snapshot.extensionError ?? error ?? status?.error}</p>}
     <div className="flex items-center gap-2"><Button variant="secondary" disabled={!connected} className="cursor-pointer" onClick={() => void browser.command({ action: "select", id: tab.id })}><ExternalLink className="size-3.5" />Ver no navegador</Button><Hint content="Reconectar o controle desta aba após fechar o DevTools"><Button variant="outline" size="icon" disabled={!connected} aria-label="Reconectar controle da aba" className="cursor-pointer" onClick={() => void browser.command({ action: "attach", id: tab.id })}><RefreshCw className="size-3.5" /></Button></Hint></div>
-    {!connected && <p className="max-w-sm text-xs leading-5 text-muted-foreground">Abra o navegador conectado ao Jarvis. Para configurar a extensão, acesse Configurações → Navegador.</p>}
+    {!connected && <p className="max-w-sm text-xs leading-5 text-muted-foreground">Abra o navegador conectado ao Mutira. Para configurar a extensão, acesse Configurações → Navegador.</p>}
   </section>;
 }
 

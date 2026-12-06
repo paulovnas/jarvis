@@ -20,13 +20,13 @@ it("blocks project flows in a global chat and keeps image generation available",
   expect(change).toHaveBeenCalledWith("image_generator");
 });
 
-it("offers the five Jarvis flows with descriptions and commits only the chosen flow", async () => {
+it("offers the five Mutira flows with descriptions and commits only the chosen flow", async () => {
   const user = userEvent.setup(), change = vi.fn();
   render(<FlowPicker value="standard" onChange={change} />);
   await user.click(screen.getByRole("button", { name: "Selecionar fluxo" }));
   const list = await screen.findByRole("listbox", { name: "Opções de fluxo e agente" });
   expect(within(list).getAllByRole("option")).toHaveLength(5);
-  expect(within(list).getByText("Fluxos Jarvis")).toBeVisible();
+  expect(within(list).getByText("Fluxos do Mutira")).toBeVisible();
   const designer = within(list).getByRole("option", { name: "Designer" });
   expect(within(designer).getByText("Implementação especializada em design e frontend.")).toBeVisible();
   await user.click(designer);
@@ -37,7 +37,7 @@ it("blocks selection during execution", () => {
   expect(screen.getByRole("button", { name: "Selecionar fluxo" })).toBeDisabled();
 });
 
-it("selects a saved custom flow without changing the five Jarvis choices", async () => {
+it("selects a saved custom flow without changing the five Mutira choices", async () => {
   const user = userEvent.setup(), change = vi.fn();
   render(<FlowPicker value="standard" onChange={change} customFlows={[customFlow]} />);
   await user.click(screen.getByRole("button", { name: "Selecionar fluxo" }));
@@ -106,15 +106,15 @@ it("filters flows and agents while keeping native and custom groups distinct", a
   await user.click(screen.getByRole("button", { name: "Selecionar fluxo" }));
   const list = await screen.findByRole("listbox");
   expect(within(list).getAllByRole("option")).toHaveLength(8);
-  for (const heading of ["Fluxos Jarvis", "Fluxos personalizados", "Agentes Jarvis", "Agentes personalizados"]) expect(within(list).getByText(heading)).toBeVisible();
+  for (const heading of ["Fluxos do Mutira", "Fluxos personalizados", "Agentes do Mutira", "Agentes personalizados"]) expect(within(list).getByText(heading)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Fluxos" }));
   expect(within(list).getAllByRole("option")).toHaveLength(6);
-  expect(within(list).queryByText("Agentes Jarvis")).not.toBeInTheDocument();
+  expect(within(list).queryByText("Agentes do Mutira")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Agentes" }));
   expect(within(list).getAllByRole("option")).toHaveLength(2);
-  expect(within(list).getByText("Agentes Jarvis")).toBeVisible();
+  expect(within(list).getByText("Agentes do Mutira")).toBeVisible();
   expect(within(list).getByText("Agentes personalizados")).toBeVisible();
-  expect(within(list).queryByText("Fluxos Jarvis")).not.toBeInTheDocument();
+  expect(within(list).queryByText("Fluxos do Mutira")).not.toBeInTheDocument();
   const search = screen.getByRole("combobox", { name: "Buscar fluxo ou agente" });
   await user.click(search);
   await user.keyboard("{ArrowDown}");

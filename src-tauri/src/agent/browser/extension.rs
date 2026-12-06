@@ -620,7 +620,7 @@ fn interrupted(mutation: bool) -> AgentError {
     if mutation {
         failure("browser_outcome_unknown", "A conexão não confirmou o resultado da ação. Ela pode ter ocorrido. Inspecione a aba antes de decidir o próximo passo; não repita a ação automaticamente.")
     } else {
-        failure("browser_extension_disconnected", "A extensão não respondeu. Verifique se o navegador está aberto e conectado ao Jarvis e tente consultar a aba novamente.")
+        failure("browser_extension_disconnected", "A extensão não respondeu. Verifique se o navegador está aberto e conectado ao Mutira e tente consultar a aba novamente.")
     }
 }
 struct PendingGuard {
@@ -723,7 +723,7 @@ pub(crate) async fn request(
         let connection = state.connection.as_ref().ok_or_else(|| {
             failure(
                 "browser_extension_disconnected",
-                "Conecte a extensão nas configurações do Jarvis e mantenha o navegador aberto.",
+                "Conecte a extensão nas configurações do Mutira e mantenha o navegador aberto.",
             )
         })?;
         connection.outgoing.try_send(Message::Text(json!({"type":"request","id":id,"conversationId":conversation,"request":request}).to_string().into()))
@@ -794,7 +794,7 @@ fn install_assets(source: &Path, target: &Path) -> Result<(), AgentError> {
     if !source.join("manifest.json").is_file() {
         return Err(failure(
             "browser_extension_assets",
-            "Os arquivos da extensão não estão disponíveis nesta instalação. Atualize o Jarvis.",
+            "Os arquivos da extensão não estão disponíveis nesta instalação. Atualize o Mutira.",
         ));
     }
     let parent = target.parent().ok_or_else(storage_error)?;

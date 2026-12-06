@@ -75,8 +75,10 @@ it("opens a published artifact in its own tab and keeps the chat draft available
 });
 
 it("imports through the active library and exports the exact displayed version", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({ items: [], hasMore: false });
   const user = userEvent.setup();
   render(<Workspace />);
+  expect(await screen.findByText("Peça a um bot para criar um artefato ou adicione um arquivo local.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Adicionar arquivo" }));
   expect(await screen.findByRole("heading", { name: "Resumo da operação" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Salvar" }));

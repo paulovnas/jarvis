@@ -1465,7 +1465,7 @@ pub(super) fn mark_interrupted(turn: &mut StoredTurn) {
     turn.turn.active_since = None;
     turn.turn.error = Some(AgentError::new(
         "interrupted",
-        "O Jarvis foi encerrado durante esta execução. Revise os arquivos antes de continuar; ferramentas não foram repetidas.",
+        "O Mutira foi encerrado durante esta execução. Revise os arquivos antes de continuar; ferramentas não foram repetidas.",
     ));
 }
 

@@ -50,6 +50,7 @@ describe("system preferences", () => {
     const view = render(<SystemSettings />);
     const control = await screen.findByRole("combobox", { name: "Modo de operação" });
     expect(control).toHaveTextContent("YOLO");
+    expect(control).toHaveAccessibleDescription(/executar comandos no computador/);
 
     const supervised = { ...legacy, preferences: { ...legacy.preferences, operationMode: "supervised" } };
     call.mockResolvedValue(supervised);
@@ -71,12 +72,15 @@ describe("system preferences", () => {
   });
 
   it("offers the close behavior when the native tray is supported and saves it independently", async () => {
-    call.mockResolvedValue({ ...initial, traySupported: true });
+    const windows = { ...initial, traySupported: true, companionSupported: false };
+    call.mockResolvedValue(windows);
     const user = userEvent.setup();
     const view = render(<SystemSettings />);
     const control = await screen.findByRole("combobox", { name: "Ao fechar o Mutira" });
     expect(control).toHaveTextContent("Minimizar na bandeja");
-    call.mockResolvedValue({ ...initial, traySupported: true, preferences: { ...initial.preferences, closeBehavior: "exit" } });
+    expect(screen.getByText("Na bandeja, as tarefas continuam. Use Encerrar no menu da bandeja para sair.")).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Dock na área de trabalho" })).not.toBeInTheDocument();
+    call.mockResolvedValue({ ...windows, preferences: { ...initial.preferences, closeBehavior: "exit" } });
     await user.click(control);
     await user.click(await screen.findByRole("option", { name: "Encerrar" }));
     await waitFor(() => expect(control).toHaveTextContent("Encerrar"));
@@ -148,19 +152,26 @@ describe("system preferences", () => {
     expect(within(panel).getByRole("switch", { name: "Notificações do sistema" })).toHaveAttribute("data-size", "sm");
     expect(screen.getByRole("spinbutton", { name: "Tempo para resposta recomendada" })).toBeVisible();
   });
-  it("enables and disables the optional desktop companion without changing the other preferences", async () => {
-    const user = userEvent.setup(); render(<SystemSettings />);
+  it("enables and disables the Windows dock independently of the close behavior", async () => {
+    const windows: SystemSnapshot = { ...initial, traySupported: true, preferences: { ...initial.preferences, closeBehavior: "exit" } };
+    call.mockResolvedValue(windows);
+    const user = userEvent.setup();
+    render(<SystemSettings />);
     const toggle = await screen.findByRole("switch", { name: "Dock na área de trabalho" });
+    const closeBehavior = screen.getByRole("combobox", { name: "Ao fechar o Mutira" });
     expect(toggle).not.toBeChecked();
-    call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, companionEnabled: true } });
+    expect(closeBehavior).toHaveTextContent("Encerrar");
+    const enabled = { ...windows.preferences, companionEnabled: true };
+    call.mockResolvedValue({ ...windows, preferences: enabled });
     await user.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
-    expect(call).toHaveBeenCalledWith("save_system_preferences", { preferences: { ...initial.preferences, companionEnabled: true } });
+    expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences: enabled });
     expect(screen.getByText(/Fixe bots e grupos na lateral da tela/)).toBeVisible();
-    call.mockResolvedValue(initial);
+    call.mockResolvedValue(windows);
     await user.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
-    expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences: initial.preferences });
+    expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences: windows.preferences });
+    expect(closeBehavior).toHaveTextContent("Encerrar");
   });
   it("hides the companion toggle on unsupported systems and exposes native window failures", async () => {
     call.mockResolvedValue({ ...initial, companionSupported: false });

@@ -46,7 +46,7 @@ export function ProjectSelfDevelopmentSettings({ controller }: { controller: Sel
     setCopying(incident.id);
     try {
       await writeClipboardText(incident.reference);
-      toast.success("Referência copiada. Cole no chat deste projeto Jarvis para iniciar a investigação.");
+      toast.success("Referência copiada. Cole no chat deste projeto do Mutira para iniciar a investigação.");
     } catch { toast.error("Não foi possível copiar a referência."); }
     finally { setCopying(null); }
   };
@@ -54,12 +54,12 @@ export function ProjectSelfDevelopmentSettings({ controller }: { controller: Sel
   return <div className="space-y-5">
     <Card>
       <CardHeader className="border-b border-border">
-        <CardTitle className="flex items-center gap-2"><ShieldCheck aria-hidden="true" className="size-4 text-onedark-cyan" />Ambiente de desenvolvimento do Jarvis</CardTitle>
-        <CardDescription>Autorize este projeto a investigar o próprio Jarvis usando dados desta instalação e deste dispositivo.</CardDescription>
+        <CardTitle className="flex items-center gap-2"><ShieldCheck aria-hidden="true" className="size-4 text-onedark-cyan" />Ambiente de desenvolvimento do Mutira</CardTitle>
+        <CardDescription>Autorize este projeto a investigar o próprio Mutira usando dados desta instalação e deste dispositivo.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 pt-5">
         <div className="flex items-center justify-between gap-6">
-          <div className="space-y-1"><Label htmlFor="self-development-enabled">Ambiente de desenvolvimento do Jarvis</Label><p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">A ativação não inicia uma conversa. Você escolhe e compartilha cada incidente. Desativar remove os incidentes e revoga o acesso dos agentes.</p></div>
+          <div className="space-y-1"><Label htmlFor="self-development-enabled">Ambiente de desenvolvimento do Mutira</Label><p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">A ativação não inicia uma conversa. Você escolhe e compartilha cada incidente. Desativar remove os incidentes e revoga o acesso dos agentes.</p></div>
           <Switch id="self-development-enabled" className="cursor-pointer" checked={enabled} disabled={disabled} onCheckedChange={value => { if (value) void toggle(true); else setDisabling(true); }} />
         </div>
         {controller.error && <Alert variant="destructive"><AlertDescription>{controller.error}</AlertDescription></Alert>}
@@ -69,7 +69,7 @@ export function ProjectSelfDevelopmentSettings({ controller }: { controller: Sel
 
     {enabled && <Card>
       <CardHeader className="border-b border-border">
-        <CardTitle className="flex items-center gap-2"><Bug aria-hidden="true" className="size-4 text-primary" />Investigar com o Jarvis</CardTitle>
+        <CardTitle className="flex items-center gap-2"><Bug aria-hidden="true" className="size-4 text-primary" />Investigar com o Mutira</CardTitle>
         <CardDescription>Selecione uma única conversa da biblioteca deste dispositivo. Apenas o incidente preparado fica disponível aos agentes deste projeto.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5 pt-5">
@@ -82,7 +82,7 @@ export function ProjectSelfDevelopmentSettings({ controller }: { controller: Sel
           <div className="space-y-2"><Label htmlFor="self-development-description">O que aconteceu? (opcional)</Label><Textarea id="self-development-description" className="min-h-20" value={description} disabled={disabled} maxLength={2_000} placeholder="Descreva o comportamento que precisa ser corrigido, sem incluir credenciais." onChange={event => setDescription(event.target.value)} /></div>
           <div className="flex flex-wrap justify-end gap-2"><Button variant="ghost" className="cursor-pointer" disabled={disabled || (!conversationId && !description)} onClick={clearSelection}>Limpar seleção</Button><Button className="cursor-pointer" disabled={disabled || !selected} onClick={() => { void capture(); }}><Bug className="size-4" />{controller.pending ? "Preparando…" : "Preparar incidente"}</Button></div>
           <div className="space-y-3 border-t border-border pt-4"><div className="flex items-center justify-between gap-3"><h3 className="micro-label text-muted-foreground">Incidentes compartilhados</h3><Badge variant="secondary" className="font-mono text-[10px]">{controller.incidents.length}</Badge></div>
-            {!controller.incidents.length && <p className="text-xs text-muted-foreground">Prepare um incidente e copie sua referência para iniciar a investigação no chat deste projeto Jarvis.</p>}
+            {!controller.incidents.length && <p className="text-xs text-muted-foreground">Prepare um incidente e copie sua referência para iniciar a investigação no chat deste projeto do Mutira.</p>}
             {controller.incidents.map(incident => <Card key={incident.id} className="gap-3 p-4">
               <div className="flex min-w-0 items-start justify-between gap-3"><div className="min-w-0"><h4 className="truncate text-sm font-medium">{incident.conversationTitle}</h4><p className="mt-1 truncate text-xs text-muted-foreground">{incident.sourceProjectName} · {sourceStatus(incident.sourceStatus)}</p></div><Badge variant="outline" className="shrink-0 font-mono text-[10px]">{incident.eventCount} eventos{incident.truncated ? " · parcial" : ""}</Badge></div>
               <p className="font-mono text-[10px] text-muted-foreground">{new Date(incident.capturedAt).toLocaleString("pt-BR")}</p>
@@ -94,7 +94,7 @@ export function ProjectSelfDevelopmentSettings({ controller }: { controller: Sel
       </CardContent>
     </Card>}
 
-    <AlertDialog open={disabling} onOpenChange={setDisabling}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Desativar o ambiente do Jarvis?</AlertDialogTitle><AlertDialogDescription>Todos os incidentes deste projeto serão removidos deste dispositivo. Os agentes perderão acesso aos diagnósticos compartilhados.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel className="cursor-pointer" disabled={controller.pending}>Cancelar</AlertDialogCancel><AlertDialogAction className="cursor-pointer" variant="destructive" disabled={controller.pending} onClick={() => { void toggle(false); }}>Desativar e revogar</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={disabling} onOpenChange={setDisabling}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Desativar o ambiente do Mutira?</AlertDialogTitle><AlertDialogDescription>Todos os incidentes deste projeto serão removidos deste dispositivo. Os agentes perderão acesso aos diagnósticos compartilhados.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel className="cursor-pointer" disabled={controller.pending}>Cancelar</AlertDialogCancel><AlertDialogAction className="cursor-pointer" variant="destructive" disabled={controller.pending} onClick={() => { void toggle(false); }}>Desativar e revogar</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={enabled && revoking !== null} onOpenChange={open => { if (!open) setRevoking(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Revogar este incidente?</AlertDialogTitle><AlertDialogDescription>O incidente será removido deste dispositivo e deixará de estar disponível aos agentes deste projeto.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel className="cursor-pointer" disabled={controller.pending}>Cancelar</AlertDialogCancel><AlertDialogAction className="cursor-pointer" variant="destructive" disabled={controller.pending} onClick={() => { if (revoking) void controller.remove(revoking.id).then(removed => { if (removed) { setRevoking(null); toast.success("Incidente removido e acesso revogado"); } }); }}>Revogar incidente</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>;
 }

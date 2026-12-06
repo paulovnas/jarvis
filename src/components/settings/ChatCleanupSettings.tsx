@@ -147,7 +147,7 @@ export function ChatCleanupSettings() {
       </div>
       {cacheLoading && <div role="status" aria-label="Analisando cache de recursos" className="flex gap-3"><Skeleton className="h-4 w-28" /><Skeleton className="h-4 w-48" /></div>}
       {cacheError && <div className="flex flex-wrap items-center justify-between gap-2"><p role="alert" className="text-xs text-destructive">{cacheError}</p><Button variant="ghost" size="sm" disabled={cacheLoading || cacheClearing} onClick={() => { void refreshCache(); }} className="cursor-pointer">Tentar novamente</Button></div>}
-      <p className="text-xs leading-5 text-muted-foreground">Skills e configurações são preservadas. Downloads interrompidos também são removidos ao iniciar o Jarvis.</p>
+      <p className="text-xs leading-5 text-muted-foreground">Skills e configurações são preservadas. Downloads interrompidos também são removidos ao iniciar o Mutira.</p>
     </section>
     <section role="region" aria-label="Otimização dos históricos" className="flex min-w-0 flex-col gap-3 p-4">
       <div className="settings-row border-0! p-0!">

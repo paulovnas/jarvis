@@ -74,7 +74,7 @@ export interface ConversationDetails {
 
 function invalid(): never {
   throw new Error(
-    "Os dados recebidos do Jarvis são inválidos. Tente atualizar a lista.",
+    "Os dados recebidos do Mutira são inválidos. Tente atualizar a lista.",
   );
 }
 

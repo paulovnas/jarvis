@@ -246,7 +246,7 @@ pub(super) fn inspect_tool(
             outcome.decision = ExecutionDecision::Ask;
             outcome.code = "native_execution_approval_required".into();
             outcome.reason = format!(
-                "O comando precisa executar fora do isolamento de arquivos e rede do Jarvis. {}",
+                "O comando precisa executar fora do isolamento de arquivos e rede do Mutira. {}",
                 tool.args["justification"].as_str().unwrap_or("A ação acessa caminhos externos ao projeto e seguirá o modo de aprovação ativo.")
             );
             outcome.native_working_directory = Some(working_directory.clone());
@@ -339,7 +339,7 @@ pub(super) fn evaluate(request: PolicyRequest<'_>) -> PolicyOutcome {
         return outcome(
             ExecutionDecision::Deny,
             "privilege_escalation_denied",
-            "O comando tenta elevar privilégios fora do escopo do Jarvis.",
+            "O comando tenta elevar privilégios fora do escopo do Mutira.",
             analysis,
             command,
         );

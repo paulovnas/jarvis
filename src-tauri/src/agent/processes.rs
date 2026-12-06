@@ -104,14 +104,14 @@ fn required_port(
     match kind {
         Some(ProcessKind::Server) => port
             .map(Some)
-            .ok_or_else(|| invalid("Informe a porta TCP real do projeto para iniciar um servidor. O Jarvis não iniciará o serviço em uma porta alternativa.")),
+            .ok_or_else(|| invalid("Informe a porta TCP real do projeto para iniciar um servidor. O Mutira não iniciará o serviço em uma porta alternativa.")),
         Some(ProcessKind::Watcher) if port.is_some() => Err(invalid("Use o tipo servidor ao informar uma porta TCP.")),
         Some(ProcessKind::Watcher) if looks_like_tcp_server(command) => Err(invalid("Este comando parece iniciar um servidor TCP. Use o tipo servidor e informe a porta configurada no projeto.")),
         Some(ProcessKind::Watcher) => Ok(None),
         // Journals from before `kind` existed remain readable. They may still
         // start a non-network watcher, but recognizable dev-server commands
         // must prove their intended port before the shell is invoked.
-        None if looks_like_tcp_server(command) && port.is_none() => Err(invalid("Informe a porta TCP real do projeto antes de iniciar este servidor. O Jarvis não usará uma porta alternativa.")),
+        None if looks_like_tcp_server(command) && port.is_none() => Err(invalid("Informe a porta TCP real do projeto antes de iniciar este servidor. O Mutira não usará uma porta alternativa.")),
         None => Ok(port),
     }
 }

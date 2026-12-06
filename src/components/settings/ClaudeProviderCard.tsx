@@ -40,14 +40,14 @@ function ClaudeProviderDetails() {
         {runtime.data?.authMethod && <><dt className="text-muted-foreground">Autenticação</dt><dd className="text-right">{runtime.data.authMethod}{runtime.data.subscriptionType ? ` · ${runtime.data.subscriptionType}` : ""}</dd></>}
       </dl>}
       {error && <Alert><AlertDescription>{error}</AlertDescription></Alert>}
-      <p className="text-xs leading-5 text-muted-foreground">Para entrar ou trocar de conta, execute <code className="font-mono text-foreground">claude auth login</code> no terminal e atualize o status. O Jarvis usa esta instalação; não é necessário informar uma chave de API.</p>
+      <p className="text-xs leading-5 text-muted-foreground">Para entrar ou trocar de conta, execute <code className="font-mono text-foreground">claude auth login</code> no terminal e atualize o status. O Mutira usa esta instalação; não é necessário informar uma chave de API.</p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" onClick={() => { void writeClipboardText("claude auth login").then(() => toast.success("Comando copiado")).catch(() => toast.error("Não foi possível copiar o comando.")); }}><Copy data-icon="inline-start" />Copiar comando de login</Button>
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { void runtime.refresh(); }}><RefreshCw data-icon="inline-start" className={runtime.loading ? "animate-spin motion-reduce:animate-none" : undefined} />Atualizar status e modelos</Button>
         <Button type="button" variant="link" size="sm" onClick={() => { void openUrl("https://code.claude.com/docs/en/setup").catch(() => toast.error("Não foi possível abrir a documentação.")); }}><ExternalLink data-icon="inline-start" />Instalar Claude Code</Button>
       </div>
       <Separator />
-      <label className="flex cursor-pointer items-center justify-between gap-3 text-xs"><span aria-hidden="true">Disponibilizar Claude Code no Jarvis</span><Switch aria-label="Ativar Claude Code" checked={preferences.enabled} disabled={busy || !runtime.data} onCheckedChange={enabled => { void save({ ...preferences, enabled }); }} /></label>
+      <label className="flex cursor-pointer items-center justify-between gap-3 text-xs"><span aria-hidden="true">Disponibilizar Claude Code no Mutira</span><Switch aria-label="Ativar Claude Code" checked={preferences.enabled} disabled={busy || !runtime.data} onCheckedChange={enabled => { void save({ ...preferences, enabled }); }} /></label>
       <label className="flex cursor-pointer items-center justify-between gap-3 text-xs"><span aria-hidden="true"><span className="block">Limites na barra de status</span><span className="mt-1 block text-muted-foreground">Exibe as cotas da assinatura quando a conta as disponibiliza.</span></span><Switch aria-label="Mostrar limites do Claude Code" checked={preferences.showUsage !== false} disabled={busy || !runtime.data || !preferences.enabled} onCheckedChange={showUsage => { void save({ ...preferences, showUsage }); }} /></label>
       <ProviderUsageWindowSettings
         providerName="Claude Code"

@@ -792,7 +792,7 @@ impl Client {
         let abbreviated = text.chars().count() > MAX_OUTPUT;
         let mut text: String = text.chars().take(MAX_OUTPUT).collect();
         if abbreviated {
-            text.push_str("\n[Resultado abreviado pelo Jarvis]");
+            text.push_str("\n[Resultado abreviado pelo Mutira]");
         }
         if response.is_error == Some(true) {
             return Err(error(&text));
@@ -2642,7 +2642,7 @@ impl TurnClients {
             let abbreviated = content.chars().count() > MAX_OUTPUT;
             content = content.chars().take(MAX_OUTPUT).collect();
             if abbreviated {
-                content.push_str("\n[Resultado abreviado pelo Jarvis]");
+                content.push_str("\n[Resultado abreviado pelo Mutira]");
             }
             return Err(named_error(
                 "mcp_tool_error",

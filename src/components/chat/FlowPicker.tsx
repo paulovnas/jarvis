@@ -48,9 +48,9 @@ export function FlowPicker({ value, onChange, disabled, projectless = false, cus
   const nativeAgents: PickerOption[] = builtinAgents.filter(agent => agent.usage === "mixed" && agent.id !== "builtin:video").map(agent => { const { Icon, color } = workflowAppearance(agent.appearance, agentAppearance); return { value: `agent:${agent.id}`, title: agent.name, description: agent.description, icon: Icon, color }; });
   const customIndividualAgents: PickerOption[] = customAgents.filter(agent => agent.usage === "solo" || agent.usage === "mixed").map(agent => { const { Icon, color } = workflowAppearance(agent.appearance, agentAppearance); return { value: `agent:${agent.id}`, title: agent.name, description: agent.description || "Agente personalizado para uso direto", icon: Icon, color }; });
   const groups = [
-    { title: "Fluxos Jarvis", kind: "flows", options: [...BUILTIN_FLOWS] },
+    { title: "Fluxos do Mutira", kind: "flows", options: [...BUILTIN_FLOWS] },
     { title: "Fluxos personalizados", kind: "flows", options: savedFlows },
-    { title: "Agentes Jarvis", kind: "agents", options: nativeAgents },
+    { title: "Agentes do Mutira", kind: "agents", options: nativeAgents },
     { title: "Agentes personalizados", kind: "agents", options: customIndividualAgents },
   ];
   const options = groups.flatMap(group => group.options);

@@ -476,7 +476,7 @@ export function ChatComposer({
         <AlertDialogContent className="dark">
           <AlertDialogHeader>
             <AlertDialogTitle>Atualizar modelos disponíveis?</AlertDialogTitle>
-            <AlertDialogDescription>O Jarvis consultará os catálogos das contas OpenAI/Codex conectadas. Esse processo pode demorar alguns minutos. Não será necessário entrar nas contas novamente; se uma consulta falhar, os modelos atuais serão mantidos.</AlertDialogDescription>
+            <AlertDialogDescription>O Mutira consultará os catálogos das contas OpenAI/Codex conectadas. Esse processo pode demorar alguns minutos. Não será necessário entrar nas contas novamente; se uma consulta falhar, os modelos atuais serão mantidos.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="cursor-pointer">Cancelar</AlertDialogCancel>

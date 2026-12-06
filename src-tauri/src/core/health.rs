@@ -193,7 +193,7 @@ async fn runtime(home: &Path, id: ComponentId, record: &Installation) -> Result<
         ComponentId::Comfyui => comfyui::verify(&path, &record.version).await,
         ComponentId::Graft => graft::verify(&path).await,
         ComponentId::Impeccable => Err(error(
-            "Este componente pertence a uma versão anterior do Jarvis.",
+            "Este componente pertence a uma versão anterior do Mutira.",
         )),
         ComponentId::Beads => {
             for executable in [
@@ -400,7 +400,7 @@ pub async fn repair_core_component(
     }
     if id == ComponentId::Impeccable {
         return Err(error(
-            "Este componente pertence a uma versão anterior do Jarvis.",
+            "Este componente pertence a uma versão anterior do Mutira.",
         ));
     }
     let _activity = crate::updater::begin_activity(&app).map_err(error)?;
@@ -427,7 +427,7 @@ pub async fn repair_core_component(
         .write(true)
         .open(root(&home).join("install.lock"))?;
     fs2::FileExt::try_lock_exclusive(&lock)
-        .map_err(|_| error("Outro Jarvis está alterando o Core."))?;
+        .map_err(|_| error("Outra instância do Mutira está alterando o Core."))?;
     let operation = core.begin_installation(id)?;
     core.stage(
         &app,

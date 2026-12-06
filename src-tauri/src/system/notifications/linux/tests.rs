@@ -96,7 +96,7 @@ async fn delivery_retains_the_sender_and_preserves_distinct_notifications() {
     assert_eq!(notices[0].body, "Projeto &lt;A&gt; &amp; B");
     assert_eq!(notices[1].title, "Segundo aviso");
     for notice in notices.iter() {
-        assert_eq!(notice.app, "Jarvis");
+        assert_eq!(notice.app, "Mutira");
         assert_eq!(notice.desktop_entry, "Jarvis");
         assert_eq!(notice.icon, "jarvis");
         assert_eq!(notice.replaces, 0);

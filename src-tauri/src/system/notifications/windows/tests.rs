@@ -5,6 +5,8 @@ fn installed_and_development_identifiers_are_supported() {
     assert!(valid_app_id(APP_ID));
     assert!(valid_app_id(DEVELOPMENT_APP_ID));
     assert!(!valid_app_id("com.foxtag.jarvis.preview"));
+    assert_eq!(display_name(APP_ID), "Mutira");
+    assert_eq!(display_name(DEVELOPMENT_APP_ID), "Mutira Dev");
 }
 
 #[test]
@@ -25,7 +27,7 @@ fn registers_identity_idempotently_without_changing_existing_values_or_preferenc
     register(&id, &icon).unwrap();
     let modified = fs::metadata(&icon).unwrap().modified().unwrap();
     register(&id, &icon).unwrap();
-    assert_eq!(key.get_string("DisplayName").unwrap(), "Jarvis");
+    assert_eq!(key.get_string("DisplayName").unwrap(), "Mutira");
     assert_eq!(Path::new(&key.get_string("IconUri").unwrap()), icon);
     assert_eq!(key.get_u32("UserPreferenceFixture").unwrap(), 0);
     assert_eq!(fs::read(&icon).unwrap(), ICON);
@@ -36,7 +38,10 @@ fn registers_identity_idempotently_without_changing_existing_values_or_preferenc
 fn blocked_notification_settings_return_actionable_errors_without_requesting_permission() {
     assert!(ensure_allowed(NotificationSetting::Enabled).is_ok());
     for (setting, message) in [
-        (NotificationSetting::DisabledForApplication, "Ative Jarvis"),
+        (
+            NotificationSetting::DisabledForApplication,
+            "Ative o Mutira",
+        ),
         (
             NotificationSetting::DisabledForUser,
             "desativadas no Windows",
@@ -47,7 +52,7 @@ fn blocked_notification_settings_return_actionable_errors_without_requesting_per
         ),
         (
             NotificationSetting::DisabledByManifest,
-            "identidade do Jarvis",
+            "identidade do Mutira",
         ),
         (NotificationSetting(99), "determinar a permissão"),
     ] {
@@ -55,9 +60,28 @@ fn blocked_notification_settings_return_actionable_errors_without_requesting_per
     }
 }
 
+#[test]
+fn missing_first_use_setting_allows_delivery_and_other_query_errors_are_reported() {
+    use windows::core::Error;
+
+    let missing = Error::from_hresult(HRESULT::from_win32(ERROR_NOT_FOUND.0));
+    assert!(check_setting(Err(missing)).is_ok());
+    assert!(check_setting(Ok(NotificationSetting::Enabled)).is_ok());
+    assert!(check_setting(Ok(NotificationSetting::DisabledForApplication)).is_err());
+
+    let denied = Error::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED);
+    assert!(check_setting(Err(denied))
+        .unwrap_err()
+        .contains("0x80070005"));
+}
+
 #[tokio::test]
-#[ignore = "Registers Jarvis for this Windows user and sends one visible native test notification"]
-async fn native_jarvis_notification_reaches_windows_history() {
+#[ignore = "Registers Mutira for this Windows user and sends one visible native test notification"]
+async fn native_mutira_notification_reaches_windows_history() {
+    let executable = std::env::var_os("MUTIRA_TEST_WINDOWS_EXECUTABLE")
+        .map(PathBuf::from)
+        .expect("Set MUTIRA_TEST_WINDOWS_EXECUTABLE to the installed Mutira.exe");
+    ACTIVE_APP_ID.get_or_init(|| APP_ID.into());
     unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_ID)).unwrap() };
     let icon = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
         .join(APP_ID)
@@ -65,11 +89,10 @@ async fn native_jarvis_notification_reaches_windows_history() {
     ICON_PATH.get_or_init(|| icon);
     {
         let _apartment = Apartment::new().unwrap();
-        let executable = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/jarvis.exe");
         shortcut::register(&executable, APP_ID).unwrap();
     }
     let marker = format!("Teste Windows {}", crate::library::new_id().unwrap());
-    super::super::show("Jarvis · Notificação de teste", &marker)
+    super::super::show("Mutira · Notificação de teste", &marker)
         .await
         .unwrap();
     let _apartment = Apartment::new().unwrap();
@@ -92,5 +115,5 @@ async fn native_jarvis_notification_reaches_windows_history() {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    panic!("Windows did not retain the Jarvis test notification in notification history");
+    panic!("Windows did not retain the Mutira test notification in notification history");
 }

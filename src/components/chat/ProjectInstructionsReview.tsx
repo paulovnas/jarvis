@@ -7,7 +7,7 @@ import type { PendingAuthoring } from "@/core/authoring";
 
 export function ProjectInstructionsReview({ target }: { target: Extract<PendingAuthoring["target"], { kind: "project_instructions" }> }) {
   return <div className="min-w-0 space-y-4">
-    <Alert><FileText aria-hidden="true" /><AlertDescription>Instruções apenas para este projeto. O Jarvis atualiza sua seção no arquivo e preserva as demais regras e os arquivos das subpastas.</AlertDescription></Alert>
+    <Alert><FileText aria-hidden="true" /><AlertDescription>Instruções apenas para este projeto. O Mutira atualiza sua seção no arquivo e preserva as demais regras e os arquivos das subpastas.</AlertDescription></Alert>
     <Card className="min-w-0 gap-3 p-4">
       <CardHeader className="p-0"><CardTitle className="font-mono text-sm">{target.path}</CardTitle></CardHeader>
       <CardContent className="p-0"><Tabs defaultValue="proposed" className="min-w-0">

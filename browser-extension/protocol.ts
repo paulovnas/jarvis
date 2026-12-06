@@ -9,7 +9,7 @@ export const pairingSchema = z.object({
         && Boolean(url.port) && url.pathname === "/extension"
         && !url.username && !url.password && !url.search && !url.hash;
     } catch { return false; }
-  }, "O endereço deve apontar para a conexão local do Jarvis."),
+  }, "O endereço deve apontar para a conexão local do Mutira."),
   token: z.string().min(32).max(256),
 }).strict();
 export type Pairing = z.infer<typeof pairingSchema>;
@@ -86,7 +86,7 @@ const pageDomains = new Set(["Accessibility", "CSS", "DOM", "DOMSnapshot", "Emul
 export function validateMethod(method: string, params: Record<string, unknown>): void {
   if (!/^[A-Za-z]+\.[A-Za-z]+$/.test(method) || !pageDomains.has(method.split(".")[0])
     || /Cookie|DownloadBehavior|Permissions|BrowserContext|crash|close|terminateExecution/i.test(method)) {
-    throw new BrowserError("browser_unsupported_method", "Este comando CDP não pertence à página controlada. Use as operações de abas do Jarvis.");
+    throw new BrowserError("browser_unsupported_method", "Este comando CDP não pertence à página controlada. Use as operações de abas do Mutira.");
   }
   if (method === "Page.navigate") address(String(params.url ?? ""));
   if (method === "Page.navigate" && params.frameId) {

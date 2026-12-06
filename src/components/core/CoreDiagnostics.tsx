@@ -29,7 +29,7 @@ export default function CoreDiagnostics({ core, onClose }: { core: CoreControlle
   return <>
     <Dialog open onOpenChange={open => { if (!open && !blocking) onClose(); }}>
       <DialogContent showCloseButton={!blocking} className="dark instrument-panel flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-        <DialogHeader className="shrink-0 border-b border-border px-5 py-4"><DialogTitle className="flex items-center gap-2 text-base"><Wrench className="size-4 text-primary" />Diagnóstico e Reparo</DialogTitle><DialogDescription>Verificação local dos componentes do Jarvis.</DialogDescription></DialogHeader>
+        <DialogHeader className="shrink-0 border-b border-border px-5 py-4"><DialogTitle className="flex items-center gap-2 text-base"><Wrench className="size-4 text-primary" />Diagnóstico e Reparo</DialogTitle><DialogDescription>Verificação local dos componentes do Mutira.</DialogDescription></DialogHeader>
         <div className="min-h-0 overflow-y-auto p-5">
           {core.error && <p role="alert" className="mb-4 text-sm text-destructive">{core.error}</p>}
           <div className="mb-4 flex items-center justify-between gap-3"><Badge variant="outline" className={snapshot?.ready && !hasPendingError ? "border-onedark-green/30 text-onedark-green" : "border-onedark-yellow/30 text-onedark-yellow"}>{snapshot?.ready ? hasPendingError ? "Core funcional · ação pendente" : "Core pronto" : "Atenção necessária"}</Badge><Button size="sm" variant="ghost" disabled={busy} onClick={() => void diagnose()}><RefreshCw className="size-3.5" />Analisar novamente</Button></div>
@@ -50,7 +50,7 @@ export default function CoreDiagnostics({ core, onClose }: { core: CoreControlle
                   <div className="min-w-0 flex-1 basis-48">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><h2 className="text-sm font-medium">{item.name}</h2><span className="font-mono text-[10px] text-muted-foreground">{item.installedVersion ? `v${item.installedVersion}` : "Não instalado"}</span></div>
                     <p className="mt-1 text-xs leading-5 text-muted-foreground">{summary}</p>
-                    {item.bundled && <p className="text-xs leading-5 text-muted-foreground">Incluído no Jarvis; atualizado com o aplicativo.</p>}
+                    {item.bundled && <p className="text-xs leading-5 text-muted-foreground">Incluído no Mutira; atualizado com o aplicativo.</p>}
                   </div>
                   <div className="ml-auto flex items-center gap-2">
                     {ready && !item.error && !failed.length ? <span className="text-xs text-muted-foreground">Pronto</span> : <span className="flex items-center gap-1 text-xs text-onedark-yellow"><CircleAlert aria-hidden="true" className="size-3.5" />Atenção</span>}
@@ -69,7 +69,7 @@ export default function CoreDiagnostics({ core, onClose }: { core: CoreControlle
                   </>}
                   {item.id === "context7" && item.installed && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfiguring(true)}><KeyRound className="size-3" />Configurar Context7</Button>}
                 </div>}
-                {item.bundled && (!ready || issue || failed.length > 0) && <p className="ml-7 mt-2 text-xs text-muted-foreground">Atualize ou reinstale o Jarvis para recuperar este componente nativo.</p>}
+                {item.bundled && (!ready || issue || failed.length > 0) && <p className="ml-7 mt-2 text-xs text-muted-foreground">Atualize ou reinstale o Mutira para recuperar este componente nativo.</p>}
                 {open && <CollapsibleContent className="ml-7 space-y-3 pt-3">
                   <p className="max-w-prose text-xs leading-5 text-muted-foreground">{description}</p>
                   {passed.length > 0 && <ul aria-label={`Verificações concluídas de ${item.name}`} className="space-y-1.5">{passed.map(check => <li key={check.label} className="flex items-center gap-2 text-xs text-muted-foreground"><Check aria-hidden="true" className="size-3 shrink-0" />{check.label}</li>)}</ul>}
@@ -79,7 +79,7 @@ export default function CoreDiagnostics({ core, onClose }: { core: CoreControlle
           </CardContent></Card>
           <DiagnosticEvidence />
         </div>
-        <div className="flex shrink-0 justify-end border-t border-border px-5 py-3"><Button variant={snapshot?.ready ? "default" : "outline"} disabled={blocking} onClick={onClose}>{snapshot?.ready ? "Voltar ao Jarvis" : "Fechar"}</Button></div>
+        <div className="flex shrink-0 justify-end border-t border-border px-5 py-3"><Button variant={snapshot?.ready ? "default" : "outline"} disabled={blocking} onClick={onClose}>{snapshot?.ready ? "Voltar ao Mutira" : "Fechar"}</Button></div>
       </DialogContent>
     </Dialog>
     <Context7Configuration open={configuring} onOpenChange={setConfiguring} onSaved={core.refresh} />

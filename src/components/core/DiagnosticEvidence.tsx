@@ -147,9 +147,9 @@ export function DiagnosticEvidence() {
     if (!summary || exporting) return;
     const day = new Date().toISOString().slice(0, 10);
     const destination = await save({
-      title: "Salvar diagnóstico do Jarvis",
-      defaultPath: `Jarvis-diagnostico-${day}.zip`,
-      filters: [{ name: "Diagnóstico do Jarvis", extensions: ["zip"] }],
+      title: "Salvar diagnóstico do Mutira",
+      defaultPath: `Mutira-diagnostico-${day}.zip`,
+      filters: [{ name: "Diagnóstico do Mutira", extensions: ["zip"] }],
     });
     if (!destination) return;
     setExporting(true);

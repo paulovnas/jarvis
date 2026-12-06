@@ -595,7 +595,7 @@ pub async fn set_skill_enabled(
 fn remove(home: &Path, project: Option<&Path>, id: &str) -> Result<Snapshot, SkillError> {
     let skill = find(home, project, id)?;
     if skill.managed {
-        return Err(error("Skills nativas do Jarvis não podem ser excluídas."));
+        return Err(error("Skills nativas do Mutira não podem ser excluídas."));
     }
     let scope = match skill.origin.as_str() {
         "jarvis" => root(home).join("skills"),

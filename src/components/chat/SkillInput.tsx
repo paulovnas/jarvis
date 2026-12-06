@@ -141,7 +141,7 @@ function composerQuery(editor: Editor, hasMentions: boolean): Query | null {
   return skill ? { kind: "skill", from: from - skill[1].length - 1, to: from, text: skill[1] } : null;
 }
 const searchable = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
-const origins = { jarvis: "Jarvis", agents: ".agents", project: "Projeto", plugin: "Plugin" };
+const origins = { jarvis: "Mutira", agents: ".agents", project: "Projeto", plugin: "Plugin" };
 const editorProps = {
   attributes: (state: Editor["state"]) => ({ role: "textbox", "aria-label": "Mensagem", "aria-multiline": "true", spellcheck: "true", autocorrect: "on", autocapitalize: "sentences", "data-empty": String(state.doc.childCount === 1 && state.doc.firstChild?.content.size === 0), "data-placeholder": "Mensagem… / para skills", class: "skill-editor markdown-editor-prose min-h-[84px] max-h-64 w-full overflow-y-auto px-5 pt-4 pb-2 text-[14.5px] leading-relaxed text-foreground outline-none" }),
   transformPastedHTML: (html: string) => sanitizeComposerText(html),

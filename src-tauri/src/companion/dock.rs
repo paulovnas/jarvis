@@ -1,20 +1,20 @@
-//! Shortcuts and the chat scope of the floating macOS dock.
+//! Shared placement, shortcuts and chat scope for the floating dock.
 use super::*;
 use crate::bots::{self, BotChatTarget};
 use serde::Deserialize;
 use tauri::State;
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const RAIL_WIDTH: f64 = 52.0;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const BUTTON_HEIGHT: f64 = 44.0;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const DRAG_HANDLE_HEIGHT: f64 = 18.0;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const PANEL_WIDTH: f64 = 372.0;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const PANEL_HEIGHT: f64 = 570.0;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const EDGE_GAP: f64 = 8.0;
 const POSITION_MAX: u16 = 10_000;
 
@@ -75,7 +75,7 @@ pub(super) struct Selection {
 
 pub(crate) fn layout(app: &tauri::AppHandle) -> Preferences {
     let preferences = app.state::<crate::desktop::DesktopState>().companion_dock();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if let Some(drag) = app
         .state::<CompanionState>()
         .dock_drag
@@ -91,7 +91,7 @@ pub(crate) fn layout(app: &tauri::AppHandle) -> Preferences {
     preferences
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn vertical_space(screen: Screen, prefs: &Preferences) -> (f64, f64) {
     let available = (f64::from(screen.height) / screen.scale - EDGE_GAP * 2.0).max(1.0);
     let rail = (BUTTON_HEIGHT * (prefs.targets.len() + 1) as f64 + 12.0 + DRAG_HANDLE_HEIGHT)
@@ -99,7 +99,7 @@ fn vertical_space(screen: Screen, prefs: &Preferences) -> (f64, f64) {
     (available, rail)
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub(super) fn placement(screen: Screen, prefs: &Preferences, expanded: bool) -> Placement {
     let scale = screen.scale;
     let available_width = (f64::from(screen.width) / scale - EDGE_GAP * 2.0).max(1.0);
@@ -167,16 +167,39 @@ pub(super) fn placement(screen: Screen, prefs: &Preferences, expanded: bool) -> 
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "windows")]
+pub(super) fn clip_rects(geometry: &Geometry) -> ([f64; 4], Option<[f64; 4]>) {
+    let rail = [
+        geometry.compact_x,
+        geometry.compact_y,
+        geometry.compact_width,
+        geometry.compact_height,
+    ];
+    let panel_width = geometry.width - geometry.compact_width - EDGE_GAP;
+    let panel = (geometry.expanded && panel_width > 0.0).then_some([
+        if geometry.robot_side == "right" {
+            0.0
+        } else {
+            geometry.compact_width + EDGE_GAP
+        },
+        0.0,
+        panel_width,
+        geometry.height,
+    ]);
+    (rail, panel)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 #[derive(Clone, Copy)]
 pub(super) struct Drag {
     start_y: f64,
     initial_position: u16,
     position: u16,
     travel: f64,
+    pointer_scale: f64,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 impl Drag {
     fn new(screen: Screen, prefs: &Preferences, mouse_y: f64) -> Self {
         let (available, rail) = vertical_space(screen, prefs);
@@ -185,15 +208,19 @@ impl Drag {
             initial_position: prefs.vertical_position,
             position: prefs.vertical_position,
             travel: available - rail,
+            pointer_scale: screen.scale,
         }
     }
 
     fn moved(&mut self, mouse_y: f64) -> bool {
-        if self.travel <= 0.0 || !mouse_y.is_finite() {
+        self.moved_by((mouse_y - self.start_y) / self.pointer_scale)
+    }
+
+    fn moved_by(&mut self, logical_delta: f64) -> bool {
+        if self.travel <= 0.0 || !logical_delta.is_finite() {
             return false;
         }
-        // AppKit's pointer coordinates increase upward.
-        let delta = (self.start_y - mouse_y) / self.travel * f64::from(POSITION_MAX);
+        let delta = logical_delta / self.travel * f64::from(POSITION_MAX);
         let next = (f64::from(self.initial_position) + delta)
             .round()
             .clamp(0.0, f64::from(POSITION_MAX)) as u16;
@@ -203,7 +230,7 @@ impl Drag {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn start_drag(
     app: &tauri::AppHandle,
     screen: Screen,
@@ -222,19 +249,40 @@ pub(super) fn start_drag(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn move_drag(app: &tauri::AppHandle, mouse_y: f64) {
+    update_drag(app, |drag| drag.moved(mouse_y));
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn move_drag_by(app: &tauri::AppHandle, logical_delta: f64) {
+    update_drag(app, |drag| drag.moved_by(logical_delta));
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn update_drag(app: &tauri::AppHandle, update: impl FnOnce(&mut Drag) -> bool) {
     let state = app.state::<CompanionState>();
     let changed = state
         .dock_drag
         .lock()
-        .is_ok_and(|mut drag| drag.as_mut().is_some_and(|drag| drag.moved(mouse_y)));
+        .is_ok_and(|mut drag| drag.as_mut().is_some_and(update));
     if changed {
         let _ = apply_geometry(app, state.expanded.load(Ordering::SeqCst));
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "windows")]
+pub(super) fn cancel_drag(app: &tauri::AppHandle) {
+    let state = app.state::<CompanionState>();
+    if state.dragging.swap(false, Ordering::SeqCst) {
+        if let Ok(mut drag) = state.dock_drag.lock() {
+            *drag = None;
+        }
+        let _ = app.emit_to(LABEL, "companion:drag-end", ());
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn finish_drag(app: &tauri::AppHandle) {
     let state = app.state::<CompanionState>();
     let drag = state.dock_drag.lock().ok().and_then(|mut drag| drag.take());
@@ -277,8 +325,8 @@ pub(crate) fn save_companion_dock(
         *selected = None;
     }
     drop(selected);
-    if app.get_webview_window(LABEL).is_some() {
-        apply_geometry(&app, state.expanded.load(Ordering::SeqCst))?;
+    if let Some(window) = app.get_webview_window(LABEL) {
+        apply_current_geometry(&window)?;
     }
     let _ = app.emit_to(LABEL, "companion:dock-changed", &preferences);
     Ok(preferences)
@@ -373,13 +421,13 @@ mod tests {
         let mut drag = Drag::new(screen, &prefs, 400.0);
         assert!(!drag.moved(400.0));
         assert!(drag.moved(450.0));
-        let aimed_y = centered.position.y as f64 + centered.geometry.compact_y - 50.0;
+        let aimed_y = f64::from(centered.position.y) + centered.geometry.compact_y + 50.0;
         for (mouse_y, expected) in [
             (450.0, aimed_y),
-            (2_000.0, screen.y as f64 + EDGE_GAP),
+            (-2_000.0, f64::from(screen.y) + EDGE_GAP),
             (
-                -2_000.0,
-                (screen.y + screen.height as i32) as f64
+                2_000.0,
+                f64::from(screen.y + screen.height as i32)
                     - EDGE_GAP
                     - centered.geometry.compact_height,
             ),
@@ -396,6 +444,92 @@ mod tests {
             assert!(panel.position.y + panel.size.height as i32 <= screen.y + screen.height as i32);
         }
         assert_eq!(prefs.vertical_position, POSITION_MAX);
+    }
+
+    #[test]
+    fn dock_uses_saved_side_and_vertical_position_at_fractional_display_scales() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let screen = Screen {
+                x: -1770,
+                y: -94,
+                width: (1120.0 * scale) as u32,
+                height: (720.0 * scale) as u32,
+                scale,
+                ..Screen::default()
+            };
+            let gap = (EDGE_GAP * scale).round();
+            for side in ["left", "right"] {
+                for vertical_position in [0, 2500, POSITION_MAX] {
+                    let prefs: Preferences = serde_json::from_value(serde_json::json!({
+                        "side": side,
+                        "verticalPosition": vertical_position,
+                    }))
+                    .unwrap();
+                    let compact = placement(screen, &prefs, false);
+                    let expanded = placement(screen, &prefs, true);
+                    assert_eq!(compact.position, expanded.position);
+                    assert_eq!(compact.size, expanded.size);
+                    assert_eq!(compact.geometry.drag_axis, "vertical");
+                    assert_eq!(compact.geometry.robot_side, side);
+                    assert_eq!(compact.geometry.surface_height, compact.geometry.compact_height);
+
+                    let rail = &compact.geometry;
+                    let visible_edge = match prefs.side {
+                        Side::Left => f64::from(compact.position.x) + rail.compact_x * scale,
+                        Side::Right => {
+                            f64::from(compact.position.x)
+                                + ((rail.compact_x + rail.compact_width) * scale).round()
+                        }
+                    };
+                    let expected_edge = match prefs.side {
+                        Side::Left => f64::from(screen.x) + gap,
+                        Side::Right => f64::from(screen.x) + f64::from(screen.width) - gap,
+                    };
+                    assert_eq!(visible_edge, expected_edge);
+
+                    let visible_top = f64::from(compact.position.y) + rail.compact_y * scale;
+                    let travel = f64::from(screen.height) - (EDGE_GAP * 2.0 + rail.compact_height) * scale;
+                    let expected_top = f64::from(screen.y) + gap
+                        + travel * f64::from(vertical_position) / f64::from(POSITION_MAX);
+                    assert!((visible_top - expected_top).abs() <= 1.0);
+                    assert!(compact.position.y >= screen.y);
+                    assert!(
+                        compact.position.y + compact.size.height as i32
+                            <= screen.y + screen.height as i32
+                    );
+                }
+            }
+            let initial = Preferences::default();
+            let mut drag = Drag::new(screen, &initial, -400.0);
+            assert!(!drag.moved(-400.0));
+            assert!(!drag.moved(f64::NAN));
+            assert!(drag.moved(-400.0 + 80.0 * scale));
+            let geometry = placement(screen, &initial, false).geometry;
+            let travel = 720.0 - 2.0 * EDGE_GAP - geometry.compact_height;
+            let expected = (5000.0 + 80.0 / travel * f64::from(POSITION_MAX)).round() as u16;
+            assert_eq!(drag.position, expected);
+            assert!(drag.moved(-50_000.0));
+            assert_eq!(drag.position, 0);
+            assert!(drag.moved(50_000.0));
+            assert_eq!(drag.position, POSITION_MAX);
+        }
+    }
+
+    #[test]
+    fn captured_release_displacement_replaces_the_native_preview() {
+        let screen = Screen {
+            height: 1080,
+            scale: 1.25,
+            ..Screen::default()
+        };
+        let prefs = Preferences::default();
+        let mut drag = Drag::new(screen, &prefs, 300.0);
+        let mut native = drag;
+        assert!(native.moved(425.0));
+        assert!(drag.moved_by(100.0));
+        assert_eq!(drag.position, native.position);
+        assert!(drag.moved_by(0.0));
+        assert_eq!(drag.position, prefs.vertical_position);
     }
 
     #[test]

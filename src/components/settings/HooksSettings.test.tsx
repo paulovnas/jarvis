@@ -30,7 +30,7 @@ describe("HooksSettings", () => {
     expect(screen.queryByRole("button", { name: "Editar hook Memória da sessão" })).not.toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: "Ativar hook Memória da sessão" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Detalhes do hook Política do agente" }));
-    expect(screen.getAllByText("Interno do Jarvis")).toHaveLength(2);
+    expect(screen.getAllByText("Interno do Mutira")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Remover hook Política do agente" })).not.toBeInTheDocument();
     expect(mocked).toHaveBeenCalledExactlyOnceWith("list_hooks");
     const edit = screen.getByRole("button", { name: "Editar hook Formatar arquivos" });
@@ -127,7 +127,7 @@ describe("HooksSettings", () => {
     expect(control).not.toBeChecked();
     expect(screen.getByText("Revisão necessária")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Detalhes do hook Formatar arquivos" }));
-    expect(screen.getByText(/alterado fora do Jarvis/)).toBeVisible();
+    expect(screen.getByText(/alterado fora do Mutira/)).toBeVisible();
     await user.click(control);
     const dialog = screen.getByRole("dialog", { name: "Editar hook" });
     expect(within(dialog).getByRole("textbox", { name: "Comando" })).toHaveValue(hook.command);

@@ -47,7 +47,7 @@ fn center() -> Result<Retained<UNUserNotificationCenter>, String> {
         .bundleIdentifier()
         .is_none_or(|id| !valid_bundle_identifier(&id.to_string()))
     {
-        return Err("Teste as notificações pelo aplicativo Jarvis (.app). O executável de desenvolvimento não tem identidade no macOS.".into());
+        return Err("Teste as notificações pelo aplicativo Mutira (.app). O executável de desenvolvimento não tem identidade no macOS.".into());
     }
     Ok(UNUserNotificationCenter::currentNotificationCenter())
 }
@@ -70,10 +70,10 @@ fn reply<T>(send: &Mutex<Option<oneshot::Sender<T>>>, value: T) {
 }
 async fn receive<T>(receive: oneshot::Receiver<T>, seconds: u64) -> Result<T, String> {
     tokio::time::timeout(Duration::from_secs(seconds), receive).await
-        .map_err(|_| "O macOS não respondeu. Confira a permissão de notificações do Jarvis e tente novamente.".to_string())?
+        .map_err(|_| "O macOS não respondeu. Confira a permissão de notificações do Mutira e tente novamente.".to_string())?
         .map_err(|_| "Não foi possível consultar as notificações do macOS.".into())
 }
-const DENIED: &str = "Notificações bloqueadas. Ative Jarvis em Ajustes do Sistema → Notificações.";
+const DENIED: &str = "Notificações bloqueadas. Ative o Mutira em Ajustes do Sistema → Notificações.";
 
 pub(crate) async fn authorize() -> Result<(), String> {
     let (send, received) = oneshot::channel();
@@ -148,7 +148,7 @@ pub(crate) async fn show(title: &str, body: &str) -> Result<(), String> {
                 if error.is_null() {
                     Ok(())
                 } else {
-                    Err("O macOS recusou a notificação. Confira as permissões do Jarvis.".into())
+                    Err("O macOS recusou a notificação. Confira as permissões do Mutira.".into())
                 },
             );
         });

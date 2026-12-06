@@ -392,7 +392,7 @@ fn create(
     let panel: Retained<PreviewPanel> = unsafe {
         msg_send![super(PreviewPanel::alloc(mtm).set_ivars(())), initWithContentRect: rect, styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, backing: NSBackingStoreType::Buffered, defer: false]
     };
-    panel.setTitle(ns_string!("Visão do Jarvis"));
+    panel.setTitle(ns_string!("Visão do Mutira"));
     panel.setOpaque(false);
     panel.setBackgroundColor(Some(&NSColor::clearColor()));
     panel.setHasShadow(true);
@@ -420,7 +420,7 @@ fn create(
     let view: Retained<PreviewView> =
         unsafe { msg_send![super(PreviewView::alloc(mtm).set_ivars(state)), initWithFrame: rect] };
     view.addSubview(&label(
-        "Jarvis está vendo",
+        "Mutira está vendo",
         NSRect::new(NSPoint::new(13.0, 9.0), NSSize::new(310.0, 18.0)),
         12.0,
         mtm,

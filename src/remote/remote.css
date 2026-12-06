@@ -9,7 +9,6 @@
 :is(.remote-shell, .remote-sheet) :is([data-status="completed"], [data-status="closed"]) { --remote-accent: var(--color-onedark-green); }
 .remote-header { min-height: 64px; box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 4%, transparent); }
 .remote-brand { display: grid; place-items: center; inline-size: 44px; block-size: 44px; }
-.remote-brand img { inline-size: 30px; block-size: 30px; object-fit: contain; }
 .remote-connection { min-width: 30px; min-height: 28px; padding: 5px; color: var(--color-onedark-yellow); border-color: currentColor; }
 .remote-connection[data-connected="true"] { color: var(--color-onedark-green); border-color: color-mix(in srgb, currentColor 24%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); }
 .remote-library { padding: 20px 16px; }

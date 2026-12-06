@@ -25,7 +25,7 @@ export function WorkflowRecoveryAlert({
           : `${recovery.affectedAgents} agentes serão reconstruídos a partir dos últimos checkpoints.`}
         {recovery.uncertainActions.length > 0
           ? ` ${recovery.uncertainActions.length} ${recovery.uncertainActions.length === 1 ? "ação ficou" : "ações ficaram"} com resultado incerto e precisarão ser conferidas antes de qualquer nova alteração.`
-          : " O Jarvis exigirá uma leitura de verificação antes de qualquer nova alteração."}
+          : " O Mutira exigirá uma leitura de verificação antes de qualquer nova alteração."}
       </p>
       {tools.length > 0 && <div aria-label="Ferramentas com resultado incerto" className="flex flex-wrap gap-1.5">
         {tools.slice(0, 6).map(tool => <Badge key={tool} variant="outline" className="border-onedark-yellow/25 bg-background/40 font-mono text-[9px] text-onedark-yellow">{tool}</Badge>)}

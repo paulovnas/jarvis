@@ -35,7 +35,7 @@ pub(crate) struct SelfDevelopmentError {
 fn denied() -> SelfDevelopmentError {
     SelfDevelopmentError {
         code: "self_development_denied",
-        message: "O autodesenvolvimento não está ativo neste projeto Jarvis.",
+        message: "O autodesenvolvimento não está ativo neste projeto do Mutira.",
     }
 }
 
@@ -640,7 +640,7 @@ fn status(
         eligible,
         enabled,
         reason: (!eligible).then(|| {
-            "Disponível somente no repositório oficial do Jarvis, na raiz do projeto.".to_owned()
+            "Disponível somente no repositório oficial do Mutira, na raiz do projeto.".to_owned()
         }),
     })
 }
@@ -1122,7 +1122,7 @@ fn valid_correlation(value: &str) -> bool {
 }
 
 fn reference(id: &str) -> String {
-    format!("Investigue o incidente de autodesenvolvimento {id} com as ferramentas de diagnóstico do Jarvis. Preserve a intenção atual e os resultados confirmados; confira o estado real antes de repetir qualquer ação.")
+    format!("Investigue o incidente de autodesenvolvimento {id} com as ferramentas de diagnóstico do Mutira. Preserve a intenção atual e os resultados confirmados; confira o estado real antes de repetir qualquer ação.")
 }
 
 fn capture(

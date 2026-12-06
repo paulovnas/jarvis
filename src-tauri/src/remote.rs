@@ -635,7 +635,7 @@ fn session_expired() -> Response {
     rejected(
         StatusCode::UNAUTHORIZED,
         "session_expired",
-        "A conexão expirou. Escaneie um novo QR code no Jarvis.",
+        "A conexão expirou. Escaneie um novo QR code no Mutira.",
     )
 }
 fn protect(mut response: Response) -> Response {
@@ -763,7 +763,7 @@ async fn handle(context: HttpContext, peer: SocketAddr, request: Request<Body>) 
             return rejected(
                 StatusCode::FORBIDDEN,
                 "invalid_origin",
-                "Esta origem não pode acessar o Jarvis.",
+                "Esta origem não pode acessar o Mutira.",
             );
         }
         if !inner.rate(peer.ip(), path == "/api/pair", now()) {
@@ -857,14 +857,14 @@ async fn handle(context: HttpContext, peer: SocketAddr, request: Request<Body>) 
                 return rejected(
                     StatusCode::CONFLICT,
                     "device_limit",
-                    "Remova um dispositivo no Jarvis antes de conectar outro.",
+                    "Remova um dispositivo no Mutira antes de conectar outro.",
                 )
             }
             Err(_) => {
                 return rejected(
                     StatusCode::UNAUTHORIZED,
                     "pairing_expired",
-                    "Este QR code expirou ou já foi usado. Gere outro no Jarvis.",
+                    "Este QR code expirou ou já foi usado. Gere outro no Mutira.",
                 )
             }
         };
@@ -982,7 +982,7 @@ async fn rpc(
             return rejected(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "busy",
-                "O Jarvis está ocupado. Aguarde alguns segundos.",
+                "O Mutira está ocupado. Aguarde alguns segundos.",
             );
         };
         return tokio::select! {
@@ -1035,7 +1035,7 @@ async fn rpc(
                 return rejected(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "busy",
-                    "O Jarvis está ocupado. Aguarde alguns segundos.",
+                    "O Mutira está ocupado. Aguarde alguns segundos.",
                 );
             };
             let (send, result) = watch::channel(None);
@@ -1127,7 +1127,7 @@ fn asset(app: &tauri::AppHandle, path: &str) -> Response {
         return rejected(
             StatusCode::NOT_FOUND,
             "assets_missing",
-            "A interface remota não está disponível. Compile o frontend do Jarvis.",
+            "A interface remota não está disponível. Compile o frontend do Mutira.",
         );
     }
     let Some(asset) = resolver.get(path.to_owned()) else {

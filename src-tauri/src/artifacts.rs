@@ -350,7 +350,7 @@ pub(crate) async fn export_project_artifact(
         if target.starts_with(internal.canonicalize().unwrap_or(internal)) {
             return Err(error(
                 "artifact_export",
-                "Escolha uma pasta fora dos dados internos do Jarvis.",
+                "Escolha uma pasta fora dos dados internos do Mutira.",
             ));
         }
         let mut temporary = tempfile::NamedTempFile::new_in(&parent).map_err(|_| failed())?;

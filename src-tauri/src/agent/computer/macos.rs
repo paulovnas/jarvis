@@ -2122,7 +2122,7 @@ impl NativeBackend for MacBackend {
                     NSURL::URLWithString(&NSString::from_str(permission_settings_url(permission)))
                         .ok_or_else(stale)?;
                 if !NSWorkspace::sharedWorkspace().openURL(&url) {
-                    return Err(error("computer_permission_settings", "Abra Ajustes do Sistema → Privacidade e Segurança para permitir o acesso do Jarvis."));
+                    return Err(error("computer_permission_settings", "Abra Ajustes do Sistema → Privacidade e Segurança para permitir o acesso do Mutira."));
                 }
             }
             Ok(capabilities)

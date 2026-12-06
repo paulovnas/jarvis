@@ -247,7 +247,7 @@ pub(super) fn command_failure(
         .unwrap_or_else(|| args.clone());
     retry["sandboxPermissions"] = "require_escalated".into();
     retry["justification"] = "O isolamento bloqueou a execução necessária; confira os resultados preservados antes de retomar esta operação.".into();
-    let guidance = "O ambiente negou um acesso. Verifique os efeitos já produzidos antes de repetir. Se ainda necessário, execute com sandboxPermissions=require_escalated e justification. No modo YOLO, a execução já está autorizada e não exige confirmação; no modo manual, o Jarvis solicitará aprovação quando não houver uma autorização compatível.";
+    let guidance = "O ambiente negou um acesso. Verifique os efeitos já produzidos antes de repetir. Se ainda necessário, execute com sandboxPermissions=require_escalated e justification. No modo YOLO, a execução já está autorizada e não exige confirmação; no modo manual, o Mutira solicitará aprovação quando não houver uma autorização compatível.";
     let mut error = super::AgentError::new("sandbox_denied", &format!("{message}\n{guidance}"));
     let mut result = serde_json::json!({"error":{"code":"sandbox_denied","message":message},"recovery":{"arguments":retry,"approvalPolicy":"according_to_turn","sideEffects":"unknown","instructions":guidance}});
     if let Some(tool) = native_tool {
@@ -332,7 +332,7 @@ fn prepare_for(
             effects,
         ),
         (Platform::Other, _, _) => unavailable(
-            "Este sistema não possui um adaptador de sandbox do Jarvis; a execução nativa seguirá o modo de aprovação ativo.",
+            "Este sistema não possui um adaptador de sandbox do Mutira; a execução nativa seguirá o modo de aprovação ativo.",
             effects,
         ),
     }

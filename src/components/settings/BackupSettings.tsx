@@ -59,7 +59,7 @@ function ModelMappingRow({ target, accounts, choice, busy, onChange }: { target:
       </div>
       <ArrowRight aria-hidden="true" className="hidden size-4 text-muted-foreground sm:block" />
       <div className="min-w-0 space-y-3">
-        <p className="text-xs font-medium text-muted-foreground">Para · Neste Jarvis</p>
+        <p className="text-xs font-medium text-muted-foreground">Para · Nesta instalação</p>
         <ChoiceField
           label={`Provedor para ${target.label}`}
           value={choice?.account ?? UNASSIGNED}
@@ -112,9 +112,9 @@ export function BackupSettings({ accounts, onRestored, restoreOnly = false }: { 
     if (inFlight.current) return;
     const day = new Date().toISOString().slice(0, 10);
     const destination = await save({
-      title: "Salvar backup do Jarvis",
-      defaultPath: `Jarvis-backup-${day}.zip`,
-      filters: [{ name: "Backup do Jarvis", extensions: ["zip"] }],
+      title: "Salvar backup do Mutira",
+      defaultPath: `Mutira-backup-${day}.zip`,
+      filters: [{ name: "Backup do Mutira", extensions: ["zip"] }],
     });
     if (!destination) return;
     inFlight.current = true;
@@ -136,10 +136,10 @@ export function BackupSettings({ accounts, onRestored, restoreOnly = false }: { 
   async function chooseBackup() {
     if (inFlight.current) return;
     const selected = await open({
-      title: "Escolher backup do Jarvis",
+      title: "Escolher backup do Mutira",
       multiple: false,
       directory: false,
-      filters: [{ name: "Backup do Jarvis", extensions: ["zip"] }],
+      filters: [{ name: "Backup do Mutira", extensions: ["zip"] }],
     });
     if (typeof selected !== "string") return;
     inFlight.current = true;
@@ -204,7 +204,7 @@ export function BackupSettings({ accounts, onRestored, restoreOnly = false }: { 
     {restoreOnly ? <div className="settings-group"><div className="settings-row"><div className="settings-row-copy"><p className="text-sm font-medium">Já tem um backup?</p><p className="mt-1 text-xs leading-5 text-muted-foreground">Restaure agentes, fluxos, skills, MCPs e preferências antes de configurar esta instalação.</p></div><div className="settings-row-control"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void chooseBackup()} className="cursor-pointer gap-2">{inspecting ? <><Spinner aria-hidden="true" />Inspecionando…</> : <><Upload aria-hidden="true" />Restaurar backup</>}</Button></div></div></div> : <Card size="sm" className="settings-group">
       <div className="settings-row">
         <div className="settings-row-copy space-y-2">
-          <div><h3 className="flex items-center gap-2 text-sm font-medium"><Download aria-hidden="true" className="size-4 text-muted-foreground" />Criar backup</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">Escolha onde salvar um ZIP com as configurações atuais do Jarvis.</p></div>
+          <div><h3 className="flex items-center gap-2 text-sm font-medium"><Download aria-hidden="true" className="size-4 text-muted-foreground" />Criar backup</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">Escolha onde salvar um ZIP com as configurações atuais do Mutira.</p></div>
           <p className="text-xs leading-5 text-muted-foreground">Inclui Sistema, Agentes e fluxos, Skills e MCPs.</p>
           <p className="flex items-start gap-2 text-xs leading-5 text-onedark-yellow"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />MCPs podem incluir chaves de acesso. Guarde o ZIP em um local seguro.</p>
         </div>
@@ -236,7 +236,7 @@ export function BackupSettings({ accounts, onRestored, restoreOnly = false }: { 
             </div>
             <Card className="settings-group">
               <div className="settings-row"><p className="settings-row-copy text-sm text-muted-foreground">Criado em</p><p className="font-mono text-xs tabular-nums">{new Date(preview.createdAt * 1000).toLocaleString("pt-BR")}</p></div>
-              <div className="settings-row"><p className="settings-row-copy text-sm text-muted-foreground">Versão de origem</p><p className="font-mono text-xs">Jarvis {preview.appVersion}</p></div>
+              <div className="settings-row"><p className="settings-row-copy text-sm text-muted-foreground">Versão de origem</p><p className="font-mono text-xs">{preview.appVersion}</p></div>
               <div className="settings-row"><p className="settings-row-copy text-sm text-muted-foreground">Sistema de origem</p><p className="font-mono text-xs">{preview.sourcePlatform?.label ?? "Não informado"}</p></div>
               <div className="settings-row"><p className="settings-row-copy text-sm text-muted-foreground">Tamanho</p><p className="font-mono text-xs tabular-nums">{formatBackupSize(preview.archiveBytes)}</p></div>
             </Card>

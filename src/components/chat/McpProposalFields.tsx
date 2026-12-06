@@ -18,7 +18,7 @@ export function McpProposalFields({ server, values, onChange, disabled }: {
     </CardHeader>
     <CardContent className="flex min-w-0 flex-col gap-4">
       <dl className="flex min-w-0 flex-col gap-3 text-xs">
-        <div><dt className="micro-label mb-1 text-muted-foreground">Escopo</dt><dd>Global · disponível nos projetos e chats do Jarvis</dd></div>
+        <div><dt className="micro-label mb-1 text-muted-foreground">Escopo</dt><dd>Global · disponível nos projetos e chats do Mutira</dd></div>
         {server.transport === "stdio" ? <>
           <div><dt className="micro-label mb-1 text-muted-foreground">Programa</dt><dd className="whitespace-pre-wrap break-all font-mono">{server.command}</dd></div>
           <div><dt className="micro-label mb-1 text-muted-foreground">Argumentos (na ordem)</dt><dd className="whitespace-pre-wrap break-all font-mono">{JSON.stringify(server.args)}</dd></div>
@@ -27,7 +27,7 @@ export function McpProposalFields({ server, values, onChange, disabled }: {
         {server.envKeys.length > 0 && <div><dt className="micro-label mb-2 text-muted-foreground">Variáveis de ambiente (nomes)</dt><dd className="flex flex-wrap gap-1.5">{server.envKeys.map(key => <Badge key={key} variant="outline" className="max-w-full whitespace-normal break-all font-mono">{key}</Badge>)}</dd></div>}
         {server.headerKeys.length > 0 && <div><dt className="micro-label mb-2 text-muted-foreground">Cabeçalhos (nomes)</dt><dd className="flex flex-wrap gap-1.5">{server.headerKeys.map(key => <Badge key={key} variant="outline" className="max-w-full whitespace-normal break-all font-mono">{key}</Badge>)}</dd></div>}
       </dl>
-      <p className="text-xs leading-5 text-muted-foreground">{server.enabled ? `O Jarvis poderá ${server.transport === "stdio" ? "iniciar o processo" : "conectar ao servidor"} e descobrir suas ferramentas somente após sua aprovação.` : "O servidor será salvo e permanecerá desativado, sem iniciar processos ou conexões. Você poderá ativá-lo nas configurações."}</p>
+      <p className="text-xs leading-5 text-muted-foreground">{server.enabled ? `O Mutira poderá ${server.transport === "stdio" ? "iniciar o processo" : "conectar ao servidor"} e descobrir suas ferramentas somente após sua aprovação.` : "O servidor será salvo e permanecerá desativado, sem iniciar processos ou conexões. Você poderá ativá-lo nas configurações."}</p>
       {(server.envKeys.length > 0 || server.headerKeys.length > 0) && <FieldSet>
         <FieldLegend>Valores para configurar o servidor</FieldLegend>
         <FieldDescription>Preencha os valores diretamente aqui. Eles serão enviados somente ao aprovar; não serão incluídos na proposta nem enviados à IA.</FieldDescription>

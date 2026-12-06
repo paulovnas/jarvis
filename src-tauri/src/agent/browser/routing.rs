@@ -26,7 +26,7 @@ pub(in crate::agent) struct NativeBrowserWindow {
 }
 
 fn native_context_error() -> AgentError {
-    AgentError::new("computer_context_changed", "Não foi possível confirmar a aba da extensão para o uso nativo. Atualize a extensão ou use as ferramentas da aba. Selecione a aba exata com browser_select e selecione novamente a janela pretendida; o Jarvis não muda o foco automaticamente.")
+    AgentError::new("computer_context_changed", "Não foi possível confirmar a aba da extensão para o uso nativo. Atualize a extensão ou use as ferramentas da aba. Selecione a aba exata com browser_select e selecione novamente a janela pretendida; o Mutira não muda o foco automaticamente.")
 }
 
 fn parse_native_context(

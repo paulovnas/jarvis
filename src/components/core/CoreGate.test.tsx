@@ -61,7 +61,7 @@ it("repara uma falha de execução mesmo quando os arquivos estão instalados", 
   const repair = screen.getByRole("button", { name: "Reparar Ponytail" });
   await waitFor(() => expect(repair).toBeEnabled());
   fireEvent.click(repair);
-  const back = await screen.findByRole("button", { name: "Voltar ao Jarvis" });
+  const back = await screen.findByRole("button", { name: "Voltar ao Mutira" });
   fireEvent.click(back);
   expect(await screen.findByText("Chat liberado")).toBeInTheDocument();
   expect(invokeMock).toHaveBeenCalledWith("repair_core_component", { id: "ponytail", reinstall: false });
@@ -123,6 +123,6 @@ it("installs required Graft from upgrade diagnostics before releasing the chat",
   expect(screen.queryByText("Chat liberado")).not.toBeInTheDocument();
   fireEvent.click(install);
   await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("install_core_component", { id: "graft" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Voltar ao Jarvis" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Voltar ao Mutira" }));
   expect(await screen.findByText("Chat liberado")).toBeVisible();
 });

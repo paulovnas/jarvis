@@ -106,7 +106,7 @@ fn export_target(home: &Path, path: &str) -> Result<PathBuf, HttpError> {
         .unwrap_or_else(|_| crate::data_dir::root(home));
     if target.starts_with(root) {
         return Err(invalid(
-            "Escolha uma pasta fora dos dados internos do Jarvis.",
+            "Escolha uma pasta fora dos dados internos do Mutira.",
         ));
     }
     Ok(target)
@@ -143,7 +143,7 @@ fn recover(app: &tauri::AppHandle, home: &Path) -> Result<(), HttpError> {
     }
     app.state::<AppState>().with_connection(home,|db| {
         let values=db.prepare("SELECT payload FROM http_runs WHERE json_extract(payload,'$.status')='running'")?.query_map([],|row|row.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
-        for value in values { let mut run:Run=store::decode(value)?; run.status="interrupted".into(); run.finished_at=Some(now()); run.outcome_uncertain=true; run.error=Some("Jarvis foi reiniciado durante a requisição. Verifique os efeitos no servidor antes de reenviar.".into()); if let Ok(meta)=std::fs::metadata(run_dir(home,&run.project_id,&run.id)?.join("body")) { run.stored_bytes=meta.len(); run.truncated=true; } store::update_run(db,&run)?; } Ok::<_,HttpError>(())
+        for value in values { let mut run:Run=store::decode(value)?; run.status="interrupted".into(); run.finished_at=Some(now()); run.outcome_uncertain=true; run.error=Some("Mutira foi reiniciado durante a requisição. Verifique os efeitos no servidor antes de reenviar.".into()); if let Ok(meta)=std::fs::metadata(run_dir(home,&run.project_id,&run.id)?.join("body")) { run.stored_bytes=meta.len(); run.truncated=true; } store::update_run(db,&run)?; } Ok::<_,HttpError>(())
     })?;
     *recovered = true;
     Ok(())

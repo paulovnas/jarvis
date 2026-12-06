@@ -20,7 +20,7 @@ import { httpSettingsSchema, type HttpDefaults, type HttpSettings, type HttpVari
 import { libraryError } from "@/core/library";
 
 const COLORS = Object.entries(WORKFLOW_COLORS).map(([value, color]) => ({ value, label: color.label }));
-const JSON_FILTER = [{ name: "Configuração HTTP do Jarvis", extensions: ["json"] }];
+const JSON_FILTER = [{ name: "Configuração HTTP do Mutira", extensions: ["json"] }];
 
 function newVariable(): HttpVariable {
   return { id: crypto.randomUUID(), name: "", value: "", secret: false, enabled: true, configured: false };
@@ -89,7 +89,7 @@ export function ProjectHttpSettings({ projectId }: { projectId: string }) {
     const current = generation.current;
     try {
       if (action === "export") {
-        const path = await chooseSavePath({ title: "Exportar cliente HTTP", defaultPath: "Jarvis-http.json", filters: JSON_FILTER });
+        const path = await chooseSavePath({ title: "Exportar cliente HTTP", defaultPath: "Mutira-http.json", filters: JSON_FILTER });
         if (!path || generation.current !== current) return;
         await invoke("export_project_http", { projectId, path });
         if (generation.current === current) toast.success("Cliente HTTP exportado sem segredos ou resultados");
@@ -167,6 +167,6 @@ export function ProjectHttpSettings({ projectId }: { projectId: string }) {
     <Card><CardHeader><CardTitle>Exportar e importar</CardTitle><CardDescription>Arquivo JSON versionado com configurações e requisições salvas. Não inclui segredos, resultados nem arquivos enviados.</CardDescription></CardHeader><CardContent className="flex flex-wrap gap-2"><Button type="button" variant="outline" className="cursor-pointer" disabled={busy || changed} onClick={() => { void transfer("export"); }}><Download data-icon="inline-start" />Exportar configuração</Button><Button type="button" variant="outline" className="cursor-pointer" disabled={busy} onClick={() => { void transfer("chooseImport"); }}><Upload data-icon="inline-start" />Importar configuração</Button>{changed && <p className="w-full text-xs text-muted-foreground">Salve suas alterações antes de exportar.</p>}</CardContent></Card>
     <div className="sticky bottom-0 flex justify-end border-t bg-background/95 py-4 backdrop-blur"><Button type="submit" className="cursor-pointer" disabled={busy || !changed}><Save data-icon="inline-start" />{busy ? "Aguarde…" : "Salvar cliente HTTP"}</Button></div>
 
-    <AlertDialog open={confirmation !== null} onOpenChange={visible => { if (!visible && !busy) setConfirmation(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmation?.type === "reload" ? "Recarregar configuração?" : "Importar configuração HTTP?"}</AlertDialogTitle><AlertDialogDescription>{confirmation?.type === "reload" ? "As alterações locais não salvas serão descartadas. O Jarvis carregará a versão mais recente do projeto." : "As variáveis, ambientes e opções atuais serão substituídos. As requisições do arquivo serão adicionadas às salvas. Resultados anteriores serão preservados; segredos não vêm no arquivo e precisarão ser configurados."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={busy} className="cursor-pointer">Cancelar</AlertDialogCancel><AlertDialogAction disabled={busy} className="cursor-pointer" onClick={event => { event.preventDefault(); void confirm(); }}>{confirmation?.type === "reload" ? "Recarregar" : "Importar"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={confirmation !== null} onOpenChange={visible => { if (!visible && !busy) setConfirmation(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmation?.type === "reload" ? "Recarregar configuração?" : "Importar configuração HTTP?"}</AlertDialogTitle><AlertDialogDescription>{confirmation?.type === "reload" ? "As alterações locais não salvas serão descartadas. O Mutira carregará a versão mais recente do projeto." : "As variáveis, ambientes e opções atuais serão substituídos. As requisições do arquivo serão adicionadas às salvas. Resultados anteriores serão preservados; segredos não vêm no arquivo e precisarão ser configurados."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={busy} className="cursor-pointer">Cancelar</AlertDialogCancel><AlertDialogAction disabled={busy} className="cursor-pointer" onClick={event => { event.preventDefault(); void confirm(); }}>{confirmation?.type === "reload" ? "Recarregar" : "Importar"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </form>;
 }

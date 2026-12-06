@@ -98,7 +98,7 @@ impl Config {
         let mut url = reqwest::Url::parse(&self.base_url)
             .map_err(|_| invalid("Informe uma URL base válida."))?;
         if is_retired_endpoint(&url) {
-            return Err(invalid("Este provedor foi retirado do Jarvis."));
+            return Err(invalid("Este provedor foi retirado do Mutira."));
         }
         let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         if !(url.scheme() == "https" || url.scheme() == "http" && local)

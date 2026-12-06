@@ -403,7 +403,7 @@ impl ComputerState {
             .map(|permission| permission.label())
             .collect::<Vec<_>>()
             .join(", ");
-        let message = format!("Antes de usar o computador, permita {names} para o Jarvis nos ajustes do macOS. Abra Configurar permissões pelo ícone de computador do composer; o atalho leva direto à configuração necessária.");
+        let message = format!("Antes de usar o computador, permita {names} para o Mutira nos ajustes do macOS. Abra Configurar permissões pelo ícone de computador do composer; o atalho leva direto à configuração necessária.");
         let mut error = AgentError::new("computer_permission_required", &message);
         error.tool_result = Some(json!({"code":error.code,"message":message,"phase":"error","inputSent":false,"permissions":missing,"requiresUserAction":true,"settings":{"section":"computer"},"instructions":"Tell the user which macOS permissions are missing BEFORE attempting any desktop interaction. Jarvis shows a direct Configure permissions action. OS permissions apply to the app, not the conversation. After the user enables them, recheck computer_status and observe a fresh target; do not replay uncertain input or ask for per-app grants in YOLO."}).to_string());
         Err(error)

@@ -11,7 +11,9 @@ it("packages shared component styles and usable icons for the toolbar, page and 
   try {
     // Keep esbuild in its native Node realm, outside the DOM test environment.
     await promisify(execFile)(process.execPath, [path.resolve("node_modules/vite/bin/vite.js"), "build", "--config", "vite.extension.config.ts", "--outDir", output, "--logLevel", "silent"]);
-    const manifest: { icons: Record<string, string>; action: { default_icon: Record<string, string> } } = JSON.parse(await readFile(path.join(output, "manifest.json"), "utf8"));
+    const manifest: { name: string; icons: Record<string, string>; action: { default_title: string; default_icon: Record<string, string> } } = JSON.parse(await readFile(path.join(output, "manifest.json"), "utf8"));
+    expect(manifest.name).toBe("Mutira — navegador");
+    expect(manifest.action.default_title).toBe("Conectar ao Mutira");
     expect(Object.keys(manifest.icons)).toEqual(expect.arrayContaining(["16", "32", "48", "128"]));
     expect(Object.keys(manifest.action.default_icon)).toEqual(expect.arrayContaining(["16", "32"]));
     for (const [size, file] of Object.entries({ ...manifest.icons, ...manifest.action.default_icon })) {
@@ -20,6 +22,7 @@ it("packages shared component styles and usable icons for the toolbar, page and 
       expect(png.readUInt32BE(16)).toBeGreaterThanOrEqual(Number(size));
     }
     const html = await readFile(path.join(output, "options.html"), "utf8");
+    expect(html).toContain("<title>Conectar navegador — Mutira</title>");
     expect(html).toContain('rel="icon"');
     expect(html).toContain("./icons/32.png");
     const cssFiles = (await readdir(path.join(output, "assets"))).filter(file => file.endsWith(".css"));
@@ -37,7 +40,8 @@ it("builds a Firefox event page with its own permissions and no Chromium debugge
   const output = await mkdtemp(path.join(tmpdir(), "jarvis-firefox-test-"));
   try {
     await promisify(execFile)(process.execPath, [path.resolve("node_modules/vite/bin/vite.js"), "build", "--config", "vite.extension.config.ts", "--mode", "firefox", "--outDir", output, "--logLevel", "silent"]);
-    const manifest: { permissions: string[]; host_permissions: string[]; background: { scripts: string[]; type: string; service_worker?: string }; browser_specific_settings: { gecko: { id: string; strict_min_version: string; data_collection_permissions: { required: string[] } } } } = JSON.parse(await readFile(path.join(output, "manifest.json"), "utf8"));
+    const manifest: { name: string; permissions: string[]; host_permissions: string[]; background: { scripts: string[]; type: string; service_worker?: string }; browser_specific_settings: { gecko: { id: string; strict_min_version: string; data_collection_permissions: { required: string[] } } } } = JSON.parse(await readFile(path.join(output, "manifest.json"), "utf8"));
+    expect(manifest.name).toBe("Mutira — navegador");
     expect(manifest.permissions).toEqual(expect.arrayContaining(["scripting", "webNavigation", "webRequest", "webRequestBlocking", "webRequestFilterResponse"]));
     expect(manifest.permissions).not.toContain("debugger");
     // Firefox exposes captureTab only with this exact permission, even when

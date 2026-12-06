@@ -47,7 +47,7 @@ const SCOPE_LABELS: Record<GrantScope, string> = {
 };
 
 const DURATION_LABELS: Record<GrantDuration, string> = {
-  session: "Até fechar o Jarvis",
+  session: "Até fechar o Mutira",
   persistent: "Manter entre sessões",
 };
 
@@ -205,7 +205,7 @@ function ExecutionToolApproval({ request, projectPath, onAnswer }: ToolApprovalP
       {policy && <Alert className="border-onedark-yellow/20 bg-background/45">
         <AlertTriangle className="text-onedark-yellow" />
         <AlertTitle>{policy.reason}</AlertTitle>
-        <AlertDescription>O Jarvis classificou esta ação como <span className="font-mono">{policy.code}</span>.</AlertDescription>
+        <AlertDescription>O Mutira classificou esta ação como <span className="font-mono">{policy.code}</span>.</AlertDescription>
       </Alert>}
 
       {command && <div className="space-y-1.5">

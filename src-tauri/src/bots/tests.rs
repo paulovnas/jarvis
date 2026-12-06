@@ -21,28 +21,59 @@ fn fixture() -> (TempDir, Connection) {
 fn mutira_upgrade_renames_the_primary_bot_once_and_keeps_its_conversation() {
     let (home, mut db) = fixture();
     migration::migrate(&mut db, home.path(), None).unwrap();
-    let conversation = open_conversation(&mut db, home.path(), BotChatTarget::Bot(PRIMARY_BOT_ID.into())).unwrap();
-    let other = create_bot(&mut db, "Especialista");
-    db.execute_batch("UPDATE bots SET name='Jarvinho', color='blue', instructions='Instruções do usuário', memory='Preferência' WHERE id='jarvito'; PRAGMA user_version=37;").unwrap();
-    db.execute("UPDATE conversations SET title='Jarvinho' WHERE id=?1", [&conversation]).unwrap();
+    let conversation = open_conversation(
+        &mut db,
+        home.path(),
+        BotChatTarget::Bot(PRIMARY_BOT_ID.into()),
+    )
+    .unwrap();
+    let other = create_bot(&mut db, "Jarvito");
+    db.execute_batch(
+        "UPDATE bots SET name='JaRvInHo', color='blue', description='Descrição editada',
+         instructions='Instruções do usuário', memory='Preferência' WHERE id='jarvito';
+         PRAGMA user_version=37;",
+    )
+    .unwrap();
 
     crate::persistence::initialize_database(&mut db).unwrap();
     let bots = snapshot(&db).unwrap().bots;
     let primary = bots.iter().find(|bot| bot.is_default).unwrap();
     assert_eq!(primary.id, PRIMARY_BOT_ID);
     assert_eq!(primary.name, "Muti");
-    assert_eq!(primary.appearance.color, "accent");
+    assert_eq!(primary.appearance.color, "blue");
+    assert_eq!(primary.description, "Descrição editada");
     assert_eq!(primary.instructions, "Instruções do usuário");
     assert_eq!(primary.memory, "Preferência");
     assert_eq!(primary.conversation_id.as_deref(), Some(conversation.as_str()));
-    assert_eq!(bots.iter().find(|bot| bot.id == other).unwrap().name, "Especialista");
-    assert_eq!(db.query_row("SELECT title FROM conversations WHERE id=?1", [&conversation], |row| row.get::<_, String>(0)).unwrap(), "Muti");
+    assert_eq!(bots.iter().find(|bot| bot.id == other).unwrap().name, "Jarvito");
+    let immutable_title: String = db
+        .query_row("SELECT title FROM conversations WHERE id=?1", [&conversation], |row| row.get(0))
+        .unwrap();
+    assert_eq!(immutable_title, "Jarvito");
 
     db.execute_batch("UPDATE bots SET name='Jarvinho', color='purple' WHERE id='jarvito';").unwrap();
     crate::persistence::initialize_database(&mut db).unwrap();
     let primary = &snapshot(&db).unwrap().bots[0];
     assert_eq!(primary.name, "Jarvinho");
     assert_eq!(primary.appearance.color, "purple");
+}
+
+#[test]
+fn mutira_upgrade_checks_name_collisions_in_the_primary_bots_global_scope() {
+    let (home, mut db) = fixture();
+    migration::migrate(&mut db, home.path(), None).unwrap();
+    db.execute("UPDATE bots SET name='Jarvito' WHERE id=?1", [PRIMARY_BOT_ID]).unwrap();
+    let other = create_bot(&mut db, "mUtI");
+    migration::update_primary_identity(&db).unwrap();
+    assert_eq!(snapshot(&db).unwrap().bots[0].name, "Jarvito");
+
+    db.execute("INSERT INTO workspaces(id,name) VALUES(?1,'Workspace')", [WORKSPACE]).unwrap();
+    db.execute("INSERT INTO projects(id,workspace_id,name,path) VALUES(?1,?2,'Project','/project')", params![PROJECT, WORKSPACE]).unwrap();
+    db.execute("UPDATE bots SET scope_project_id=?1 WHERE id=?2", params![PROJECT, other]).unwrap();
+    migration::update_primary_identity(&db).unwrap();
+    let bots = snapshot(&db).unwrap().bots;
+    assert_eq!(bots[0].name, "Muti");
+    assert_eq!(bots.iter().find(|bot| bot.id == other).unwrap().name, "mUtI");
 }
 
 fn count(db: &Connection, table: &str) -> i64 {

@@ -14,14 +14,14 @@ export function BrowserRuntimeRow({ runtime }: { runtime: BrowserRuntime }) {
       <div className="min-w-0 flex-1 basis-48">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><h3 className="text-sm font-medium">Navegador Chromium</h3><Badge variant="outline" className="text-[10px]">Incluído</Badge><span className="font-mono text-[10px] text-muted-foreground">CEF {runtime.version}</span></div>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">Navegação nas abas do chat.</p>
-        <p className="text-xs leading-5 text-muted-foreground">O Chromium acompanha o Jarvis e é atualizado com o aplicativo.</p>
+        <p className="text-xs leading-5 text-muted-foreground">O Chromium acompanha o Mutira e é atualizado com o aplicativo.</p>
       </div>
       <div className="ml-auto flex items-center gap-2">
         <span className={`text-xs ${unavailable ? "text-onedark-yellow" : "text-muted-foreground"}`}>{runtime.state === "development" ? "Desenvolvimento" : unavailable ? "Atenção" : "Disponível"}</span>
         <CollapsibleTrigger render={<Button size="icon-sm" variant="ghost" />} aria-label="Verificações do navegador Chromium" className="cursor-pointer text-muted-foreground"><ChevronDown aria-hidden="true" className={`size-3.5 ${open ? "rotate-180" : ""}`} /></CollapsibleTrigger>
       </div>
     </div>
-    {unavailable && <div className="ml-7 mt-2 space-y-1"><p role="alert" className="text-xs text-destructive">{runtime.diagnostics.find(check => !check.passed)?.message ?? "O navegador integrado está incompleto."}</p><p className="text-xs leading-5 text-muted-foreground">Atualize ou reinstale o Jarvis para recuperar o navegador integrado.</p></div>}
+    {unavailable && <div className="ml-7 mt-2 space-y-1"><p role="alert" className="text-xs text-destructive">{runtime.diagnostics.find(check => !check.passed)?.message ?? "O navegador integrado está incompleto."}</p><p className="text-xs leading-5 text-muted-foreground">Atualize ou reinstale o Mutira para recuperar o navegador integrado.</p></div>}
     {open && <CollapsibleContent className="ml-7 space-y-2 pt-3">
       <p className="max-w-prose text-xs leading-5 text-muted-foreground">Este navegador interativo faz parte do aplicativo. Os runtimes de renderização de vídeo são independentes.</p>
       {runtime.state === "development" && <p className="text-xs leading-5 text-muted-foreground">Executável de desenvolvimento; os arquivos incluídos são verificados no aplicativo empacotado.</p>}

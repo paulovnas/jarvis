@@ -29,7 +29,7 @@ export function currentActivity(bundle: RemoteChat): { status: ActivityStatus; l
   const agents = workflow?.agents ?? [];
   const worker = agents.filter(item => ["running", "waiting", "queued"].includes(item.status))
     .sort((a, b) => Number(b.id !== "main") - Number(a.id !== "main") || b.updatedAt - a.updatedAt)[0];
-  const agent = worker ? worker.identity?.name ?? ROLE_LABELS[worker.role] : null;
+  const agent = worker ? worker.identity?.name ?? ROLE_LABELS[worker.role] : turn?.botSpeaker?.name ?? null;
   const step = turn?.steps[turn.steps.length - 1];
   const rootIsCurrent = !worker || worker.id === "main";
   const tool = rootIsCurrent ? [...(step?.tools ?? [])].reverse().find(item => item.status === "running") : undefined;

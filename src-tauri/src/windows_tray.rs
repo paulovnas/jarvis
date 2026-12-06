@@ -172,7 +172,7 @@ impl TrayAction {
 fn show_main(app: &tauri::AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("main")
-        .ok_or("A janela do Jarvis não está disponível.")?;
+        .ok_or("A janela do Mutira não está disponível.")?;
     window
         .show()
         .and_then(|_| window.unminimize())
@@ -289,7 +289,7 @@ fn tray_image() -> Result<image::RgbaImage, image::ImageError> {
     #[cfg(target_os = "macos")]
     let mark = include_bytes!("../icons/mutira-menu-bar.png");
     #[cfg(not(target_os = "macos"))]
-    let mark = include_bytes!("../../public/v2/png/mark-32.png");
+    let mark = include_bytes!("../icons/32x32.png");
     image::load_from_memory(mark).map(image::DynamicImage::into_rgba8)
 }
 
@@ -363,6 +363,16 @@ pub(crate) fn hide_on_close(window: &tauri::Window) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn notification_area_uses_the_mutira_app_icon() {
+        let icon = tray_image().unwrap();
+        let app_icon = image::load_from_memory(include_bytes!("../icons/32x32.png"))
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(icon, app_icon);
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

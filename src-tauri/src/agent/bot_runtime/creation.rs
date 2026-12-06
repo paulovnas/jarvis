@@ -4,7 +4,7 @@ use crate::bots::creation as store;
 pub(super) fn model_schema() -> Value {
     json!({"type":"object","additionalProperties":false,"required":["model"],"properties":{
         "executor":{"type":"string","enum":["jarvis","claude","muse"]},
-        "account":{"type":"string","maxLength":200,"description":"Exact provider alias for Jarvis; omit for Claude or Muse."},
+        "account":{"type":"string","maxLength":200,"description":"Exact provider alias for Mutira; omit for Claude or Muse."},
         "model":{"type":"string","minLength":1,"maxLength":200},
         "reasoning":{"type":["string","null"],"maxLength":40}
     }})

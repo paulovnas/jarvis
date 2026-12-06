@@ -232,7 +232,7 @@ export function SkillsMarketplace({
                     </Badge>
                   </DialogTitle>
                   <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                    Explore, descubra e instale pacotes de skills para expandir a capacidade do Jarvis.
+                    Explore, descubra e instale pacotes de skills para expandir a capacidade do Mutira.
                   </DialogDescription>
                 </div>
               </div>

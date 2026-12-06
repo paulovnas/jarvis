@@ -125,7 +125,7 @@ describe("ResourceUpdates", () => {
     expect(invokeMock.mock.calls.some(([command]) => command === "review_resource_updates")).toBe(false);
 
     await act(async () => finish(coreFixture()));
-    expect(await screen.findByText("Pode exigir ajuste no Jarvis")).toBeVisible();
+    expect(await screen.findByText("Pode exigir ajuste no Mutira")).toBeVisible();
     expect(screen.getByText("Execução local")).toBeVisible();
     expect(screen.getByText("Requer atenção")).toBeVisible();
     expect(invokeMock).toHaveBeenCalledWith("review_resource_updates", { request: {
@@ -135,7 +135,7 @@ describe("ResourceUpdates", () => {
     } });
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "Resultado da última atualização de recursos" }));
-    expect(screen.getByText("Pode exigir ajuste no Jarvis")).toBeVisible();
+    expect(screen.getByText("Pode exigir ajuste no Mutira")).toBeVisible();
   });
 
   it("stays hidden when every resource is current", () => {

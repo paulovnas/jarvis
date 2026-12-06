@@ -84,7 +84,7 @@ it("reviews exact MCP process scope without connecting before explicit approval"
   const dialog = screen.getByRole("dialog", { name: "Revisar servidor MCP" });
   expect(within(dialog).getByText("documentacao")).toBeVisible();
   expect(within(dialog).getByText("Local · stdio")).toBeVisible();
-  expect(within(dialog).getByText("Global · disponível nos projetos e chats do Jarvis")).toBeVisible();
+  expect(within(dialog).getByText("Global · disponível nos projetos e chats do Mutira")).toBeVisible();
   expect(within(dialog).getByText("node")).toBeVisible();
   expect(within(dialog).getByText('["/docs/servidor MCP.js","--modo","consulta"]')).toBeVisible();
   expect(within(dialog).getByText("/projetos/documentacao")).toBeVisible();
@@ -160,7 +160,7 @@ it("reviews an agent proposal and only saves after explicit approval", async () 
   const answer = vi.fn().mockResolvedValue(true);
   render(<AuthoringApprovalDrawer request={agentRequest()} onAnswer={answer} />);
   const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByRole("heading", { name: "Revisar alteração no Jarvis" })).toBeVisible();
+  expect(within(dialog).getByRole("heading", { name: "Revisar alteração no Mutira" })).toBeVisible();
   expect(within(dialog).getByText("Especialista em acessibilidade")).toBeVisible();
   expect(await within(dialog).findByRole("heading", { name: "Objetivo" })).toBeVisible();
   expect(within(dialog).getByText("Herdar do chat")).toBeVisible();

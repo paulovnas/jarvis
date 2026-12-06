@@ -328,7 +328,7 @@ pub(crate) fn validate_message_prediction_model(
         .validate_shape()
         .map_err(|error| error.message().to_owned())?;
     if choice.executor != crate::claude::Executor::Jarvis || choice.fallback.is_some() {
-        return Err("Para prever mensagens, escolha um provedor Jarvis e um único modelo.".into());
+        return Err("Para prever mensagens, escolha um provedor do Mutira e um único modelo.".into());
     }
     Ok(())
 }
@@ -354,7 +354,7 @@ pub(crate) fn validate_prompt_refinement_model(
         .validate_shape()
         .map_err(|error| error.message().to_owned())?;
     if choice.executor != crate::claude::Executor::Jarvis || choice.fallback.is_some() {
-        return Err("Para refinar prompts, escolha um provedor Jarvis e um único modelo.".into());
+        return Err("Para refinar prompts, escolha um provedor do Mutira e um único modelo.".into());
     }
     Ok(())
 }
@@ -380,7 +380,7 @@ pub(crate) fn validate_chat_title_model(
         .validate_shape()
         .map_err(|error| error.message().to_owned())?;
     if choice.executor != crate::claude::Executor::Jarvis || choice.fallback.is_some() {
-        return Err("Para os títulos, escolha um provedor Jarvis e um único modelo.".into());
+        return Err("Para os títulos, escolha um provedor do Mutira e um único modelo.".into());
     }
     Ok(())
 }
@@ -826,9 +826,9 @@ pub fn setup(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 power.reconcile(desired, std::time::Instant::now(), || {
                     keepawake::Builder::default()
                         .idle(true)
-                        .app_name("Jarvis")
+                        .app_name("Mutira")
                         .app_reverse_domain("com.foxtag.jarvis")
-                        .reason("Jarvis: impedir repouso durante o trabalho")
+                        .reason("Mutira: impedir repouso durante o trabalho")
                         .create()
                         .map_err(|_| "Não foi possível impedir o repouso neste sistema.".into())
                 });
@@ -1175,7 +1175,7 @@ pub async fn test_system_notification(
     let result = async {
         notifications::authorize().await?;
         notifications::show(
-            "Jarvis · Notificação de teste",
+            "Mutira · Notificação de teste",
             "Você receberá avisos de conclusão, perguntas e erros das suas conversas.",
         )
         .await

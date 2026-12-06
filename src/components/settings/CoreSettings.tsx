@@ -54,7 +54,7 @@ export function CorePanel({ core, setup = false }: { core: CoreController; setup
           <div className="min-w-0 flex-1 basis-48">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><h3 className="text-sm font-medium">{item.name}</h3>{item.bundled && <Badge variant="outline" className="text-[10px]">Nativo</Badge>}{item.installedVersion && <span className="font-mono text-[10px] text-muted-foreground">v{item.installedVersion}</span>}{!item.bundled && item.updateAvailable && <span className="font-mono text-[10px] text-primary">→ {item.latestVersion}</span>}</div>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">{summary}</p>
-            {item.bundled && <p className="text-xs leading-5 text-muted-foreground">Incluído no Jarvis; atualizado com o aplicativo.</p>}
+            {item.bundled && <p className="text-xs leading-5 text-muted-foreground">Incluído no Mutira; atualizado com o aplicativo.</p>}
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-1">
             {usable && !item.error ? <span className="px-2 text-xs text-muted-foreground">Pronto</span> : <Badge variant="outline" className="text-[10px] text-onedark-yellow">{item.error ? "Atenção" : item.healthError ? "Reparar" : optional ? "Opcional" : item.installed ? "Configurar chave" : item.installedVersion ? "Reparar" : "Pendente"}</Badge>}

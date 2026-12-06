@@ -225,7 +225,7 @@ export function ProjectKnowledgeSettings({ projectId }: { projectId: string }) {
     </Dialog>
     <Dialog open={linkOpen} onOpenChange={open => { if (!saving) setLinkOpen(open); }}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Vincular documento existente</DialogTitle><DialogDescription>Use um Markdown da pasta do projeto como fonte desta categoria. O arquivo anterior será preservado. Ao salvar futuras edições, o Jarvis atualizará o arquivo vinculado.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Vincular documento existente</DialogTitle><DialogDescription>Use um Markdown da pasta do projeto como fonte desta categoria. O arquivo anterior será preservado. Ao salvar futuras edições, o Mutira atualizará o arquivo vinculado.</DialogDescription></DialogHeader>
         <Label htmlFor="knowledge-link">Caminho relativo ao projeto</Label><Input id="knowledge-link" placeholder="docs/arquitetura.md" value={linkPath} onChange={event => setLinkPath(event.target.value)} disabled={saving} />
         <DialogFooter><Button variant="outline" disabled={saving} onClick={() => setLinkOpen(false)}>Cancelar</Button><Button disabled={saving || !linkPath.trim()} onClick={() => { void link(); }}>Vincular documento</Button></DialogFooter>
       </DialogContent>

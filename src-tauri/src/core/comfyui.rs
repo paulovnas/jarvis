@@ -152,7 +152,7 @@ pub(super) fn validate(package: &Path, version: &str) -> Result<(), CoreError> {
         let path = package.join(file);
         if !path.is_file() || !fs::canonicalize(path)?.starts_with(&base) {
             return Err(error(
-                "ComfyUI precisa permanecer na instalação privada do Jarvis.",
+                "ComfyUI precisa permanecer na instalação privada do Mutira.",
             ));
         }
     }

@@ -2969,7 +2969,7 @@ fn answer_approval_decision(
                 if matches!(request.duration, ApprovalGrantDuration::Persistent) {
                     return Err(AgentError::new(
                         "execution_grant",
-                        "Autorizações de conversa duram somente até o Jarvis ser fechado.",
+                        "Autorizações de conversa duram somente até o Mutira ser fechado.",
                     ));
                 }
                 execution_grants::GrantScope::Conversation {
@@ -4996,7 +4996,7 @@ fn run_turn_once<'a>(
                 }
                 let instruction_preflight = match contract_preflight.as_ref().map_or_else(|| project_instructions.discover(&tool), |_| Ok(false)) {
                     Ok(true) if matches!(tool.name.as_str(), "write" | "edit" | "apply_patch") || (tool.name == "bash" && tasks::requires_active_task_for(&tool)) => {
-                        Some("O Jarvis carregou instruções AGENTS.md específicas para este caminho. A alteração não foi executada; revise as novas regras e envie novamente uma ação compatível.".to_owned())
+                        Some("O Mutira carregou instruções AGENTS.md específicas para este caminho. A alteração não foi executada; revise as novas regras e envie novamente uma ação compatível.".to_owned())
                     }
                     Ok(_) => None,
                     Err(error) => Some(error.message),

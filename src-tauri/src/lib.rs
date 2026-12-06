@@ -665,7 +665,7 @@ pub fn run() {
             } else if matches!(event, tauri::RunEvent::Exit) && !app_exit::prepared(app) {
                 // Native macOS Quit can emit Exit without an ExitRequested event.
                 if let Err(error) = prepare_exit(app) {
-                    eprintln!("Falha ao finalizar os serviços do Jarvis: {error}");
+                    eprintln!("Falha ao finalizar os serviços do Mutira: {error}");
                 }
             }
         });

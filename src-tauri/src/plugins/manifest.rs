@@ -526,11 +526,11 @@ pub(super) fn parse(root: &Path) -> Result<Parsed> {
     for (field, warning) in [
         (
             "lspServers",
-            "Servidores LSP deste pacote não são ativados pelo Jarvis.",
+            "Servidores LSP deste pacote não são ativados pelo Mutira.",
         ),
         (
             "agents",
-            "Agentes declarados neste pacote não são importados como agentes Jarvis.",
+            "Agentes declarados neste pacote não são importados como agentes do Mutira.",
         ),
     ] {
         if manifest.get(field).is_some_and(|value| !value.is_null()) {

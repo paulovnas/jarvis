@@ -71,7 +71,7 @@ pub(super) async fn execute(
     if !registered_root(state, home, root, project_id) {
         return Err(AgentError::new(
             "self_development_denied",
-            "O autodesenvolvimento não está ativo neste projeto Jarvis.",
+            "O autodesenvolvimento não está ativo neste projeto do Mutira.",
         ));
     }
     let output = match tool.name.as_str() {
@@ -107,7 +107,7 @@ pub(super) async fn execute(
     if !registered_root(state, home, root, project_id) {
         return Err(AgentError::new(
             "self_development_denied",
-            "O autodesenvolvimento não está ativo neste projeto Jarvis.",
+            "O autodesenvolvimento não está ativo neste projeto do Mutira.",
         ));
     }
     Ok(output)

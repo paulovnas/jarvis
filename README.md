@@ -95,6 +95,17 @@ bun run tauri build --target aarch64-apple-darwin --bundles app
 
 A local build without updater artifacts can use an additional Tauri configuration with `{"bundle":{"createUpdaterArtifacts":false}}`. A consistent macOS signing identity preserves access to the Keychain across local builds. If several Apple Development certificates are installed, set `APPLE_SIGNING_IDENTITY` to the appropriate identity.
 
+### Windows x64 build
+
+Install Bun, Git, Rust with the `x86_64-pc-windows-msvc` toolchain, Visual Studio Build Tools with the Desktop development with C++ workload and a Windows SDK, CMake, and Ninja. Run these commands from the repository root.
+
+```powershell
+bun install --frozen-lockfile
+bun run tauri build --bundles nsis -- --locked
+```
+
+The local installer is generated in `src-tauri/target/release/bundle/nsis/` and includes Chromium. The standalone bot dock is available on Windows and macOS. Native computer use is available on macOS.
+
 ### Verification
 
 ```bash

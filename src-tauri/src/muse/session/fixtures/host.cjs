@@ -1,11 +1,18 @@
 const readline = require('node:readline');
 const fs = require('node:fs');
+const path = require('node:path');
 const mode = process.argv[1];
 const sid = '01a14128-b34c-7281-b020-39f7fdc25e02';
+const workspaceRoot = fs.realpathSync.native(process.cwd());
 let tid;
 const send = x => process.stdout.write(JSON.stringify({jsonrpc:'2.0',...x})+'\n');
 const event = (method,params) => send({method,params:{sessionId:sid,viewCursor:'fixture',...params}});
 const marker = stage => { if(process.env.JARVIS_MSP_SESSION_MARKER) fs.appendFileSync(process.env.JARVIS_MSP_SESSION_MARKER,stage+'\n'); };
+function matchesWorkspaceRoot(candidate) {
+ if(typeof candidate !== 'string' || !path.isAbsolute(candidate)) return false;
+ try { return fs.realpathSync.native(candidate) === workspaceRoot; }
+ catch { return false; }
+}
 readline.createInterface({input:process.stdin}).on('line',line=>{
  const r=JSON.parse(line);
  if(r.method==='initialize') send({id:r.id,result:{schema:{version:1,fingerprint:'sha256:5d3b43e5ccdb7dc4f5a32c380f5f2cde0f10e3059b93610afb2e73f73b1d914c'},serverInfo:{name:'muse',version:'fixture'},experimentalApi:true,grantedCapabilities:mode!=='noSessionMcp'&&r.params.capabilities?.requestedCapabilities?.includes('sessionMcp')?['sessionMcp']:[],sessionDurability:'ephemeral'}});
@@ -14,7 +21,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  if(r.method==='model/list') send({id:r.id,result:{providerId:'meta',source:'providerCatalog',models:[{providerId:'meta',modelId:'muse-fixture',variants:['low','high'],defaultReasoningEffort:'low'}]}});
  if(r.method==='session/start') {
   marker('session/start');
-  if(r.params.providerId!=='meta'||r.params.modelId!=='muse-fixture'||r.params.workspaceRoot!==process.cwd()) return send({id:r.id,error:{code:-32602,message:'invalid fixture session'}});
+  if(r.params.providerId!=='meta'||r.params.modelId!=='muse-fixture'||!matchesWorkspaceRoot(r.params.workspaceRoot)) return send({id:r.id,error:{code:-32602,message:'invalid fixture session'}});
   send({id:r.id,result:{viewCursor:'fixture',session:{sessionId:sid,workspaceRoot:process.cwd(),providerId:'meta',modelId:'muse-fixture',path:'',status:'idle'}}});
   event('session/modelChanged',{modelId:mode==='changedModel'?'another-model':'muse-fixture',providerId:mode==='changedProvider'?'local':'meta'});
  }

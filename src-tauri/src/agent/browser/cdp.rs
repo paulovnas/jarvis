@@ -138,7 +138,7 @@ impl Session {
         limit: usize,
     ) -> Result<Value, AgentError> {
         let id = allocate_devtools_message_id().map_err(|_| {
-            error("O Chromium esgotou os identificadores de comandos. Reabra o Jarvis.")
+            error("O Chromium esgotou os identificadores de comandos. Reabra o Mutira.")
         })?;
         let (reply, received) = oneshot::channel();
         self.inner
@@ -535,7 +535,7 @@ fn validate_method(method: &str, params: &Value) -> Result<(), AgentError> {
             "DOM.setFileInputFiles" | "Page.addScriptToEvaluateOnNewDocument"
         )
     {
-        return Err(error("Este comando CDP não pertence à página controlada. Use as operações de abas do Jarvis."));
+        return Err(error("Este comando CDP não pertence à página controlada. Use as operações de abas do Mutira."));
     }
     if method == "Page.navigate" {
         super::address(params["url"].as_str().unwrap_or_default())?;

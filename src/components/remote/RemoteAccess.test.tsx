@@ -32,7 +32,7 @@ it("starts disabled and enables the LAN service only from the switch", async () 
   expect(mocks.invoke).not.toHaveBeenCalledWith("set_remote_enabled", expect.anything());
   mocks.invoke.mockImplementation(async (command: string) => command === "set_remote_enabled" ? active : disabled);
   await user.click(toggle);
-  await screen.findByLabelText("QRCode para parear o celular ao Jarvis");
+  await screen.findByLabelText("Código QR para parear o celular ao Mutira");
   expect(mocks.invoke).toHaveBeenCalledWith("set_remote_enabled", { enabled: true });
   expect(screen.getByRole("switch")).toBeChecked();
   expect(screen.getByText("Serviço ativo")).toBeVisible();

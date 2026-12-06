@@ -29,7 +29,7 @@ pub(crate) fn begin_activity(app: &tauri::AppHandle) -> Result<ActivityLease, St
         .activity
         .clone()
         .try_read_owned()
-        .map_err(|_| "Aguarde a atualização do Jarvis terminar.".into())
+        .map_err(|_| "Aguarde a atualização do Mutira terminar.".into())
 }
 
 #[derive(Clone, Serialize)]
@@ -296,7 +296,7 @@ pub async fn install_app_update(
         .try_write()
         .map_err(|_| "Aguarde as execuções e instalações ativas antes de atualizar.")?;
     if !installable(&app) {
-        return Err("Abra o Jarvis instalado no computador para atualizar.".into());
+        return Err("Abra o Mutira instalado no computador para atualizar.".into());
     }
     require_idle(&app)?;
     let stop_processes = stop_processes.unwrap_or(false);
@@ -357,7 +357,7 @@ pub async fn install_app_update(
         // Never start a competing successor while the installer owns replacement.
         if cfg!(windows) {
             return Err(
-                "O instalador não confirmou o encerramento do Jarvis. Tente atualizar novamente."
+                "O instalador não confirmou o encerramento do Mutira. Tente atualizar novamente."
                     .into(),
             );
         }

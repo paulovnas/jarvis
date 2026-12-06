@@ -24,7 +24,7 @@ it("explains the official CLI installation and subscription requirement without 
   const dialog = screen.getByRole("dialog", { name: "Muse Code" });
   expect(dialog).toHaveTextContent("assinatura Muse Code");
   expect(dialog).toHaveTextContent("API Meta paga por uso");
-  expect(dialog).toHaveTextContent("perfil privado do Jarvis");
+  expect(dialog).toHaveTextContent("perfil privado do Mutira");
   expect(dialog).not.toHaveTextContent("no terminal e atualize o status");
   expect(dialog).toHaveTextContent("Muse Code não encontrado");
   expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();

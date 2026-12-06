@@ -656,7 +656,7 @@ mod tests {
                 turn.status = TurnStatus::Interrupted;
                 turn.error = Some(AgentError::new(
                     "interrupted",
-                    "O Jarvis foi encerrado durante esta execução.",
+                    "O Mutira foi encerrado durante esta execução.",
                 ));
             })
             .unwrap();

@@ -1,9 +1,81 @@
-//! Internal persistence scope and silent project handoffs for Jarvito.
+//! Internal persistence scope and silent project handoffs for the primary bot.
 use super::*;
+use crate::bots::{PRIMARY_BOT_ID, PRIMARY_BOT_NAME};
 
 pub(crate) const GLOBAL_WORKSPACE_ID: &str = "00000000000000000000000000000001";
 pub(crate) const GLOBAL_PROJECT_ID: &str = "00000000000000000000000000000002";
 pub(crate) const GLOBAL_CONVERSATION_ID: &str = "00000000000000000000000000000003";
+const GLOBAL_HEADER_TITLE: &str = "Jarvito";
+const V38_GLOBAL_INDEX_TITLE: &str = "Muti";
+
+fn primary_chat_profile(db: &Connection) -> Result<(String, Option<String>), PersistenceError> {
+    if crate::bots::migration_completed(db)? {
+        let profile = db
+            .query_row(
+                "SELECT name,conversation_id FROM bots WHERE id=?1 AND scope_project_id IS NULL",
+                [PRIMARY_BOT_ID],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some(profile) = profile {
+            return Ok(profile);
+        }
+    }
+    Ok((PRIMARY_BOT_NAME.into(), None))
+}
+
+pub(crate) fn repair_global_title(
+    db: &mut Connection,
+    home: &Path,
+) -> Result<(), PersistenceError> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let indexed = tx
+        .query_row(
+            "SELECT c.title,c.created_at FROM conversations c JOIN projects p ON p.id=c.project_id
+             WHERE c.id=?1 AND c.project_id=?2 AND p.workspace_id=?3
+               AND COALESCE(c.journal_project_id,c.project_id)=?2
+               AND (c.title=?4 OR (c.title=?5 AND c.display_title IS NULL))",
+            params![
+                GLOBAL_CONVERSATION_ID,
+                GLOBAL_PROJECT_ID,
+                GLOBAL_WORKSPACE_ID,
+                V38_GLOBAL_INDEX_TITLE,
+                GLOBAL_HEADER_TITLE
+            ],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()?;
+    let Some((title, created_at)) = indexed else {
+        return Ok(());
+    };
+    let (display_title, bound_conversation) = primary_chat_profile(&tx)?;
+    // Only the old v38 upgrade could have replaced the title on this bound chat.
+    if title == V38_GLOBAL_INDEX_TITLE
+        && bound_conversation.as_deref() != Some(GLOBAL_CONVERSATION_ID)
+    {
+        return Ok(());
+    }
+    let Ok(header) = session_path(home, GLOBAL_PROJECT_ID, GLOBAL_CONVERSATION_ID, false)
+        .and_then(|path| read_session_header(&path))
+    else {
+        return Ok(());
+    };
+    if header.kind != "session"
+        || header.version != 1
+        || header.id != GLOBAL_CONVERSATION_ID
+        || header.project_id != GLOBAL_PROJECT_ID
+        || header.title != GLOBAL_HEADER_TITLE
+        || header.created_at != created_at
+    {
+        return Ok(());
+    }
+    tx.execute(
+        "UPDATE conversations SET title=?1,display_title=COALESCE(display_title,?2) WHERE id=?3",
+        params![header.title, display_title, GLOBAL_CONVERSATION_ID],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
 
 pub(super) fn ensure_global_project(tx: &Connection, home: &Path) -> Result<Project, LibraryError> {
     let root = global::directory(tx, home)?;
@@ -45,6 +117,7 @@ pub(super) fn ensure_global_project(tx: &Connection, home: &Path) -> Result<Proj
 pub(crate) fn ensure_global(connection: &mut Connection, home: &Path) -> Result<(), LibraryError> {
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let stored = ensure_global_project(&tx, home)?;
+    let (display_title, _) = primary_chat_profile(&tx)?;
     let mut created_journal = None;
     let exists = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1)",
@@ -52,12 +125,15 @@ pub(crate) fn ensure_global(connection: &mut Connection, home: &Path) -> Result<
         |row| row.get::<_, bool>(0),
     )?;
     if exists {
-        let details = read_conversation(&tx, home, GLOBAL_CONVERSATION_ID)?;
-        let _ = details;
+        read_conversation(&tx, home, GLOBAL_CONVERSATION_ID)?;
+        tx.execute(
+            "UPDATE conversations SET display_title=?1 WHERE id=?2 AND display_title IS NULL",
+            params![display_title, GLOBAL_CONVERSATION_ID],
+        )?;
     } else {
         tx.execute(
-            "INSERT INTO conversations(id,project_id,title,title_source) VALUES(?1,?2,'Jarvito','manual')",
-            params![GLOBAL_CONVERSATION_ID, GLOBAL_PROJECT_ID],
+            "INSERT INTO conversations(id,project_id,title,display_title,title_source) VALUES(?1,?2,?3,?4,'manual')",
+            params![GLOBAL_CONVERSATION_ID, GLOBAL_PROJECT_ID, GLOBAL_HEADER_TITLE, display_title],
         )?;
         let record = conversation(&tx, GLOBAL_CONVERSATION_ID)?;
         let path = session_path(home, GLOBAL_PROJECT_ID, GLOBAL_CONVERSATION_ID, true)?;
@@ -67,23 +143,14 @@ pub(crate) fn ensure_global(connection: &mut Connection, home: &Path) -> Result<
             id: GLOBAL_CONVERSATION_ID.into(),
             project_id: GLOBAL_PROJECT_ID.into(),
             cwd: stored.path,
-            title: "Jarvito".into(),
+            title: GLOBAL_HEADER_TITLE.into(),
             created_at: record.created_at,
         };
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_file() && !metadata.is_symlink() => {
                 // A process exit can leave the durable header before SQLite commits.
                 // Reattach only the exact reserved journal, never overwrite its history.
-                let file = File::open(&path).map_err(|_| LibraryError::storage())?;
-                let mut line = String::new();
-                BufReader::new(file.take(65_537))
-                    .read_line(&mut line)
-                    .map_err(|_| LibraryError::invalid_session())?;
-                if line.len() > 65_536 || !line.ends_with('\n') {
-                    return Err(LibraryError::invalid_session());
-                }
-                let existing: SessionHeader =
-                    serde_json::from_str(&line).map_err(|_| LibraryError::invalid_session())?;
+                let existing = read_session_header(&path)?;
                 if existing.kind != header.kind
                     || existing.version != header.version
                     || existing.id != header.id
@@ -212,6 +279,7 @@ mod tests {
         assert!(visible.projects.is_empty());
         assert_eq!(visible.conversations.len(), 1);
         assert_eq!(visible.conversations[0].id, GLOBAL_CONVERSATION_ID);
+        assert_eq!(visible.conversations[0].title, "Muti");
         assert!(serde_json::to_value(&visible).unwrap()["conversations"][0]["projectId"].is_null());
         assert_eq!(
             read_conversation(&db, home.path(), GLOBAL_CONVERSATION_ID)
@@ -221,6 +289,98 @@ mod tests {
             GLOBAL_PROJECT_ID
         );
         assert!(scope(&db, GLOBAL_PROJECT_ID).is_err());
+    }
+
+    #[test]
+    fn profile_open_repairs_v38_title_and_preserves_journal_and_explicit_title() {
+        for explicit_title in [None, Some("Conversa particular")] {
+            let home = tempfile::tempdir().unwrap();
+            let state = AppState::default();
+            let (path, original) = state
+                .with_connection(home.path(), |db| -> Result<_, LibraryError> {
+                    crate::bots::ensure_schema(db)?;
+                    db.execute_batch(
+                        "INSERT INTO bot_migration(id,phase) VALUES(1,'completed');
+                        INSERT INTO bots(id,name,description,instructions,shape,color,eyes)
+                        VALUES('jarvito','Farol','','','diamond','accent','wide');",
+                    )?;
+                    ensure_global(db, home.path())?;
+                    assert_eq!(conversation(db, GLOBAL_CONVERSATION_ID)?.title, "Farol");
+                    if let Some(title) = explicit_title {
+                        rename_conversation_record(db, home.path(), GLOBAL_CONVERSATION_ID, title)?;
+                    } else {
+                        db.execute(
+                            "UPDATE conversations SET display_title=NULL WHERE id=?1",
+                            [GLOBAL_CONVERSATION_ID],
+                        )?;
+                    }
+                    db.execute(
+                        "UPDATE conversations SET title='Muti' WHERE id=?1",
+                        [GLOBAL_CONVERSATION_ID],
+                    )?;
+                    let path = conversation_journal_path(db, home.path(), GLOBAL_CONVERSATION_ID)?;
+                    let mut original = fs::read(&path).unwrap();
+                    original.extend_from_slice(
+                        b"{\"type\":\"message\",\"role\":\"user\",\"content\":\"Historico\"}\n",
+                    );
+                    fs::write(&path, &original).unwrap();
+                    Ok((path, original))
+                })
+                .unwrap();
+
+            for _ in 0..2 {
+                state.close();
+                state
+                    .with_connection(home.path(), |db| -> Result<_, LibraryError> {
+                        let details = read_conversation(db, home.path(), GLOBAL_CONVERSATION_ID)?;
+                        assert_eq!(
+                            details.conversation.title,
+                            explicit_title.unwrap_or("Farol")
+                        );
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(fs::read(&path).unwrap(), original);
+            }
+        }
+    }
+
+    #[test]
+    fn v38_title_repair_leaves_an_unverified_header_invalid() {
+        let home = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .with_connection(home.path(), |db| -> Result<_, LibraryError> {
+                crate::bots::ensure_schema(db)?;
+                db.execute_batch(
+                    "INSERT INTO bot_migration(id,phase) VALUES(1,'completed');
+                INSERT INTO bots(id,name,description,instructions,shape,color,eyes)
+                VALUES('jarvito','Muti','','','diamond','accent','wide');",
+                )?;
+                ensure_global(db, home.path())?;
+                db.execute(
+                    "UPDATE conversations SET title='Muti',created_at=created_at + 1 WHERE id=?1",
+                    [GLOBAL_CONVERSATION_ID],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        state.close();
+        state
+            .with_connection(home.path(), |db| -> Result<_, LibraryError> {
+                assert_eq!(
+                    conversation(db, GLOBAL_CONVERSATION_ID)?.initial_title,
+                    "Muti"
+                );
+                assert_eq!(
+                    read_conversation(db, home.path(), GLOBAL_CONVERSATION_ID)
+                        .unwrap_err()
+                        .code,
+                    "invalid_session"
+                );
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

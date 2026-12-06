@@ -53,7 +53,7 @@ impl ModelChoice {
                 }
             }
         {
-            return Err(invalid("Escolha um executor e modelo válidos. Executores CLI usam sua própria autenticação, sem conta de API Jarvis."));
+            return Err(invalid("Escolha um executor e modelo válidos. Executores CLI usam sua própria autenticação, sem conta de API do Mutira."));
         }
         if self.executor == crate::claude::Executor::Claude {
             crate::claude::validate_selection(&self.model, self.reasoning.as_deref())

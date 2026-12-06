@@ -92,7 +92,7 @@ it("exports only the saved configuration through the native file command", async
   render(<ProjectHttpSettings projectId="p1" />);
   await user.click(await screen.findByRole("button", { name: "Exportar configuração" }));
   await waitFor(() => expect(call).toHaveBeenCalledWith("export_project_http", { projectId: "p1", path: "/tmp/http-config.json" }));
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ filters: [{ name: "Configuração HTTP do Jarvis", extensions: ["json"] }] }));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: "Mutira-http.json", filters: [{ name: "Configuração HTTP do Mutira", extensions: ["json"] }] }));
   await user.type(screen.getByLabelText("Nome do ambiente 1"), " alterado");
   expect(screen.getByRole("button", { name: "Exportar configuração" })).toBeDisabled();
   expect(screen.getByText("Salve suas alterações antes de exportar.")).toBeVisible();

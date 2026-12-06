@@ -79,7 +79,7 @@ export function ExecutionGrantsSettings({ projectId }: { projectId: string }) {
   return <Card>
     <CardHeader className="border-b border-border">
       <div className="flex items-center gap-2"><ShieldCheck className="size-4 text-onedark-green" /><CardTitle>Autorizações de execução</CardTitle>{displayedGrants && <Badge variant="outline" className="font-mono text-[10px]">{displayedGrants.length}</Badge>}</div>
-      <CardDescription>Revise comandos e ferramentas que o Jarvis pode repetir neste projeto sem pedir novamente. Os argumentos completos e o conteúdo dos arquivos não são armazenados neste resumo.</CardDescription>
+      <CardDescription>Revise comandos e ferramentas que o Mutira pode repetir neste projeto sem pedir novamente. Os argumentos completos e o conteúdo dos arquivos não são armazenados neste resumo.</CardDescription>
     </CardHeader>
     <CardContent className="pt-5">
       {displayedError && <Alert variant="destructive"><AlertTriangle /><AlertTitle>Autorizações indisponíveis</AlertTitle><AlertDescription>{displayedError}</AlertDescription></Alert>}
@@ -97,7 +97,7 @@ export function ExecutionGrantsSettings({ projectId }: { projectId: string }) {
     </CardContent>
     <AlertDialog open={removing !== null} onOpenChange={open => { if (!open && !busy) setRemoving(null); }}>
       <AlertDialogContent className="dark">
-        <AlertDialogHeader><AlertDialogTitle>Revogar esta autorização?</AlertDialogTitle><AlertDialogDescription>O Jarvis voltará a pedir confirmação antes de executar esta ação no escopo selecionado.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogHeader><AlertDialogTitle>Revogar esta autorização?</AlertDialogTitle><AlertDialogDescription>O Mutira voltará a pedir confirmação antes de executar esta ação no escopo selecionado.</AlertDialogDescription></AlertDialogHeader>
         {removing && <p className="break-all rounded-md border border-border bg-background p-2 font-mono text-xs">{removing.subject}</p>}
         <AlertDialogFooter><AlertDialogCancel className="cursor-pointer" disabled={busy}>Manter</AlertDialogCancel><AlertDialogAction data-confirm-action variant="destructive" className="cursor-pointer" disabled={busy} onClick={event => { event.preventDefault(); void revoke(); }}>{busy ? "Revogando…" : "Revogar"}</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>

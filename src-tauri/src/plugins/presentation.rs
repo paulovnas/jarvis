@@ -93,11 +93,11 @@ pub(super) fn enrich(plugin: &mut AvailablePlugin, entry: &Value, with_icon: boo
     for (key, message) in [
         (
             "lspServers",
-            "Servidores LSP deste pacote não são ativados pelo Jarvis.",
+            "Servidores LSP deste pacote não são ativados pelo Mutira.",
         ),
         (
             "agents",
-            "Agentes declarados neste pacote não são importados como agentes Jarvis.",
+            "Agentes declarados neste pacote não são importados como agentes do Mutira.",
         ),
     ] {
         if configuration.get(key).is_some_and(nonempty)

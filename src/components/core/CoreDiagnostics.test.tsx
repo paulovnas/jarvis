@@ -33,7 +33,7 @@ it("shows bundled Chromium checks separately from package repair actions", () =>
   expect(screen.getByRole("heading", { name: "Navegador Chromium" })).toBeVisible();
   expect(screen.getByText("Core funcional · ação pendente")).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("Processos auxiliares ausentes no aplicativo.");
-  expect(screen.getByText("Atualize ou reinstale o Jarvis para recuperar o navegador integrado.")).toBeVisible();
+  expect(screen.getByText("Atualize ou reinstale o Mutira para recuperar o navegador integrado.")).toBeVisible();
   expect(screen.queryByRole("button", { name: /(?:Instalar|Reparar|Reinstalar).*Chromium/ })).not.toBeInTheDocument();
   expect(core.repair).not.toHaveBeenCalled();
   expect(core.install).not.toHaveBeenCalled();
@@ -43,8 +43,8 @@ it("directs bundled component recovery to the app instead of installing or repai
   const core = controller(); const item = core.snapshot!.items[0];
   item.bundled = true; item.healthError = "Arquivo nativo ausente"; core.snapshot!.ready = false;
   render(<CoreDiagnostics core={core} onClose={vi.fn()} />);
-  expect(screen.getByText("Incluído no Jarvis; atualizado com o aplicativo.")).toBeVisible();
-  expect(screen.getByText("Atualize ou reinstale o Jarvis para recuperar este componente nativo.")).toBeVisible();
+  expect(screen.getByText("Incluído no Mutira; atualizado com o aplicativo.")).toBeVisible();
+  expect(screen.getByText("Atualize ou reinstale o Mutira para recuperar este componente nativo.")).toBeVisible();
   for (const action of ["Instalar", "Reparar", "Reinstalar"]) expect(screen.queryByRole("button", { name: `${action} Context-mode` })).not.toBeInTheDocument();
 });
 
@@ -138,7 +138,7 @@ it("allows closing during diagnosis while preventing duplicate analysis and inst
   expect(screen.getByRole("progressbar", { name: "Instalação de Context-mode" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Analisar novamente" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Cancelar instalação de Context-mode" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Voltar ao Jarvis" }));
+  fireEvent.click(screen.getByRole("button", { name: "Voltar ao Mutira" }));
   expect(onClose).toHaveBeenCalledOnce();
   expect(core.cancel).not.toHaveBeenCalled();
 });
@@ -149,7 +149,7 @@ it("keeps installation progress cancellable and blocks dismissal while installin
   core.snapshot!.items[0].stage = "Baixando recursos";
   const onClose = vi.fn();
   render(<CoreDiagnostics core={core} onClose={onClose} />);
-  expect(screen.getByRole("button", { name: "Voltar ao Jarvis" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Voltar ao Mutira" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Cancelar instalação de Context-mode" }));
   expect(core.cancel).toHaveBeenCalledWith("context-mode");
   expect(onClose).not.toHaveBeenCalled();

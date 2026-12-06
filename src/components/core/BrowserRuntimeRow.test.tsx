@@ -16,7 +16,7 @@ it("identifies the bundled interactive browser without separate installation act
   expect(screen.getByText("Disponível")).toBeVisible();
   expect(screen.getByText("Navegação nas abas do chat.")).toBeVisible();
   expect(screen.queryByText(/Impeccable Live/)).not.toBeInTheDocument();
-  expect(screen.getByText("O Chromium acompanha o Jarvis e é atualizado com o aplicativo.")).toBeVisible();
+  expect(screen.getByText("O Chromium acompanha o Mutira e é atualizado com o aplicativo.")).toBeVisible();
   for (const action of ["Instalar", "Reparar", "Reinstalar", "Atualizar"]) expect(screen.queryByRole("button", { name: new RegExp(action) })).not.toBeInTheDocument();
   expect(screen.queryByRole("list", { name: "Verificações do Chromium" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Verificações do navegador Chromium" }));
@@ -28,7 +28,7 @@ it("identifies the bundled interactive browser without separate installation act
 it("directs damaged bundled browser recovery to the app and keeps the failure visible", () => {
   render(<BrowserRuntimeRow runtime={{ ...runtime, state: "unavailable", diagnostics: [{ label: "Motor Chromium", passed: false, message: "Motor Chromium ausente ou incompleto no aplicativo." }] }} />);
   expect(screen.getByRole("alert")).toHaveTextContent("Motor Chromium ausente ou incompleto no aplicativo.");
-  expect(screen.getByText("Atualize ou reinstale o Jarvis para recuperar o navegador integrado.")).toBeVisible();
+  expect(screen.getByText("Atualize ou reinstale o Mutira para recuperar o navegador integrado.")).toBeVisible();
   expect(screen.getByText("Atenção")).toBeVisible();
   expect(screen.queryByRole("button", { name: /Instalar|Reparar|Reinstalar|Atualizar/ })).not.toBeInTheDocument();
 });

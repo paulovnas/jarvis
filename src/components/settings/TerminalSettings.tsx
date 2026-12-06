@@ -182,10 +182,10 @@ export function TerminalSettings() {
       <Card className="min-w-0 gap-4 p-4">
         <div>
           <h3 className="settings-section-title"><TerminalIcon aria-hidden="true" className="size-4" />Shell interativo</h3>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">Escolha o ambiente usado nas abas de terminal abertas no Jarvis.</p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">Escolha o ambiente usado nas abas de terminal abertas no Mutira.</p>
         </div>
         <div className="space-y-2">
-          <div className="flex items-center gap-1"><Label htmlFor="terminal-shell" className="text-xs">Shell</Label><Help label="Shell">Automático usa o shell de login da sua conta. No macOS, o Jarvis consulta o cadastro do usuário mesmo quando o app não recebe a variável SHELL.</Help></div>
+          <div className="flex items-center gap-1"><Label htmlFor="terminal-shell" className="text-xs">Shell</Label><Help label="Shell">Automático usa o shell de login da sua conta. No macOS, o Mutira consulta o cadastro do usuário mesmo quando o app não recebe a variável SHELL.</Help></div>
           <Select value={draft.shellChoice} disabled={busy} onValueChange={value => { if (value) patchDraft({ shellChoice: value }); }}>
             <SelectTrigger id="terminal-shell" aria-label="Shell do terminal" className="w-full cursor-pointer font-mono text-xs"><SelectValue>{draft.shellChoice === AUTOMATIC_VALUE ? automaticLabel : draft.shellChoice === CUSTOM_VALUE ? "Personalizado" : `${shellName(draft.shellChoice)} · ${draft.shellChoice}`}</SelectValue></SelectTrigger>
             <SelectContent>
@@ -210,7 +210,7 @@ export function TerminalSettings() {
           <p className="mt-1 text-xs leading-5 text-muted-foreground">A fonte é aplicada aos terminais já abertos e aos próximos.</p>
         </div>
         <div className="space-y-2">
-          <div className="flex items-center gap-1"><Label htmlFor="terminal-font" className="text-xs">Fonte</Label><Help label="Fonte do terminal">O Jarvis lista as fontes monoespaçadas detectadas no sistema. A opção automática prioriza uma Nerd Font para temas como Powerlevel10k e usa a JetBrains Mono do Jarvis como fallback.</Help></div>
+          <div className="flex items-center gap-1"><Label htmlFor="terminal-font" className="text-xs">Fonte</Label><Help label="Fonte do terminal">O Mutira lista as fontes monoespaçadas detectadas no sistema. A opção automática prioriza uma Nerd Font para temas como Powerlevel10k e usa a JetBrains Mono do Mutira como fallback.</Help></div>
           <Select value={draft.fontChoice} disabled={busy} onValueChange={value => { if (value) patchDraft({ fontChoice: value }); }}>
             <SelectTrigger id="terminal-font" aria-label="Fonte do terminal" className="w-full cursor-pointer text-xs"><SelectValue>{draft.fontChoice === AUTOMATIC_VALUE ? `Automática · ${automaticFont}` : draft.fontChoice === CUSTOM_VALUE ? "Personalizada" : draft.fontChoice}</SelectValue></SelectTrigger>
             <SelectContent>
@@ -230,7 +230,7 @@ export function TerminalSettings() {
           </div>
         </div>
         <div aria-label="Prévia da fonte do terminal" className="overflow-hidden rounded-md border border-border bg-sidebar p-4 text-onedark-green shadow-inner" style={{ fontFamily: terminalFontFamily(resolveTerminalFont(preview.fontFamily, snapshot.availableTerminalFonts)), fontSize: `${preview.fontSize}px` }}>
-          <p className="truncate"><span className="text-onedark-purple"></span><span className="bg-onedark-purple px-1 text-background">Jarvis</span><span className="text-onedark-purple"></span> <span className="text-onedark-cyan">~/projeto</span> <span className="text-onedark-yellow"> main</span></p>
+          <p className="truncate"><span className="text-onedark-purple"></span><span className="bg-onedark-purple px-1 text-background">Mutira</span><span className="text-onedark-purple"></span> <span className="text-onedark-cyan">~/projeto</span> <span className="text-onedark-yellow"> main</span></p>
           <p className="mt-2 text-foreground"><Sparkles aria-hidden="true" className="mr-2 inline size-3.5 text-onedark-yellow" />cores reais · símbolos do prompt · UTF-8</p>
         </div>
       </Card>

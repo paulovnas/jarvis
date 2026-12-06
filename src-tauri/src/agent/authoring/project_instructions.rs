@@ -57,7 +57,7 @@ fn source(root: &Path) -> Result<Option<String>, AgentError> {
 }
 
 fn source_too_large() -> AgentError {
-    AgentError::new("project_instructions_too_large", "AGENTS.md excede o limite de 64 KiB por arquivo de instruções do Jarvis. Preserve o conteúdo e divida as regras por escopo antes de propor uma atualização.")
+    AgentError::new("project_instructions_too_large", "AGENTS.md excede o limite de 64 KiB por arquivo de instruções do Mutira. Preserve o conteúdo e divida as regras por escopo antes de propor uma atualização.")
 }
 
 fn revision(content: Option<&str>) -> String {
@@ -91,7 +91,7 @@ fn section(text: &str) -> Result<Option<Range<usize>>, AgentError> {
             return Ok(None);
         }
         ([start], [end]) if end > start => (*start, *end),
-        _ => return Err(invalid("Os marcadores da seção Jarvis estão duplicados ou incompletos. Preserve o arquivo e revise os marcadores antes de tentar novamente.")),
+        _ => return Err(invalid("Os marcadores da seção do Mutira estão duplicados ou incompletos. Preserve o arquivo e revise os marcadores antes de tentar novamente.")),
     };
     let finish = end + END.len();
     let standalone = (start == 0 || text[..start].ends_with('\n'))
@@ -104,7 +104,7 @@ fn section(text: &str) -> Result<Option<Range<usize>>, AgentError> {
         || body.contains("<!-- BEGIN")
         || body.contains("<!-- END")
     {
-        return Err(invalid("A seção Jarvis não pode estar dentro de outra seção gerenciada nem conter seus marcadores. Preserve as regras existentes."));
+        return Err(invalid("Use a seção do Mutira fora das demais seções gerenciadas e preserve as regras existentes."));
     }
     Ok(Some(start..finish))
 }

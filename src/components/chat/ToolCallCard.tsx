@@ -82,7 +82,7 @@ const tools = {
   context7_resolve_library_id: { label: "Bibliotecas · Context7", icon: Search },
   context7_query_docs: { label: "Documentação · Context7", icon: BookOpen },
   find_skills: { label: "Busca de skills", icon: BookOpen },
-  jarvis_catalog: { label: "Catálogo do Jarvis", icon: Bot },
+  jarvis_catalog: { label: "Catálogo do Mutira", icon: Bot },
   jarvis_propose_agent: { label: "Proposta de agente", icon: Bot },
   jarvis_propose_flow: { label: "Proposta de fluxo", icon: Bot },
   jarvis_propose_mcp: { label: "MCP · Proposta de servidor", icon: Wrench },

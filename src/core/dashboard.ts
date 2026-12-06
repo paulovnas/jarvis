@@ -52,7 +52,7 @@ export function shortId(id: string, projectName = "jarvis") {
   const prefix = projectName.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "jarvis";
   return `${prefix}-${match[1].slice(0, 6)}${match[1].length > 6 ? "…" : ""}${match[2]}`;
 }
-export function actorName(actor: string) { return /^jarvis-[a-f0-9]{32}$/.test(actor) ? "Jarvis" : actor; }
+export function actorName(actor: string) { return /^jarvis-[a-f0-9]{32}$/.test(actor) ? "Mutira" : actor; }
 export const number = (value: number) => new Intl.NumberFormat("pt-BR", { notation: value >= 10_000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(value);
 export function date(value: string | number, time = false) {
   const parsed = new Date(typeof value === "number" ? value * 1000 : value);

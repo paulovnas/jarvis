@@ -13,7 +13,7 @@ import { extensionApi, isFirefox } from "./platform";
 export function Options() {
   const api = extensionApi();
   const [code, setCode] = useState("");
-  const [status, setStatus] = useState({ state: "disconnected", message: "Cole o código de conexão fornecido pelo Jarvis." });
+  const [status, setStatus] = useState({ state: "disconnected", message: "Cole o código de conexão fornecido pelo Mutira." });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const update = (value: unknown) => {
@@ -34,7 +34,7 @@ export function Options() {
       let pairing: unknown;
       if (type === "connect") {
         try { pairing = pairingSchema.parse(JSON.parse(code)); }
-        catch { throw new Error("Código inválido. Copie o código completo nas configurações do Jarvis."); }
+        catch { throw new Error("Código inválido. Copie o código completo nas configurações do Mutira."); }
       }
       const result = object(await api.runtime.sendMessage({ type, ...(pairing ? { pairing } : {}) }));
       if (!result.ok) throw new Error(String(result.error || "Não foi possível atualizar a conexão."));
@@ -46,15 +46,15 @@ export function Options() {
 
   return <main className="mx-auto flex w-full max-w-lg flex-col gap-6 px-5 py-10 sm:py-16">
     <header className="flex items-center gap-3">
-      <img src="./icons/64.png" alt="Jarvis" width={44} height={44} className="size-11 shrink-0" />
-      <div className="flex min-w-0 flex-col gap-1"><h1 className="text-xl font-semibold">Jarvis no navegador</h1><p className="text-sm text-muted-foreground">Suas páginas, conectadas ao trabalho dos agentes.</p></div>
+      <img src="./icons/64.png" alt="Mutira" width={44} height={44} className="size-11 shrink-0" />
+      <div className="flex min-w-0 flex-col gap-1"><h1 className="text-xl font-semibold">Mutira no navegador</h1><p className="text-sm text-muted-foreground">Suas páginas, conectadas ao trabalho dos agentes.</p></div>
     </header>
     <Card>
       <CardHeader>
         <CardTitle>Conexão local</CardTitle>
         <CardDescription>No aplicativo, abra Configurações → Navegador e copie o código de conexão.</CardDescription>
-        {isFirefox() && <CardDescription>Ao conectar, o Jarvis recebe URLs das abas disponíveis e conteúdo, interações e diagnósticos das páginas conectadas. Esses dados podem ser processados pelos provedores de IA configurados no Jarvis.</CardDescription>}
-        <CardAction><Badge variant={status.state === "connected" ? "default" : "secondary"}>{status.state === "connected" ? "Conectado" : status.state === "connecting" ? "Conectando" : status.state === "error" ? "Aguardando Jarvis" : "Desconectado"}</Badge></CardAction>
+        {isFirefox() && <CardDescription>Ao conectar, o Mutira recebe URLs das abas disponíveis e conteúdo, interações e diagnósticos das páginas conectadas. Esses dados podem ser processados pelos provedores de IA configurados no Mutira.</CardDescription>}
+        <CardAction><Badge variant={status.state === "connected" ? "default" : "secondary"}>{status.state === "connected" ? "Conectado" : status.state === "connecting" ? "Conectando" : status.state === "error" ? "Aguardando Mutira" : "Desconectado"}</Badge></CardAction>
       </CardHeader>
       <CardContent>
         <form onSubmit={event => { event.preventDefault(); void configure("connect"); }}>
@@ -72,7 +72,7 @@ export function Options() {
       </CardContent>
       <CardFooter><Alert role="status" aria-live="polite"><Globe /><AlertDescription>{status.message}</AlertDescription></Alert></CardFooter>
     </Card>
-    <p className="text-xs leading-relaxed text-muted-foreground">O Jarvis controla as abas que você conectar e pode abrir novas páginas. {isFirefox() ? "No Firefox, permita acesso aos sites para usar a extensão. Comandos CDP não estão disponíveis." : "Durante o uso, o navegador exibe seu aviso de depuração."} Desconectar preserva suas abas.</p>
+    <p className="text-xs leading-relaxed text-muted-foreground">O Mutira controla as abas que você conectar e pode abrir novas páginas. {isFirefox() ? "No Firefox, permita acesso aos sites para usar a extensão. Comandos CDP não estão disponíveis." : "Durante o uso, o navegador exibe seu aviso de depuração."} Desconectar preserva suas abas.</p>
     <Toaster theme="dark" richColors />
   </main>;
 }

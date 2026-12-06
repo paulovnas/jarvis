@@ -106,7 +106,7 @@ export function ProjectRepositoriesSettings({ projectId, projectPath }: { projec
     </Dialog>
 
     <AlertDialog open={Boolean(removing)} onOpenChange={open => { if (!open && !deleting) setRemoving(null); }}>
-      <AlertDialogContent className="dark"><AlertDialogHeader><AlertDialogTitle>Remover {removing?.name}?</AlertDialogTitle><AlertDialogDescription>A pasta e o repositório Git serão preservados. O Jarvis deixará de incluir esta configuração no contexto dos agentes.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={deleting} className="cursor-pointer">Cancelar</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={deleting} className="cursor-pointer" onClick={event => { event.preventDefault(); void remove(); }}>{deleting ? "Removendo…" : "Remover configuração"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+      <AlertDialogContent className="dark"><AlertDialogHeader><AlertDialogTitle>Remover {removing?.name}?</AlertDialogTitle><AlertDialogDescription>A pasta e o repositório Git serão preservados. O Mutira deixará de incluir esta configuração no contexto dos agentes.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={deleting} className="cursor-pointer">Cancelar</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={deleting} className="cursor-pointer" onClick={event => { event.preventDefault(); void remove(); }}>{deleting ? "Removendo…" : "Remover configuração"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
     </AlertDialog>
   </>;
 }

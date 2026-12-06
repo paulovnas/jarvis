@@ -820,7 +820,7 @@ pub(crate) fn initialize_database(connection: &mut Connection) -> Result<(), Per
             && known_xai_oauth_schema(connection)?)
     {
         return Err(PersistenceError::new(format!(
-            "Database schema version {current_version} is unsupported by this Jarvis version"
+            "Database schema version {current_version} is unsupported by this Mutira version"
         )));
     }
 
@@ -858,14 +858,16 @@ pub(crate) fn initialize_database(connection: &mut Connection) -> Result<(), Per
     if current_version < XAI_OAUTH_SCHEMA_VERSION {
         transaction.execute_batch(include_str!("../../drizzle/0036_xai_oauth.sql"))?;
     }
-    if current_version < CURRENT_SCHEMA_VERSION {
-        crate::bots::update_primary_identity(&transaction)?;
-        transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
-    }
     transaction.execute_batch(include_str!("artifacts/schema.sql"))?;
     transaction.execute_batch(include_str!("agent/reactions.sql"))?;
     if crate::bots::migration_completed(&transaction)? {
         crate::bots::ensure_schema(&transaction)?;
+        if current_version < CURRENT_SCHEMA_VERSION {
+            crate::bots::update_primary_identity(&transaction)?;
+        }
+    }
+    if current_version < CURRENT_SCHEMA_VERSION {
+        transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     }
     transaction.commit()?;
 
@@ -1170,7 +1172,9 @@ impl AppState {
             .lock()
             .map_err(|_| PersistenceError::new("Database state lock is poisoned"))?;
         if connection.is_none() {
-            *connection = Some(open_database(&database_path(home_dir))?);
+            let mut opened = open_database(&database_path(home_dir))?;
+            crate::library::companion::repair_global_title(&mut opened, home_dir)?;
+            *connection = Some(opened);
         }
         let connection = connection
             .as_mut()

@@ -8,10 +8,10 @@ use std::{
 
 use super::{transport::MuseProcess, MuseState};
 
-pub(super) const UNSUPPORTED: &str = "Esta versão do Muse Code não oferece a integração de conta. Atualize o CLI para entrar no perfil Muse privado do Jarvis.";
+pub(super) const UNSUPPORTED: &str = "Esta versão do Muse Code não oferece a integração de conta. Atualize o CLI para entrar no perfil Muse privado do Mutira.";
 pub(super) const UNAVAILABLE: &str =
     "Não foi possível consultar o Muse Code. Verifique o CLI e atualize o status.";
-pub(super) const SUBSCRIPTION_REQUIRED: &str = "O perfil Muse do Jarvis está usando uma chave de API. Conecte sua assinatura neste perfil; este executor não usa cobrança por API.";
+pub(super) const SUBSCRIPTION_REQUIRED: &str = "O perfil Muse do Mutira está usando uma chave de API. Conecte sua assinatura neste perfil; este executor não usa cobrança por API.";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

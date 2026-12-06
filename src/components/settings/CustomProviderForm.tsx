@@ -65,7 +65,7 @@ export function CustomProviderForm({ account, onSaved, onCancel, onBusyChange }:
   return <TooltipProvider delay={150}><form onSubmit={event => void save(event)} className="flex min-w-0 flex-col gap-4" aria-busy={saving}>
     <fieldset disabled={saving} className="flex min-w-0 flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Alias completo" help="Nome desta conexão no Jarvis, escolhido por você. Use letras, números e hífens. Depois de salvar, o alias não pode ser alterado." value={alias} disabled={!!account} maxLength={64} placeholder="meu-provedor" autoComplete="off" onChange={e => setAlias(e.target.value)} />
+        <Field label="Alias completo" help="Nome desta conexão no Mutira, escolhido por você. Use letras, números e hífens. Depois de salvar, o alias não pode ser alterado." value={alias} disabled={!!account} maxLength={64} placeholder="meu-provedor" autoComplete="off" onChange={e => setAlias(e.target.value)} />
         <Choice label="Endpoint" help="Formato da API oferecido pelo provedor. Confira a documentação dele: Chat Completions, Responses ou Anthropic Messages. No OpenRouter, Chat Completions é a opção mais comum." value={config.protocol} items={Object.entries(protocolLabels).map(([value, label]) => ({ value: value as CustomConfig["protocol"], label }))} onChange={protocol => setConfig(c => ({ ...c, protocol, authMode: "bearer", replayUnsignedThinking: protocol === "anthropic-messages", models: c.models.map(m => ({ ...m, reasoning: "none", reasoningLevels: [], defaultReasoningLevel: null, thinkingBudget: null })) }))} disabled={saving} />
       </div>
       <ProviderDisplayNameField value={displayName ?? alias} onChange={setDisplayName} disabled={saving} required={!account} />

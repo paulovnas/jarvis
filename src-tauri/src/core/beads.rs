@@ -208,7 +208,7 @@ impl Beads {
         // Never follow a redirect into an existing repository or server config.
         if fs::symlink_metadata(workspace.join(".beads/redirect")).is_ok() {
             return Err(failure(
-                "Redirecionamentos não são permitidos no Beads do Jarvis.",
+                "Redirecionamentos não são permitidos no Beads do Mutira.",
             ));
         }
         Ok(())

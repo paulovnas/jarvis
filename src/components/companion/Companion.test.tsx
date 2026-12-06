@@ -77,9 +77,14 @@ it("moves the dock on its edge without closing the open chat", async () => {
   await user.type(editor, "Rascunho");
   const handle = screen.getByRole("slider", { name: "Posição vertical do dock" });
   expect(handle).toHaveAttribute("aria-valuenow", "50");
-  await user.pointer([{ target: handle, keys: "[MouseLeft>]" }, { target: handle, keys: "[/MouseLeft]" }]);
-  expect(invoke).toHaveBeenCalledWith("companion_start_drag");
-  expect(invoke).toHaveBeenCalledWith("companion_finish_drag");
+  expect(handle).toHaveAttribute("aria-orientation", "vertical");
+  await user.pointer([
+    { target: handle, keys: "[MouseLeft>]", coords: { clientY: 217, screenY: 500 } },
+    { target: handle, keys: "[/MouseLeft]", coords: { clientY: 317, screenY: 608 } },
+  ]);
+  expect(invoke).toHaveBeenCalledWith("companion_start_drag", { pointerY: 217 });
+  expect(invoke).toHaveBeenCalledWith("companion_finish_drag", { deltaY: 108 });
+  expect(invoke).not.toHaveBeenCalledWith("save_companion_dock", expect.anything());
   act(() => {
     callbacks.get("companion:geometry")?.({ event: "companion:geometry", id: 1, payload: { ...geometry(true), compactY: 321 } });
     callbacks.get("companion:dock-changed")?.({ event: "companion:dock-changed", id: 1, payload: { ...preferences, verticalPosition: 7500 } });
@@ -91,6 +96,31 @@ it("moves the dock on its edge without closing the open chat", async () => {
   await user.keyboard("{ArrowUp}");
   await waitFor(() => expect(handle).toHaveAttribute("aria-valuenow", "70"));
   expect(preferences).toEqual({ side: "right", targets: [{ kind: "bot", id: bot.id }], verticalPosition: 7000 });
+});
+
+it("preserves a draft across native collapse and restores typing focus on reopen", async () => {
+  const user = userEvent.setup();
+  render(<Companion />);
+  const dock = within(await screen.findByRole("main", { name: "Dock do Mutira" }));
+  const shortcut = await dock.findByRole("button", { name: bot.name });
+  await user.click(shortcut);
+  const editor = await dock.findByRole("textbox", { name: "Mensagem para Construtor" });
+  await waitFor(() => expect(editor).toHaveFocus());
+  await user.keyboard("Rascunho");
+  expect(editor).toHaveValue("Rascunho");
+
+  broadcast("companion:collapse-request", null);
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("set_companion_expanded", { expanded: false }));
+  expect(dock.queryByRole("region", { name: "Conversa no dock" })).not.toBeInTheDocument();
+  expect(shortcut).toBeVisible();
+  expect(shortcut).toHaveAttribute("aria-pressed", "false");
+
+  await user.click(shortcut);
+  const reopened = await dock.findByRole("textbox", { name: "Mensagem para Construtor" });
+  expect(reopened).toHaveValue("Rascunho");
+  await waitFor(() => expect(reopened).toHaveFocus());
+  await user.keyboard("{Escape}");
+  expect(dock.queryByRole("region", { name: "Conversa no dock" })).not.toBeInTheDocument();
 });
 
 it("pins a group, switches edges and sends and reads in the same group chat", async () => {
@@ -199,7 +229,7 @@ it("shows a read-only delivery and opens the full conversation from the quick-ch
   expect(pane.getByText("Cartão postal")).toBeVisible();
   expect(pane.queryByRole("button", { name: /Ampliar|Reagir|detalhes|Mensagens anteriores/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  await user.click(pane.getByRole("button", { name: "Abrir conversa no Jarvis" }));
+  await user.click(pane.getByRole("button", { name: "Abrir conversa no Mutira" }));
   expect(invoke).toHaveBeenCalledWith("companion_open_conversation", { conversationId: bot.conversationId });
   await waitFor(() => expect(screen.queryByRole("region", { name: "Conversa no dock" })).not.toBeInTheDocument());
 });
@@ -215,7 +245,7 @@ it("answers a question in the dock without showing its visual detail controls", 
   answeredChat = { ...initial, revision: 2, pendingQuestion: null, turns: [{ ...initial.turns[0], botMessages: [{ ...message, question: { ...request, closed: true, response } }] }] };
   render(<Companion />);
   await user.click(await screen.findByRole("button", { name: bot.name }));
-  const question = within(await screen.findByRole("region", { name: "Perguntas do Jarvis" }));
+  const question = within(await screen.findByRole("region", { name: "Perguntas do Mutira" }));
   expect(question.getByText("Qual cor?")).toBeVisible();
   expect(question.queryByRole("button", { name: "Ampliar Azul" })).not.toBeInTheDocument();
   await user.click(question.getByRole("button", { name: "Azul" }));

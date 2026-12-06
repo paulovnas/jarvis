@@ -32,7 +32,7 @@ impl OptionalToolId {
     fn description(self) -> &'static str {
         match self {
             Self::Git => "Versiona as alterações e permite trabalhar com repositórios Git.",
-            Self::Gh => "Habilita pull requests e merges assistidos pelo Jarvis no GitHub.",
+            Self::Gh => "Habilita pull requests e merges assistidos pelo Mutira no GitHub.",
         }
     }
 
@@ -363,7 +363,7 @@ fn install(tool: OptionalToolId) -> Result<OptionalToolsSnapshot, String> {
     }
     if version(tool).is_none() {
         return Err(format!(
-            "A instalação de {} terminou, mas o executável ainda não foi encontrado. Reinicie o Jarvis e verifique novamente.",
+            "A instalação de {} terminou, mas o executável ainda não foi encontrado. Reinicie o Mutira e verifique novamente.",
             tool.name()
         ));
     }

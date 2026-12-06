@@ -420,7 +420,7 @@ fn inventory_from_sources(
             format!("builtin:{key}"),
             Kind::BuiltinAgent,
             role.label().into(),
-            vec![flow_label.into(), "Agente Jarvis".into()],
+            vec![flow_label.into(), "Agente do Mutira".into()],
             choice.clone(),
         )?);
     }
@@ -661,7 +661,7 @@ fn apply(
             )
         {
             return Err(error(
-                "Esta ferramenta requer um provedor Jarvis, não um executor externo.",
+                "Esta ferramenta requer um provedor do Mutira, não um executor externo.",
             ));
         }
         match item.kind {
@@ -934,7 +934,7 @@ pub async fn remove(
                         | Kind::MessagePrediction
                 ) {
                     return Err(error(
-                        "Esta ferramenta requer um provedor Jarvis, não um executor externo.",
+                        "Esta ferramenta requer um provedor do Mutira, não um executor externo.",
                     ));
                 }
                 workflow::settings::validate_choice(&state, &oauth, &home, &replacement.choice)

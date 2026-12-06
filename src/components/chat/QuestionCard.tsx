@@ -79,7 +79,7 @@ export function QuestionCard({ request, drafts, draftKey, onAnswer, onInteract, 
     return () => { window.clearTimeout(initial); window.clearInterval(timer); };
   }, [deadline, pending]);
   const submitButton = <Button type="submit" size="sm" className="shrink-0 cursor-pointer rounded-full" disabled={pending || !answer?.value.trim()}>{last ? otherAnswersReady ? "Enviar respostas" : "Revisar" : "Avançar"}</Button>;
-  return <Card size="sm" role="region" aria-label="Perguntas do Jarvis" aria-busy={pending} className={bubble ? "w-full gap-3 rounded-2xl rounded-bl-md border border-border/70 bg-card py-3 shadow-none ring-0" : "mx-auto mb-3 max-w-4xl rounded-lg"}
+  return <Card size="sm" role="region" aria-label="Perguntas do Mutira" aria-busy={pending} className={bubble ? "w-full gap-3 rounded-2xl rounded-bl-md border border-border/70 bg-card py-3 shadow-none ring-0" : "mx-auto mb-3 max-w-4xl rounded-lg"}
     onPointerDownCapture={() => { void interact(); }}
     onKeyDownCapture={() => { void interact(); }}
     onFocusCapture={event => { if (event.target !== title.current) void interact(); }}

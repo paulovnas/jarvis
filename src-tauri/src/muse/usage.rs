@@ -182,7 +182,7 @@ pub(super) async fn read_current(
     if !status.authenticated {
         return Err(status
             .error
-            .unwrap_or_else(|| "Conecte sua assinatura no perfil Muse privado do Jarvis.".into()));
+            .unwrap_or_else(|| "Conecte sua assinatura no perfil Muse privado do Mutira.".into()));
     }
     let control = process.control();
     let query = async {

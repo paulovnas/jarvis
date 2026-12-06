@@ -251,7 +251,7 @@ fn user_home() -> Result<PathBuf, String> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute() && path.is_dir())
         .ok_or_else(|| {
-            "Não foi possível localizar a pasta pessoal para o perfil Muse do Jarvis.".into()
+            "Não foi possível localizar a pasta pessoal para o perfil Muse do Mutira.".into()
         })
 }
 

@@ -7,7 +7,7 @@ export const computerModeSchema = z.enum(["manual", "yolo"]);
 export type ComputerMode = z.infer<typeof computerModeSchema>;
 export const computerModeDescriptions: Record<ComputerMode, string> = {
   manual: "Você autoriza os aplicativos nesta conversa e revisa cada ação de controle.",
-  yolo: "O agente pode observar e controlar os aplicativos, incluindo o Jarvis, sem autorizações por aplicativo ou ação. Vale para todos os chats.",
+  yolo: "O agente pode observar e controlar os aplicativos, incluindo o Mutira, sem autorizações por aplicativo ou ação. Vale para todos os chats.",
 };
 const boundsSchema = z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().nonnegative(), height: z.number().nonnegative() });
 export const computerCapabilitiesSchema = z.object({

@@ -205,7 +205,7 @@ impl Installation {
         let base = fs::canonicalize(root(home))?;
         if !path.starts_with(&base) {
             return Err(error(
-                "O Core precisa estar dentro da pasta privada do Jarvis.",
+                "O Core precisa estar dentro da pasta privada do Mutira.",
             ));
         }
         for file in &self.files {
@@ -555,7 +555,7 @@ pub async fn install_core_component(
     }
     if id == ComponentId::Impeccable {
         return Err(error(
-            "Este componente pertence a uma versão anterior do Jarvis.",
+            "Este componente pertence a uma versão anterior do Mutira.",
         ));
     }
     let _activity = crate::updater::begin_activity(&app).map_err(|message| error(&message))?;
@@ -575,7 +575,7 @@ pub async fn install_core_component(
         .write(true)
         .open(root(&home).join("install.lock"))?;
     fs2::FileExt::try_lock_exclusive(&lock)
-        .map_err(|_| error("Outro Jarvis está instalando o Core."))?;
+        .map_err(|_| error("Outra instância do Mutira está instalando o Core."))?;
     let operation = core.begin_installation(id)?;
     if let Ok(mut data) = core.data.lock() {
         data.errors.remove(&id);

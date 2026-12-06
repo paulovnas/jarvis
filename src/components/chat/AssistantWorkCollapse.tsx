@@ -38,7 +38,7 @@ export function AssistantWorkCollapse({ work, isStreaming = false, streamId, ren
     <ChevronRight aria-hidden="true" data-icon="inline-end" className="transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none" />
   </CollapsibleTrigger>;
   return (
-    <Collapsible open={expanded} onOpenChange={setExpanded} render={<section aria-label="Processamento do Jarvis" />} className="min-w-0 text-muted-foreground">
+    <Collapsible open={expanded} onOpenChange={setExpanded} render={<section aria-label="Atividades da execução" />} className="min-w-0 text-muted-foreground">
       {renderHeader ? renderHeader(summary) : summary}
       <CollapsibleContent className="flex min-w-0 flex-col gap-1.5 py-2">
         <ExecutionPhases phases={phases} detailContext={work.detailContext} isStreaming={false} streamId={identity} expandLatest={defaultExpanded} />

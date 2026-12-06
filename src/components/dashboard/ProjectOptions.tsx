@@ -48,7 +48,7 @@ export function ProjectOptions({ project, projectUpdater, onEditMembers }: { pro
   const standardSections = groupMode ? SECTIONS.filter(section => section.value !== "execution").map(section =>
     section.value === "general" ? { ...section, label: "Identidade" } : section
   ) : SECTIONS;
-  const sections = [...standardSections, ...(selfDevelopment.status?.eligible ? [{ value: "self-development", label: "Autodesenvolvimento", Icon: Bug, description: "Diagnósticos locais compartilhados explicitamente para corrigir o próprio Jarvis." }] : [])];
+  const sections = [...standardSections, ...(selfDevelopment.status?.eligible ? [{ value: "self-development", label: "Autodesenvolvimento", Icon: Bug, description: "Diagnósticos locais compartilhados explicitamente para corrigir o próprio Mutira." }] : [])];
   const selected = sections.find(section => section.value === active);
   const selectedValue = selected?.value;
   const open = (value: string) => {

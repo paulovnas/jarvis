@@ -25,23 +25,23 @@ pub(super) fn setup(app: &tauri::AppHandle) -> Result<(), String> {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) async fn authorize() -> Result<(), String> {
     #[cfg(windows)]
-    return windows::authorize().await;
+    return windows::authorize().await.map(|_| ());
     #[cfg(not(windows))]
     Ok(())
 }
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) async fn show(title: &str, body: &str) -> Result<(), String> {
     #[cfg(windows)]
-    windows::authorize().await?;
+    let app_id = windows::authorize().await?;
     let title = title.to_owned();
     let body = body.to_owned();
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(windows)]
         let _apartment = windows::Apartment::new()?;
         let mut notification = notify_rust::Notification::new();
-        notification.summary(&title).body(&body).appname("Jarvis");
+        notification.summary(&title).body(&body).appname("Mutira");
         #[cfg(target_os = "windows")]
-        notification.app_id(windows::APP_ID);
+        notification.app_id(app_id);
         notification.show().map(|_| ()).map_err(|_| {
             "Não foi possível enviar a notificação. Confira as permissões do sistema.".into()
         })

@@ -359,7 +359,7 @@ impl TerminalState {
         let entries = self.0.lock().map_err(|_| AgentError::internal())?;
         let mut store = self.3.lock().map_err(|_| AgentError::internal())?;
         if store.frozen {
-            return Err(super::invalid("O Jarvis já está encerrando os terminais."));
+            return Err(super::invalid("O Mutira já está encerrando os terminais."));
         }
         ensure_writes_finished(&entries)?;
         store.forget(&*self.2.lock().map_err(|_| AgentError::internal())?);

@@ -437,7 +437,7 @@ fn managed_metadata(home: &Path, skill: &Skill) -> Result<Metadata, SkillError> 
                 .ok()
                 .as_ref()
     {
-        return Err(error("Esta skill não é gerenciada pelo Jarvis."));
+        return Err(error("Esta skill não é gerenciada pelo Mutira."));
     }
     Ok(meta)
 }

@@ -93,7 +93,7 @@ fn description(name: &str) -> &'static str {
         "graft_check_freshness" => "Verificar alterações desde a geração do grafo estrutural.",
         "bash" => "Executar comandos no shell.",
         "ask_user" => "Solicitar respostas e escolhas visuais ao usuário.",
-        "jarvis_catalog" => "Consultar agentes, fluxos e recursos do Jarvis.",
+        "jarvis_catalog" => "Consultar agentes, fluxos e recursos do Mutira.",
         "jarvis_propose_agent" => {
             "Propor a criação ou edição supervisionada de um agente customizado."
         }
@@ -110,7 +110,7 @@ fn description(name: &str) -> &'static str {
             "Propor plugins e marketplaces para revisão e aprovação explícita."
         }
         "jarvis_propose_project_instructions" => {
-            "Propor a seção Jarvis no AGENTS.md do projeto para aprovação explícita."
+            "Propor a seção gerenciada no AGENTS.md do projeto para aprovação explícita."
         }
         "jarvis_propose_publication" => {
             "Propor operações Git e GitHub para aprovação e execução supervisionadas."
@@ -229,7 +229,7 @@ pub(crate) fn builtin_permissions() -> Vec<Permission> {
         ("Projeto", tools::definitions(Mode::Build)),
         ("Artefatos", crate::artifacts::tools::definitions().to_vec()),
         (
-            "Jarvis",
+            "Mutira",
             [
                 authoring::definitions(),
                 vec![

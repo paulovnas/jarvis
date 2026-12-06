@@ -370,7 +370,7 @@ async fn drive(
                                 next = process.next_event() => {
                                     let event = next.map_err(error)?.ok_or_else(|| error("O Muse encerrou durante uma ferramenta. Confira o resultado antes de tentar novamente."))?;
                                     if event["method"] == "turn/completed" && event["params"]["sessionId"] == native_id {
-                                        return Err(error("O Muse encerrou o turno antes de confirmar a ferramenta. O resultado do Jarvis foi preservado."));
+                                        return Err(error("O Muse encerrou o turno antes de confirmar a ferramenta. O resultado do Mutira foi preservado."));
                                     }
                                     apply_event(session, control, home, account, native_id, &turn, &event, &mut projection, &mut messages, &mut native_calls, &mut reply).await?;
                                 }
@@ -550,7 +550,7 @@ async fn apply_event(
         method,
         "view/gap" | "approval/requested" | "admission/requested"
     ) {
-        return Err(error("O Muse solicitou uma operação fora da ponte Jarvis ou perdeu eventos. O progresso foi preservado."));
+        return Err(error("O Muse solicitou uma operação fora da ponte do Mutira ou perdeu eventos. O progresso foi preservado."));
     }
     if let Some((id, name, args)) = wire::tool(&params["item"]) {
         if calls.len() >= 4096 {

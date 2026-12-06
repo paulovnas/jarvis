@@ -35,7 +35,7 @@ fn file_name(value: &str) -> String {
         .collect::<String>();
     let normalized = normalized.trim_matches([' ', '.', '-']);
     let normalized = if normalized.is_empty() {
-        "Resposta-Jarvis"
+        "Resposta-Mutira"
     } else {
         normalized
     };
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn export_names_are_portable_markdown_files() {
         assert_eq!(file_name("Resposta: análise?.md"), "Resposta- análise.md");
-        assert_eq!(file_name("..."), "Resposta-Jarvis.md");
+        assert_eq!(file_name("..."), "Resposta-Mutira.md");
         assert_eq!(
             markdown_path(PathBuf::from("resposta.txt")),
             PathBuf::from("resposta.md")

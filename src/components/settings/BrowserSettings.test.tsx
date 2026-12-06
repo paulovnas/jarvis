@@ -32,7 +32,7 @@ it.each(["embedded", "extension"])("shows integrated navigation and optional ext
   render(<BrowserSettings />);
   expect(await screen.findByText("Navegação integrada")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "Modo de navegação" })).not.toBeInTheDocument();
-  expect(screen.getByText(/Os agentes abrem novas páginas dentro do Jarvis/)).toBeVisible();
+  expect(screen.getByText(/Os agentes abrem novas páginas dentro do Mutira/)).toBeVisible();
   expect(screen.getByText(/Para inspecionar uma página do seu navegador/)).toBeVisible();
   expect(screen.queryByText(/Impeccable Live/)).not.toBeInTheDocument();
   expect(screen.getByText(/A conexão não altera a navegação integrada/)).toBeVisible();

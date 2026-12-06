@@ -101,7 +101,7 @@ fn create(mtm: MainThreadMarker) -> Panel {
     let panel: Retained<CursorPanel> = unsafe {
         msg_send![super(CursorPanel::alloc(mtm).set_ivars(())), initWithContentRect: rect, styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, backing: NSBackingStoreType::Buffered, defer: false]
     };
-    panel.setTitle(ns_string!("Cursor do Jarvis"));
+    panel.setTitle(ns_string!("Cursor do Mutira"));
     panel.setOpaque(false);
     panel.setBackgroundColor(Some(&NSColor::clearColor()));
     panel.setHasShadow(false);
@@ -121,7 +121,7 @@ fn create(mtm: MainThreadMarker) -> Panel {
     let view: Retained<CursorView> = unsafe {
         msg_send![super(CursorView::alloc(mtm).set_ivars(Drawing { clicked: Cell::new(None), reduced_motion })), initWithFrame: rect]
     };
-    let label = NSTextField::labelWithString(ns_string!("Jarvis"), mtm);
+    let label = NSTextField::labelWithString(ns_string!("Mutira"), mtm);
     label.setFrame(NSRect::new(
         NSPoint::new(46.0, 53.0),
         NSSize::new(37.0, 15.0),

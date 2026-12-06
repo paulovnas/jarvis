@@ -22,9 +22,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("shows the Jarvis identity and updates the connection status without reconnecting", async () => {
+it("shows the Mutira identity and updates the connection status without reconnecting", async () => {
   const { unmount } = render(<Options />);
-  expect(screen.getByRole("img", { name: "Jarvis" })).toHaveAttribute("src", "./icons/64.png");
+  expect(screen.getByRole("img", { name: "Mutira" })).toHaveAttribute("src", "./icons/64.png");
   expect(screen.queryByText(/URLs das abas disponíveis/)).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Navegador desconectado."));
   expect(screen.getByRole("button", { name: "Conectar" })).toBeDisabled();
@@ -67,7 +67,7 @@ it("keeps invalid code editable and disconnects through its separate action", as
   await screen.findByText("Conectado", { exact: true });
   await user.type(screen.getByRole("textbox", { name: "Código de conexão" }), "código incompleto");
   await user.click(screen.getByRole("button", { name: "Conectar" }));
-  expect(toast.error).toHaveBeenCalledWith("Código inválido. Copie o código completo nas configurações do Jarvis.");
+  expect(toast.error).toHaveBeenCalledWith("Código inválido. Copie o código completo nas configurações do Mutira.");
   expect(chromeMock.runtime.sendMessage).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("textbox", { name: "Código de conexão" })).toHaveValue("código incompleto");
   chromeMock.runtime.sendMessage.mockResolvedValue({ ok: true });
@@ -94,7 +94,7 @@ it("explains Firefox data transfer before pairing without adding another approva
   vi.stubGlobal("browser", { ...chromeMock, runtime: { ...chromeMock.runtime, getURL: () => "moz-extension://profile/" } });
   render(<Options />);
   expect(screen.getByText(/URLs das abas disponíveis/)).toHaveTextContent("conteúdo, interações e diagnósticos das páginas conectadas");
-  expect(screen.getByText(/URLs das abas disponíveis/)).toHaveTextContent("podem ser processados pelos provedores de IA configurados no Jarvis");
+  expect(screen.getByText(/URLs das abas disponíveis/)).toHaveTextContent("podem ser processados pelos provedores de IA configurados no Mutira");
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Navegador desconectado."));
   expect(screen.getAllByRole("button").map(button => button.textContent)).toEqual(["Conectar", "Desconectar"]);
 });

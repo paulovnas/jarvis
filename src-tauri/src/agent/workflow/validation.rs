@@ -137,7 +137,7 @@ pub(super) fn publish_custom(hub: &Hub, handoffs: &[Handoff]) -> Result<(), Agen
     }
     if steps.is_empty() {
         steps.push(
-            "Confira no projeto se o resultado final corresponde ao pedido enviado ao Jarvis."
+            "Confira no projeto se o resultado final corresponde ao pedido enviado ao Mutira."
                 .into(),
         );
     }

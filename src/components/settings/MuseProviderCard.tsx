@@ -85,12 +85,12 @@ function MuseProviderDetails() {
   return <>
     <DialogHeader className="min-w-0 shrink-0 pr-6">
       <DialogTitle className="flex items-center gap-2"><ProviderIcon kind="muse-code" className="size-5" />Muse Code</DialogTitle>
-      <DialogDescription>Requer o CLI oficial e uma assinatura Muse Code ativa. A conexão usa um perfil privado do Jarvis.</DialogDescription>
+      <DialogDescription>Requer o CLI oficial e uma assinatura Muse Code ativa. A conexão usa um perfil privado do Mutira.</DialogDescription>
     </DialogHeader>
     <div role="region" aria-label="Configurações do Muse Code" className="-mx-4 flex min-h-0 min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto px-4 py-1 wrap-anywhere [scrollbar-gutter:stable]">
       {runtime.loading && !runtime.data ? <Skeleton className="h-20" role="status" aria-label="Consultando Muse Code" /> : <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
         <dt className="text-muted-foreground">Instalação</dt><dd className="text-right font-mono">{runtime.data?.installed ? runtime.data.version ?? "Encontrada" : "Não encontrada"}</dd>
-        <dt className="text-muted-foreground">Conta</dt><dd className="break-all text-right">{runtime.data?.authenticated ? runtime.data.email ?? "Autenticada no Jarvis" : "Login necessário"}</dd>
+        <dt className="text-muted-foreground">Conta</dt><dd className="break-all text-right">{runtime.data?.authenticated ? runtime.data.email ?? "Autenticada no Mutira" : "Login necessário"}</dd>
         {runtime.data?.authMethod && <><dt className="text-muted-foreground">Autenticação</dt><dd className="text-right">{runtime.data.authMethod}{runtime.data.subscriptionType ? ` · ${runtime.data.subscriptionType}` : ""}</dd></>}
       </dl>}
       {error && <Alert><AlertDescription>{error}</AlertDescription></Alert>}
@@ -98,7 +98,7 @@ function MuseProviderDetails() {
       {login && !runtime.data?.authenticated && <div role="status" className="space-y-2 text-xs">
         <p>Conclua o login no navegador com este código:</p>
         <p className="font-mono text-sm font-medium">{login.userCode}</p>
-        <p className="text-muted-foreground">Conclua no Jarvis até {new Date(login.expiresAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.</p>
+        <p className="text-muted-foreground">Conclua no Mutira até {new Date(login.expiresAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.</p>
         <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" size="sm" onClick={() => { void writeClipboardText(login.userCode).then(() => toast.success("Código copiado")).catch(() => toast.error("Não foi possível copiar o código.")); }}><Copy data-icon="inline-start" />Copiar código</Button><Button type="button" variant="outline" size="sm" onClick={() => { void openUrl(login.verificationUrl).catch(() => toast.error("Não foi possível abrir o navegador.")); }}><ExternalLink data-icon="inline-start" />Abrir login no navegador</Button></div>
       </div>}
       <div className="flex flex-wrap gap-2">
@@ -108,7 +108,7 @@ function MuseProviderDetails() {
         <Button type="button" variant="link" size="sm" onClick={() => { void openUrl("https://dev.meta.ai/docs/muse-code").catch(() => toast.error("Não foi possível abrir a documentação.")); }}><ExternalLink data-icon="inline-start" />Instalar Muse Code</Button>
       </div>
       <Separator />
-      <label className="flex cursor-pointer items-center justify-between gap-3 text-xs"><span aria-hidden="true">Disponibilizar Muse Code no Jarvis</span><Switch aria-label="Ativar Muse Code" checked={preferences.enabled} disabled={busy || !runtime.data} onCheckedChange={enabled => { void save({ ...preferences, enabled }); }} /></label>
+      <label className="flex cursor-pointer items-center justify-between gap-3 text-xs"><span aria-hidden="true">Disponibilizar Muse Code no Mutira</span><Switch aria-label="Ativar Muse Code" checked={preferences.enabled} disabled={busy || !runtime.data} onCheckedChange={enabled => { void save({ ...preferences, enabled }); }} /></label>
       <label className="flex cursor-pointer items-center justify-between gap-3 text-xs"><span aria-hidden="true"><span className="block">Limites na barra de status</span><span className="mt-1 block text-muted-foreground">Exibe as cotas da assinatura quando a conta as disponibiliza.</span></span><Switch aria-label="Mostrar limites do Muse Code" checked={preferences.showUsage !== false} disabled={busy || !runtime.data || !preferences.enabled} onCheckedChange={showUsage => { void save({ ...preferences, showUsage }); }} /></label>
       <ProviderUsageWindowSettings
         providerName="Muse Code"

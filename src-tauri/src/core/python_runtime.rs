@@ -1,5 +1,5 @@
 //! Shared Python runtime and verified download helpers for Core components.
-use super::{error, install, CoreError, DownloadProgress};
+use super::{error, CoreError, DownloadProgress};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -28,7 +28,7 @@ pub(super) fn python_asset() -> Result<(&'static str, &'static str), CoreError> 
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 pub(super) fn check_macos_version(version: &str) -> Result<(), CoreError> {
     let mut numbers = version.trim().split('.').map(str::parse::<u32>);
     let major = numbers.next().and_then(Result::ok);
@@ -50,7 +50,7 @@ pub(super) async fn check_platform() -> Result<(), CoreError> {
     {
         let mut command = tokio::process::Command::new("/usr/bin/sw_vers");
         command.arg("-productVersion");
-        check_macos_version(&install::command(command, 5).await?)?;
+        check_macos_version(&super::install::command(command, 5).await?)?;
     }
     Ok(())
 }

@@ -2,19 +2,23 @@
 use crate::desktop::CompanionPosition;
 use crate::openai_codex::usage::AccountUsage;
 use serde::Serialize;
+#[cfg(not(target_os = "windows"))]
+use std::sync::atomic::AtomicU64;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
     Mutex,
 };
 use std::time::Duration;
 use tauri::{Emitter, Listener, Manager, PhysicalPosition, PhysicalSize};
 
 pub(crate) mod dock;
-pub(crate) const SUPPORTED: bool = cfg!(target_os = "macos");
+pub(crate) const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as native;
+#[cfg(target_os = "windows")]
+mod windows;
 #[cfg(target_os = "windows")]
 use windows as native;
 const LABEL: &str = "companion";
@@ -210,6 +214,7 @@ fn placement(
     })
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn restore_anchor(
     anchor: Option<CompanionPosition>,
     screens: &[Screen],
@@ -243,21 +248,25 @@ pub(crate) struct CompanionState {
     collapse_requested: AtomicBool,
     dragging: AtomicBool,
     bubble: AtomicBool,
+    #[cfg(not(target_os = "windows"))]
     applying_geometry: AtomicBool,
+    #[cfg(not(target_os = "windows"))]
     revision: AtomicU64,
     anchor: Mutex<Option<CompanionPosition>>,
     island_height: Mutex<Option<u32>>,
+    #[cfg(not(target_os = "windows"))]
     hit_rect: Mutex<Option<[f64; 4]>>,
     canvas_size: Mutex<Option<[f64; 2]>>,
+    #[cfg(target_os = "linux")]
     drag_origin: Mutex<Option<(CompanionPosition, Screen, i32)>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     dock_drag: Mutex<Option<dock::Drag>>,
     error: Mutex<Option<String>>,
     usage: Mutex<Vec<CompanionUsage>>,
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     expected_position: Mutex<Option<PhysicalPosition<i32>>>,
     #[cfg(target_os = "windows")]
-    compact_offset: Mutex<Option<PhysicalPosition<i32>>>,
+    windows: windows::State,
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     pointer_worker_started: AtomicBool,
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -373,24 +382,19 @@ fn create_at(
     if app.get_webview_window(LABEL).is_some() {
         return Ok(());
     }
-    let state = app.state::<CompanionState>();
     #[cfg(target_os = "windows")]
+    windows::initialize(app)?;
+    #[cfg(not(target_os = "windows"))]
+    let state = app.state::<CompanionState>();
+    #[cfg(not(target_os = "windows"))]
     {
         *state
-            .hit_rect
+            .anchor
             .lock()
-            .map_err(|_| "Área da ilha indisponível.")? = None;
-        *state
-            .compact_offset
-            .lock()
-            .map_err(|_| "Posição do assistente indisponível.")? = None;
+            .map_err(|_| "Posição do assistente indisponível.")? = app
+            .state::<crate::desktop::DesktopState>()
+            .companion_position();
     }
-    *state
-        .anchor
-        .lock()
-        .map_err(|_| "Posição do assistente indisponível.")? = app
-        .state::<crate::desktop::DesktopState>()
-        .companion_position();
     let builder = tauri::WebviewWindowBuilder::new(app, LABEL, url)
         .on_navigation(move |url| local_navigation(url, development_origin.as_ref()))
         .title("Mutira · Dock dos bots")
@@ -423,15 +427,18 @@ fn create_at(
         let _ = window.close();
         return Err(error);
     }
-    let saved = *state
-        .anchor
-        .lock()
-        .map_err(|_| "Posição do assistente indisponível.")?;
-    *state
-        .anchor
-        .lock()
-        .map_err(|_| "Posição do assistente indisponível.")? =
-        restore_anchor(saved, &screens(&window)?);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let saved = *state
+            .anchor
+            .lock()
+            .map_err(|_| "Posição do assistente indisponível.")?;
+        *state
+            .anchor
+            .lock()
+            .map_err(|_| "Posição do assistente indisponível.")? =
+            restore_anchor(saved, &screens(&window)?);
+    }
     if let Err(error) = apply_geometry(app, false) {
         #[cfg(target_os = "macos")]
         macos::close(app, true);
@@ -461,6 +468,7 @@ fn show_nonactivating(window: &tauri::WebviewWindow) -> Result<(), String> {
     window.show().map_err(|e| e.to_string())
 }
 
+#[cfg(not(target_os = "windows"))]
 fn set_focusable(window: &tauri::Window, focusable: bool) -> Result<(), String> {
     window
         .set_focusable(focusable)
@@ -478,6 +486,25 @@ fn apply_geometry(app: &tauri::AppHandle, expanded: bool) -> Result<Geometry, St
     let window = app
         .get_webview_window(LABEL)
         .ok_or("Assistente flutuante indisponível.")?;
+    #[cfg(target_os = "windows")]
+    return windows::on_window_thread(&window, move |window| apply_window_geometry(window, expanded));
+    #[cfg(not(target_os = "windows"))]
+    apply_window_geometry(&window, expanded)
+}
+
+fn apply_current_geometry(window: &tauri::WebviewWindow) -> Result<Geometry, String> {
+    let apply = |window: &tauri::WebviewWindow| {
+        let state = window.app_handle().state::<CompanionState>();
+        apply_window_geometry(window, state.expanded.load(Ordering::SeqCst))
+    };
+    #[cfg(target_os = "windows")]
+    return windows::on_window_thread(window, apply);
+    #[cfg(not(target_os = "windows"))]
+    apply(window)
+}
+
+fn apply_window_geometry(window: &tauri::WebviewWindow, expanded: bool) -> Result<Geometry, String> {
+    let app = window.app_handle();
     let state = app.state::<CompanionState>();
     let anchor = *state
         .anchor
@@ -499,26 +526,21 @@ fn apply_geometry(app: &tauri::AppHandle, expanded: bool) -> Result<Geometry, St
     #[cfg(target_os = "macos")]
     let dock =
         macos::dock_screen().map(|screen| dock::placement(screen, &dock::layout(app), expanded));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    let screen = windows::dock_screen(window)?;
+    #[cfg(target_os = "windows")]
+    let dock = Some(dock::placement(screen, &dock::layout(app), expanded));
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let dock = None;
     let placement = match dock {
         Some(dock) => dock,
-        None => placement(anchor, &screens(&window)?, mode).ok_or("Nenhuma tela disponível.")?,
+        None => placement(anchor, &screens(window)?, mode).ok_or("Nenhuma tela disponível.")?,
     };
     *state
         .canvas_size
         .lock()
         .map_err(|_| "Tamanho da ilha indisponível.")? =
         Some([placement.geometry.width, placement.geometry.height]);
-    #[cfg(target_os = "windows")]
-    let (native_rect, native_rect_changed) = {
-        let hit = state
-            .hit_rect
-            .lock()
-            .map_err(|_| "Área da ilha indisponível.")?;
-        let rect = transition_hit_rect(*hit, &placement.geometry);
-        (rect, *hit != Some(rect))
-    };
     #[cfg(not(target_os = "windows"))]
     {
         *state
@@ -535,27 +557,33 @@ fn apply_geometry(app: &tauri::AppHandle, expanded: bool) -> Result<Geometry, St
         .anchor
         .lock()
         .map_err(|_| "Posição do assistente indisponível.")? = Some(placement.anchor);
+    #[cfg(target_os = "windows")]
+    let toggled = state.expanded.swap(expanded, Ordering::SeqCst) != expanded;
+    #[cfg(not(target_os = "windows"))]
     state.expanded.store(expanded, Ordering::SeqCst);
     if !expanded {
         state.collapse_requested.store(false, Ordering::SeqCst);
     }
     #[cfg(target_os = "macos")]
-    macos::set_geometry(&window, &placement)?;
-    #[cfg(not(target_os = "macos"))]
+    macos::set_geometry(window, &placement)?;
+    #[cfg(target_os = "windows")]
     {
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
-        let current_position = window.outer_position().map_err(|error| error.to_string())?;
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        windows::set_geometry(window, &placement, screen.scale)?;
+        if toggled {
+            state.pointer_wake.notify_one();
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        #[cfg(target_os = "linux")]
         {
+            let current = window.outer_position().map_err(|error| error.to_string())?;
             *state
                 .expected_position
                 .lock()
                 .map_err(|_| "Posição do assistente indisponível.")? =
-                (current_position != placement.position).then_some(placement.position);
+                (current != placement.position).then_some(placement.position);
             state.pointer_wake.notify_one();
-        }
-        #[cfg(target_os = "linux")]
-        {
             // GTK fixes nonresizable WM bounds to its current minimum request.
             window
                 .set_min_size(Some(placement.size))
@@ -564,52 +592,16 @@ fn apply_geometry(app: &tauri::AppHandle, expanded: bool) -> Result<Geometry, St
                 .set_max_size(Some(placement.size))
                 .map_err(|error| error.to_string())?;
         }
-        #[cfg(target_os = "windows")]
-        let current_size = window.inner_size().map_err(|error| error.to_string())?;
-        #[cfg(target_os = "windows")]
-        let native_bounds_changed =
-            current_position != placement.position || current_size != placement.size;
-        #[cfg(target_os = "windows")]
-        {
-            *state
-                .compact_offset
-                .lock()
-                .map_err(|_| "Posição do assistente indisponível.")? = Some(PhysicalPosition::new(
-                placement.anchor.x - placement.position.x,
-                placement.anchor.y - placement.position.y,
-            ));
-            if current_position != placement.position {
-                window
-                    .set_position(placement.position)
-                    .map_err(|error| error.to_string())?;
-            }
-            if current_size != placement.size {
-                window
-                    .set_size(placement.size)
-                    .map_err(|error| error.to_string())?;
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            window
-                .set_position(placement.position)
-                .map_err(|e| e.to_string())?;
-            window.set_size(placement.size).map_err(|e| e.to_string())?;
-        }
+        window
+            .set_position(placement.position)
+            .map_err(|e| e.to_string())?;
+        window.set_size(placement.size).map_err(|e| e.to_string())?;
         if !expanded {
             set_focusable(&window.as_ref().window(), false)?;
         }
-        #[cfg(target_os = "windows")]
-        if native_rect_changed || native_bounds_changed {
-            native::apply_hit_rect(&window, native_rect)?;
-            *state
-                .hit_rect
-                .lock()
-                .map_err(|_| "Área da ilha indisponível.")? = Some(native_rect);
-        }
         #[cfg(target_os = "linux")]
         native::apply_hit_rect(
-            &window,
+            window,
             [
                 0.0,
                 0.0,
@@ -624,6 +616,7 @@ fn apply_geometry(app: &tauri::AppHandle, expanded: bool) -> Result<Geometry, St
     Ok(placement.geometry)
 }
 
+#[cfg(not(target_os = "windows"))]
 fn compact_geometry(app: &tauri::AppHandle) -> Result<Geometry, String> {
     let window = app
         .get_webview_window(LABEL)
@@ -644,15 +637,17 @@ fn finish_drag(app: &tauri::AppHandle) {
         .dragging
         .swap(false, Ordering::SeqCst)
     {
+        #[cfg(target_os = "linux")]
         if let Ok(mut origin) = app.state::<CompanionState>().drag_origin.lock() {
             *origin = None;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         dock::finish_drag(app);
         let _ = app.emit_to(LABEL, "companion:drag-end", ());
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn observe_position(app: &tauri::AppHandle, position: CompanionPosition) {
     let state = app.state::<CompanionState>();
     if !state.enabled.load(Ordering::SeqCst)
@@ -671,6 +666,7 @@ fn observe_position(app: &tauri::AppHandle, position: CompanionPosition) {
     schedule_anchor_save(app);
 }
 
+#[cfg(not(target_os = "windows"))]
 fn schedule_anchor_save(app: &tauri::AppHandle) {
     let state = app.state::<CompanionState>();
     let revision = state.revision.fetch_add(1, Ordering::SeqCst) + 1;
@@ -710,25 +706,12 @@ fn collapse_on_external_interaction(app: &tauri::AppHandle) {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn contains_point(rect: [f64; 4], point: [f64; 2]) -> bool {
     point[0] >= rect[0]
         && point[0] < rect[0] + rect[2]
         && point[1] >= rect[1]
         && point[1] < rect[1] + rect[3]
-}
-
-#[cfg(target_os = "windows")]
-fn native_compact_position(
-    position: PhysicalPosition<i32>,
-    offset: Option<PhysicalPosition<i32>>,
-) -> Option<CompanionPosition> {
-    // Native move events can arrive repeatedly without another layout. Reuse
-    // the applied physical offset, including its original monitor/DPI geometry.
-    offset.map(|offset| CompanionPosition {
-        x: position.x.saturating_add(offset.x),
-        y: position.y.saturating_add(offset.y),
-    })
 }
 
 pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
@@ -744,10 +727,12 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent
         return;
     }
     let app = window.app_handle();
+    #[cfg(not(target_os = "windows"))]
     let state = app.state::<CompanionState>();
     match event {
-        tauri::WindowEvent::Moved(position) if !cfg!(target_os = "macos") => {
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        tauri::WindowEvent::Moved(position) => {
+            #[cfg(target_os = "linux")]
             {
                 if let Ok(mut expected) = state.expected_position.lock() {
                     if let Some(target) = *expected {
@@ -758,14 +743,6 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent
                     }
                 }
             }
-            #[cfg(target_os = "windows")]
-            let Some(position) = native_compact_position(
-                *position,
-                state.compact_offset.lock().ok().and_then(|offset| *offset),
-            ) else {
-                return;
-            };
-            #[cfg(not(target_os = "windows"))]
             let position = CompanionPosition {
                 x: position.x,
                 y: position.y,
@@ -773,13 +750,19 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent
             observe_position(app, position);
         }
         tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            #[cfg(target_os = "windows")]
+            windows::refresh_layout(app);
+            #[cfg(not(target_os = "windows"))]
             if !state.dragging.load(Ordering::SeqCst) {
                 let _ = apply_geometry(app, state.expanded.load(Ordering::SeqCst));
             }
         }
         tauri::WindowEvent::Focused(false) => {
+            #[cfg(target_os = "windows")]
+            windows::on_focus_lost(window);
+            #[cfg(not(target_os = "windows"))]
             let _ = set_focusable(window, false);
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            #[cfg(target_os = "linux")]
             collapse_on_external_interaction(app);
         }
         #[cfg(target_os = "macos")]
@@ -795,7 +778,7 @@ pub(crate) fn set_companion_expanded(
     height: Option<f64>,
 ) -> Result<Geometry, String> {
     let state = app.state::<CompanionState>();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     if state.dragging.load(Ordering::SeqCst) {
         return compact_geometry(&app);
     }
@@ -836,20 +819,6 @@ fn validated_hit_rect(rect: [f64; 4], canvas: [f64; 2]) -> Result<[f64; 4], Stri
     Ok(rect)
 }
 
-#[cfg(target_os = "windows")]
-fn transition_hit_rect(current: Option<[f64; 4]>, geometry: &Geometry) -> [f64; 4] {
-    // Keep the rendered clip until the spring reports its next frame. The fixed
-    // canvas shares one origin across modes, so exposing padding is unnecessary.
-    current
-        .filter(|rect| validated_hit_rect(*rect, [geometry.width, geometry.height]).is_ok())
-        .unwrap_or([
-            geometry.compact_x,
-            geometry.compact_y,
-            geometry.compact_width,
-            geometry.compact_height,
-        ])
-}
-
 #[tauri::command]
 pub(crate) fn companion_set_hit_rect(
     app: tauri::AppHandle,
@@ -864,19 +833,22 @@ pub(crate) fn companion_set_hit_rect(
         .lock()
         .map_err(|_| "Tamanho da ilha indisponível.")?
         .ok_or("Tamanho da ilha indisponível.")?;
-    let rect = validated_hit_rect([x, y, width, height], canvas)?;
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let _rect = validated_hit_rect([x, y, width, height], canvas)?;
+    #[cfg(target_os = "linux")]
     {
         let window = app
             .get_webview_window(LABEL)
             .ok_or("Assistente flutuante indisponível.")?;
-        native::apply_hit_rect(&window, rect)?;
+        native::apply_hit_rect(&window, _rect)?;
         state.pointer_wake.notify_one();
     }
-    *state
-        .hit_rect
-        .lock()
-        .map_err(|_| "Área da ilha indisponível.")? = Some(rect);
+    #[cfg(not(target_os = "windows"))]
+    {
+        *state
+            .hit_rect
+            .lock()
+            .map_err(|_| "Área da ilha indisponível.")? = Some(_rect);
+    }
     #[cfg(target_os = "macos")]
     macos::refresh_pointer(&app);
     Ok(())
@@ -895,6 +867,16 @@ pub(crate) fn set_companion_sound(app: tauri::AppHandle, enabled: bool) -> Resul
     Ok(enabled)
 }
 
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub(crate) fn companion_start_drag(
+    app: tauri::AppHandle,
+    pointer_y: Option<f64>,
+) -> Result<(), String> {
+    windows::start_drag(&app, pointer_y)
+}
+
+#[cfg(not(target_os = "windows"))]
 #[tauri::command]
 pub(crate) fn companion_start_drag(
     app: tauri::AppHandle,
@@ -903,7 +885,7 @@ pub(crate) fn companion_start_drag(
 ) -> Result<(), String> {
     // The native pointer owns the gesture, including on Retina displays.
     let _ = (robot_x, robot_y);
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     {
         let window = app
             .get_webview_window(LABEL)
@@ -941,12 +923,12 @@ pub(crate) fn companion_start_drag(
     }
     #[cfg(target_os = "macos")]
     macos::start_dock_drag(&app)?;
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = app;
     Ok(())
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", test))]
+#[cfg(any(target_os = "linux", test))]
 fn horizontal_anchor(origin: CompanionPosition, screen: Screen, delta: i64) -> CompanionPosition {
     let width = ((COMPACT_WIDTH * screen.scale).round().max(1.0) as u32).min(screen.width);
     let x = (i64::from(origin.x) + delta).clamp(
@@ -961,7 +943,7 @@ fn horizontal_anchor(origin: CompanionPosition, screen: Screen, delta: i64) -> C
 
 #[tauri::command]
 pub(crate) fn companion_move_horizontal(app: tauri::AppHandle) -> Result<Geometry, String> {
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     {
         let state = app.state::<CompanionState>();
         let origin = *state
@@ -981,7 +963,7 @@ pub(crate) fn companion_move_horizontal(app: tauri::AppHandle) -> Result<Geometr
         schedule_anchor_save(&app);
         Ok(geometry)
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(not(target_os = "linux"))]
     apply_geometry(
         &app,
         app.state::<CompanionState>()
@@ -990,6 +972,13 @@ pub(crate) fn companion_move_horizontal(app: tauri::AppHandle) -> Result<Geometr
     )
 }
 
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub(crate) fn companion_finish_drag(app: tauri::AppHandle, delta_y: Option<f64>) {
+    windows::finish_from_renderer(&app, delta_y);
+}
+
+#[cfg(not(target_os = "windows"))]
 #[tauri::command]
 pub(crate) fn companion_finish_drag(app: tauri::AppHandle) {
     finish_drag(&app);
@@ -1001,6 +990,7 @@ pub(crate) fn set_companion_bubble(
     visible: bool,
 ) -> Result<Geometry, String> {
     let state = app.state::<CompanionState>();
+    #[cfg(not(target_os = "windows"))]
     if state.dragging.load(Ordering::SeqCst) {
         return compact_geometry(&app);
     }
@@ -1018,7 +1008,9 @@ pub(crate) fn companion_set_interacting(app: tauri::AppHandle, active: bool) -> 
     interaction_focus(active, || {
         #[cfg(target_os = "macos")]
         return macos::set_interacting(&app, true);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        return windows::set_interacting(&app, true);
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let window = app
                 .get_webview_window(LABEL)
@@ -1411,7 +1403,7 @@ mod macos {
                 return Ok(());
             }
             let screen = dock_screen().ok_or("Nenhuma tela disponível.")?;
-            dock::start_drag(app, screen, NSEvent::mouseLocation().y)?;
+            dock::start_drag(app, screen, -NSEvent::mouseLocation().y)?;
             refresh_pointer(app);
             Ok(())
         })
@@ -1544,7 +1536,7 @@ mod macos {
             kind,
             NSEventType::LeftMouseDragged | NSEventType::LeftMouseUp
         ) {
-            dock::move_drag(app, NSEvent::mouseLocation().y);
+            dock::move_drag(app, -NSEvent::mouseLocation().y);
         }
         if kind == NSEventType::LeftMouseUp {
             finish_drag(app);
@@ -1647,370 +1639,6 @@ mod macos {
         #[test]
         fn companion_uses_a_real_panel_instead_of_reclassifying_taos_window() {
             assert_eq!(NativePanel::class().superclass(), Some(NSPanel::class()));
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-mod windows {
-    use super::*;
-    use windows_sys::Win32::{
-        Foundation::{GetLastError, SetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn},
-        System::Threading::GetCurrentThreadId,
-        UI::{
-            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::{
-                GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-                GetWindowThreadProcessId, SetWindowLongW, SetWindowPos, GWL_STYLE, STYLESTRUCT,
-                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-                WM_NCDESTROY, WM_STYLECHANGING, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-                WS_SYSMENU, WS_THICKFRAME,
-            },
-        },
-    };
-
-    const FRAME_STYLES: u32 =
-        WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME;
-    const FRAME_SUBCLASS: usize = 1;
-
-    pub(super) fn install(window: &tauri::WebviewWindow) -> Result<(), String> {
-        let handle = window.hwnd().map_err(|error| error.to_string())?.0 as usize;
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        window
-            .run_on_main_thread(move || {
-                let _ = sender.send(install_frame_guard(handle as _));
-            })
-            .map_err(|error| error.to_string())?;
-        receiver
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "Não foi possível preparar a janela da ilha.".to_string())?
-    }
-
-    fn install_frame_guard(handle: HWND) -> Result<(), String> {
-        // SAFETY: Installation runs on the HWND's owner thread before first show.
-        // The callback has no borrowed state and unregisters during WM_NCDESTROY.
-        unsafe {
-            if GetWindowThreadProcessId(handle, std::ptr::null_mut()) != GetCurrentThreadId()
-                || SetWindowSubclass(handle, Some(frame_guard), FRAME_SUBCLASS, 0) == 0
-            {
-                return Err("Não foi possível preparar a janela da ilha.".into());
-            }
-            // Winit retains ordinary caption styles for undecorated Aero-snap
-            // windows and reapplies them on flag updates. Filter only this HWND.
-            let styles = GetWindowLongW(handle, GWL_STYLE) as u32 & !FRAME_STYLES;
-            SetLastError(0);
-            let previous = SetWindowLongW(handle, GWL_STYLE, styles as i32);
-            if (previous == 0 && GetLastError() != 0)
-                || SetWindowPos(
-                    handle,
-                    std::ptr::null_mut(),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
-                ) == 0
-            {
-                RemoveWindowSubclass(handle, Some(frame_guard), FRAME_SUBCLASS);
-                return Err("Não foi possível remover a moldura da ilha.".into());
-            }
-        }
-        Ok(())
-    }
-
-    unsafe extern "system" fn frame_guard(
-        handle: HWND,
-        message: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-        _id: usize,
-        _data: usize,
-    ) -> LRESULT {
-        // SAFETY: Common Controls supplies a live STYLESTRUCT for GWL_STYLE.
-        // Default processing and teardown continue through the existing chain.
-        unsafe {
-            if message == WM_NCDESTROY {
-                RemoveWindowSubclass(handle, Some(frame_guard), FRAME_SUBCLASS);
-            }
-            let result = DefSubclassProc(handle, message, wparam, lparam);
-            if message == WM_STYLECHANGING && wparam == GWL_STYLE as usize && lparam != 0 {
-                (*(lparam as *mut STYLESTRUCT)).styleNew &= !FRAME_STYLES;
-            }
-            result
-        }
-    }
-
-    pub(super) fn cursor_x() -> Result<i32, String> {
-        let mut cursor = POINT { x: 0, y: 0 };
-        // SAFETY: GetCursorPos writes physical coordinates into this live stack
-        // value, independent of the webview's current per-monitor DPI scale.
-        if unsafe { GetCursorPos(&mut cursor) } == 0 {
-            return Err("Posição do cursor indisponível.".into());
-        }
-        Ok(cursor.x)
-    }
-
-    pub(super) fn apply_hit_rect(
-        window: &tauri::WebviewWindow,
-        rect: [f64; 4],
-    ) -> Result<(), String> {
-        let scale = window.scale_factor().map_err(|error| error.to_string())?;
-        let handle = window.hwnd().map_err(|error| error.to_string())?;
-        // SAFETY: GDI allocates an independent region. Windows takes ownership
-        // only after SetWindowRgn succeeds; failures release it here and keep the
-        // prior region so the island remains interactive.
-        unsafe {
-            let corner = (rect[3].min(56.0) * scale).round() as i32;
-            let region = CreateRoundRectRgn(
-                (rect[0] * scale).floor() as i32,
-                (rect[1] * scale).floor() as i32,
-                ((rect[0] + rect[2]) * scale).ceil() as i32 + 1,
-                ((rect[1] + rect[3]) * scale).ceil() as i32 + 1,
-                corner,
-                corner,
-            );
-            if region.is_null() {
-                return Err("Não foi possível atualizar a área visual da ilha.".into());
-            }
-            if SetWindowRgn(handle.0 as _, region, 1) == 0 {
-                DeleteObject(region);
-                return Err("Não foi possível atualizar a área visual da ilha.".into());
-            }
-        }
-        Ok(())
-    }
-
-    fn mouse_pressed() -> bool {
-        // SAFETY: Virtual-key values are defined by Win32; the API has no borrowed pointers.
-        unsafe {
-            [VK_LBUTTON, VK_MBUTTON, VK_RBUTTON]
-                .iter()
-                .any(|button| GetAsyncKeyState(i32::from(*button)) & i16::MIN != 0)
-        }
-    }
-
-    pub(super) fn start_pointer_watch(app: &tauri::AppHandle) {
-        let state = app.state::<CompanionState>();
-        if !state.pointer_worker_started.swap(true, Ordering::SeqCst) {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    let state = app.state::<CompanionState>();
-                    while !state.enabled.load(Ordering::SeqCst)
-                        || !(state.expanded.load(Ordering::SeqCst)
-                            || state.dragging.load(Ordering::SeqCst))
-                    {
-                        state.pointer_wake.notified().await;
-                    }
-                    let Some(window) = app.get_webview_window(LABEL) else {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                        continue;
-                    };
-                    let Ok(handle) = window.hwnd() else {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                        continue;
-                    };
-                    let handle = handle.0 as usize;
-                    // SAFETY: Reading the current foreground HWND does not access application memory.
-                    let mut foreground = unsafe { GetForegroundWindow() } as usize;
-                    let mut pressed = mouse_pressed();
-                    while state.enabled.load(Ordering::SeqCst)
-                        && (state.expanded.load(Ordering::SeqCst)
-                            || state.dragging.load(Ordering::SeqCst))
-                    {
-                        let next_pressed = mouse_pressed();
-                        if state.dragging.load(Ordering::SeqCst) && !next_pressed {
-                            finish_drag(&app);
-                        }
-                        // SAFETY: Same read-only foreground query; null means no foreground window.
-                        let next_foreground = unsafe { GetForegroundWindow() } as usize;
-                        let changed_app = next_foreground != 0
-                            && next_foreground != foreground
-                            && next_foreground != handle;
-                        let mut outside = false;
-                        if next_pressed && !pressed {
-                            let mut cursor = POINT { x: 0, y: 0 };
-                            let mut rect = RECT {
-                                left: 0,
-                                top: 0,
-                                right: 0,
-                                bottom: 0,
-                            };
-                            // SAFETY: Both pointers are valid stack allocations; HWND remains owned by Tauri.
-                            if unsafe {
-                                GetCursorPos(&mut cursor) != 0
-                                    && GetWindowRect(handle as _, &mut rect) != 0
-                            } {
-                                let scale = window.scale_factor().unwrap_or(1.0);
-                                let hit = state.hit_rect.lock().ok().and_then(|hit| *hit);
-                                outside = !hit.is_some_and(|hit| {
-                                    contains_point(
-                                        hit,
-                                        [
-                                            f64::from(cursor.x - rect.left) / scale,
-                                            f64::from(cursor.y - rect.top) / scale,
-                                        ],
-                                    )
-                                });
-                            }
-                        }
-                        if changed_app || outside {
-                            collapse_on_external_interaction(&app);
-                        }
-                        foreground = next_foreground;
-                        pressed = next_pressed;
-                        // ponytail: poll only while the island is open or dragged; use WH_MOUSE_LL
-                        // if sub-25ms clicks are ever observed to escape detection.
-                        tokio::time::sleep(Duration::from_millis(25)).await;
-                    }
-                }
-            });
-        }
-        state.pointer_wake.notify_one();
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use std::cell::Cell;
-        use std::ptr::{null, null_mut};
-        use windows_sys::Win32::{
-            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-            UI::{
-                Input::KeyboardAndMouse::{GetActiveWindow, GetFocus},
-                Shell::{DefSubclassProc, GetWindowSubclass, SetWindowSubclass},
-                WindowsAndMessaging::{
-                    CreateWindowExW, DestroyWindow, GetClientRect, GetWindowLongW, IsWindowVisible,
-                    SetWindowLongW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
-                    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WM_NCDESTROY,
-                    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
-                },
-            },
-        };
-
-        struct NativeWindow(HWND);
-
-        impl Drop for NativeWindow {
-            fn drop(&mut self) {
-                // SAFETY: This test created the window on the current thread.
-                unsafe { DestroyWindow(self.0) };
-            }
-        }
-
-        unsafe extern "system" fn observe_destroy(
-            handle: HWND,
-            message: u32,
-            wparam: WPARAM,
-            lparam: LPARAM,
-            _id: usize,
-            data: usize,
-        ) -> LRESULT {
-            // SAFETY: The stack cell outlives the test window, and the callback
-            // runs synchronously on its owner thread during DestroyWindow.
-            unsafe {
-                if message == WM_NCDESTROY {
-                    let mut reference = 0;
-                    let removed = GetWindowSubclass(
-                        handle,
-                        Some(frame_guard),
-                        FRAME_SUBCLASS,
-                        &mut reference,
-                    ) == 0;
-                    (*(data as *const Cell<bool>)).set(removed);
-                }
-                DefSubclassProc(handle, message, wparam, lparam)
-            }
-        }
-
-        #[test]
-        fn companion_frame_stays_absent_after_native_style_and_geometry_updates() {
-            let class = "STATIC\0".encode_utf16().collect::<Vec<_>>();
-            let removed = Cell::new(false);
-            // SAFETY: All calls operate on this test-owned, offscreen window.
-            // No installed Jarvis window or system input is modified.
-            unsafe {
-                let active = GetActiveWindow();
-                let focus = GetFocus();
-                let handle = CreateWindowExW(
-                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-                    class.as_ptr(),
-                    null(),
-                    WS_OVERLAPPEDWINDOW,
-                    -32000,
-                    -32000,
-                    320,
-                    180,
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                    null(),
-                );
-                assert!(!handle.is_null(), "Native test window creation failed");
-                let window = NativeWindow(handle);
-                let styles = GetWindowLongW(handle, GWL_STYLE) as u32;
-                let preserved = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-                let extended = GetWindowLongW(handle, GWL_EXSTYLE) as u32 & preserved;
-                assert_ne!(
-                    styles & FRAME_STYLES,
-                    0,
-                    "Regression requires caption styles"
-                );
-                assert_ne!(
-                    SetWindowSubclass(
-                        handle,
-                        Some(observe_destroy),
-                        2,
-                        std::ptr::from_ref(&removed) as usize,
-                    ),
-                    0
-                );
-                install_frame_guard(handle).unwrap();
-                assert_eq!(GetWindowLongW(handle, GWL_STYLE) as u32 & FRAME_STYLES, 0);
-                for index in 0..8 {
-                    // Winit reapplies its ordinary top-level styles on flag updates.
-                    SetWindowLongW(handle, GWL_STYLE, styles as i32);
-                    assert_eq!(GetWindowLongW(handle, GWL_STYLE) as u32 & FRAME_STYLES, 0);
-                    assert_ne!(
-                        SetWindowPos(
-                            handle,
-                            null_mut(),
-                            -32000 + index,
-                            -32000 + index,
-                            320 + index,
-                            180 + index,
-                            SWP_NOACTIVATE | SWP_NOZORDER,
-                        ),
-                        0
-                    );
-                    ShowWindow(handle, SW_SHOWNA);
-                    assert_ne!(IsWindowVisible(handle), 0);
-                    assert_eq!(GetWindowLongW(handle, GWL_STYLE) as u32 & FRAME_STYLES, 0);
-                    assert_eq!(
-                        GetWindowLongW(handle, GWL_EXSTYLE) as u32 & preserved,
-                        extended
-                    );
-                    let mut bounds = std::mem::zeroed();
-                    assert_ne!(GetWindowRect(handle, &mut bounds), 0);
-                    assert_eq!([bounds.left, bounds.top], [-32000 + index, -32000 + index]);
-                    assert_eq!(
-                        [bounds.right - bounds.left, bounds.bottom - bounds.top],
-                        [320 + index, 180 + index]
-                    );
-                    assert_ne!(GetClientRect(handle, &mut bounds), 0);
-                    assert_eq!([bounds.right, bounds.bottom], [320 + index, 180 + index]);
-                    assert_eq!(GetActiveWindow(), active);
-                    assert_eq!(GetFocus(), focus);
-                    ShowWindow(handle, SW_HIDE);
-                    assert_eq!(IsWindowVisible(handle), 0);
-                }
-                drop(window);
-                assert!(
-                    removed.get(),
-                    "Frame subclass must remove itself before native cleanup"
-                );
-            }
         }
     }
 }
@@ -2211,13 +1839,10 @@ pub(crate) async fn companion_pause_question(
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn linux_exposes_the_existing_companion() {
-        assert!(
-            std::hint::black_box(SUPPORTED),
-            "Linux must expose Jarvito in system settings"
-        );
+    fn only_platforms_with_a_lateral_native_dock_expose_it() {
+        let platform = std::hint::black_box(std::env::consts::OS);
+        assert_eq!(SUPPORTED, matches!(platform, "macos" | "windows"));
     }
 
     #[test]
@@ -2397,151 +2022,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn geometry_transitions_preserve_the_rendered_clip_and_limit_new_canvases() {
-        let screen = Screen {
-            width: 1920,
-            height: 1080,
-            scale: 1.25,
-            ..Screen::default()
-        };
-        let compact = placement(None, &[screen], Presentation::Compact).unwrap();
-        let clip = [
-            compact.geometry.compact_x,
-            compact.geometry.compact_y,
-            compact.geometry.compact_width,
-            compact.geometry.compact_height,
-        ];
-        for mode in [
-            Presentation::Bubble,
-            Presentation::Island(400),
-            Presentation::Compact,
-        ] {
-            let view = placement(Some(compact.anchor), &[screen], mode).unwrap();
-            assert_eq!(transition_hit_rect(Some(clip), &view.geometry), clip);
-            assert_eq!(transition_hit_rect(None, &view.geometry), clip);
-            let animated = [96.0, 0.0, 480.0, 240.0];
-            assert_eq!(
-                transition_hit_rect(Some(animated), &view.geometry),
-                animated
-            );
-        }
-        let smaller = placement(
-            None,
-            &[Screen {
-                width: 320,
-                height: 200,
-                scale: 1.0,
-                ..Screen::default()
-            }],
-            Presentation::Island(400),
-        )
-        .unwrap();
-        let fallback = transition_hit_rect(Some([0.0, 0.0, 640.0, 400.0]), &smaller.geometry);
-        assert_eq!(fallback[2..], [288.0, 32.0]);
-        assert_eq!(
-            validated_hit_rect(fallback, [smaller.geometry.width, smaller.geometry.height])
-                .unwrap(),
-            fallback
-        );
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn native_moves_keep_the_applied_compact_offset_until_relayout() {
-        for scale in [1.0, 1.25, 2.0] {
-            let screen = Screen {
-                x: -2560,
-                y: -80,
-                width: 2560,
-                height: 1600,
-                scale,
-                ..Screen::default()
-            };
-            let compact_width = (COMPACT_WIDTH * scale).round() as i32;
-            for x in [
-                screen.x,
-                screen.x + (screen.width as i32 - compact_width) / 2,
-                screen.x + screen.width as i32 - compact_width,
-            ] {
-                let previous = placement(
-                    Some(CompanionPosition { x, y: screen.y }),
-                    &[screen],
-                    Presentation::Compact,
-                )
-                .unwrap();
-                let offset = PhysicalPosition::new(
-                    previous.anchor.x - previous.position.x,
-                    previous.anchor.y - previous.position.y,
-                );
-                let direction = if x == screen.x + screen.width as i32 - compact_width {
-                    -1
-                } else {
-                    1
-                };
-                // Multiple native events move the existing canvas before a new
-                // placement or renderer frame changes its compact offset.
-                for delta in [5, 12, 24] {
-                    let moved = PhysicalPosition::new(
-                        previous.position.x + direction * delta,
-                        previous.position.y,
-                    );
-                    let visible = CompanionPosition {
-                        x: previous.anchor.x + direction * delta,
-                        y: previous.anchor.y,
-                    };
-                    assert_eq!(native_compact_position(moved, Some(offset)), Some(visible));
-                    let reopened =
-                        placement(Some(visible), &[screen], Presentation::Compact).unwrap();
-                    assert_eq!(compact_origin(&reopened, scale), visible);
-                }
-            }
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn native_move_without_applied_geometry_does_not_save_an_anchor() {
-        assert_eq!(
-            native_compact_position(PhysicalPosition::new(100, 0), None),
-            None
-        );
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn native_move_keeps_the_offset_when_the_previous_monitor_is_removed() {
-        let previous = placement(
-            None,
-            &[Screen {
-                x: -2560,
-                width: 2560,
-                height: 1600,
-                scale: 2.0,
-                ..Screen::default()
-            }],
-            Presentation::Compact,
-        )
-        .unwrap();
-        let offset = PhysicalPosition::new(previous.anchor.x - previous.position.x, 0);
-        let visible = native_compact_position(PhysicalPosition::new(100, 0), Some(offset)).unwrap();
-        assert_eq!(visible, CompanionPosition { x: 452, y: 0 });
-        let reopened = placement(
-            Some(visible),
-            &[Screen {
-                width: 1920,
-                height: 1080,
-                scale: 1.25,
-                ..Screen::default()
-            }],
-            Presentation::Compact,
-        )
-        .unwrap();
-        assert_eq!(compact_origin(&reopened, 1.25), visible);
-        assert_ne!(reopened.anchor.x - reopened.position.x, offset.x);
     }
 
     #[test]

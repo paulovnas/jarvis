@@ -100,7 +100,7 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
             <Label htmlFor="operation-mode" className="cursor-pointer text-sm font-medium">Modo de operação</Label>
             <p id="operation-mode-description" className="mt-1 text-xs leading-5 text-muted-foreground">
               {operationMode === "yolo"
-                ? "Os agentes podem executar comandos no Mac e concluir tarefas de Git sem aprovações do Mutira. Vale para tarefas novas ou retomadas."
+                ? "Os agentes podem executar comandos no computador e concluir tarefas de Git sem aprovações do Mutira. Vale para tarefas novas ou retomadas."
                 : "O Mutira pede aprovação nas ações previstas pelo fluxo. O modo YOLO dá autonomia aos agentes em tarefas novas ou retomadas."}
             </p>
           </div>
@@ -116,7 +116,7 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
         {snapshot.traySupported && <div className="settings-row">
           <div className="settings-row-copy">
             <Label htmlFor="close-behavior" className="cursor-pointer text-sm font-medium">Ao fechar o Mutira</Label>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">Na bandeja, as tarefas continuam e o dock dos bots permanece ativo. Use Encerrar no menu da bandeja para sair.</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">Na bandeja, as tarefas continuam. Use Encerrar no menu da bandeja para sair.</p>
           </div>
           <div className="settings-row-control w-full sm:w-64">
             <Select value={snapshot.preferences.closeBehavior} disabled={busy} onValueChange={value => { if (value === "tray" || value === "exit") void save({ closeBehavior: value }); }}>

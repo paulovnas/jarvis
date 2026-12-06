@@ -13,6 +13,7 @@ it("reviews creating project instructions remotely before forwarding approval", 
   const user = userEvent.setup(); const onAction = action(); const bundle = emptyBundle();
   bundle.chat.pendingAuthoring = { turnId: "instructions-turn", toolId: "instructions-tool", action: "create", catalogRevision: null, summary: "Criar instruções do projeto", agentReferences: [], target: { kind: "project_instructions", path: "AGENTS.md", before: null, after: "# Instruções\nUse os testes do projeto." } };
   render(<PendingForms bundle={bundle} projectPath="/projeto" busy={false} onAction={onAction} focused />);
+  expect(screen.getByText("Precisa de você · Agente")).toBeVisible();
   expect(screen.getByRole("region", { name: "Aprovação das instruções do projeto" })).toBeVisible();
   expect(screen.getByLabelText("Conteúdo proposto do AGENTS.md")).toHaveValue("# Instruções\nUse os testes do projeto.");
   await user.click(screen.getByRole("tab", { name: "Arquivo atual" }));
@@ -27,10 +28,11 @@ it("renders the root decision once and routes a separate subagent decision to it
   const question = { turnId: "t1", toolId: "q1", questions: [{ id: "detail", question: "Qual detalhe?", options: [] }] };
   bundle.chat.pendingQuestion = question;
   const root = { id: "main", parentId: null, role: "planner" as const, title: "Planejador", status: "waiting" as const, createdAt: 1, updatedAt: 1, startedAt: 1, durationMs: 0, currentThought: null, attempts: 1, options: savedTurn().options, beadId: null, handoff: null, error: null, activeTurnId: "t1", pendingApproval: null, pendingQuestion: question };
-  bundle.workflow = { conversationId: "c1", revision: 1, flow: "planned", agents: [root, { ...root, id: "designer1", parentId: "main", role: "designer", title: "Designer", pendingQuestion: { ...question, turnId: "sub1", toolId: "subq1", questions: [{ id: "color", question: "Qual cor?", options: [] }] } }] };
+  bundle.workflow = { conversationId: "c1", revision: 1, flow: "planned", agents: [{ ...root, identity: { name: "Jarvis" } }, { ...root, id: "designer1", parentId: "main", role: "designer", title: "Designer", pendingQuestion: { ...question, turnId: "sub1", toolId: "subq1", questions: [{ id: "color", question: "Qual cor?", options: [] }] } }] };
   render(<PendingForms bundle={bundle} projectPath="/projeto" busy={false} onAction={onAction} />);
   expect(screen.getAllByText("Qual detalhe?")).toHaveLength(1);
-  expect(screen.getAllByRole("region", { name: "Perguntas do Jarvis" })).toHaveLength(2);
+  expect(screen.getByText("Precisa de você · Jarvis")).toBeVisible();
+  expect(screen.getAllByRole("region", { name: "Perguntas do Mutira" })).toHaveLength(2);
   await user.type(screen.getAllByRole("textbox", { name: "Sua resposta" })[1], "Azul");
   await user.click(screen.getAllByRole("button", { name: "Enviar respostas" })[1]);
   expect(onAction).toHaveBeenCalledWith("question", { conversationId: "c1", agentId: "designer1", turnId: "sub1", toolId: "subq1", response: { cancelled: false, answers: [{ id: "color", value: "Azul" }] } });
@@ -83,7 +85,7 @@ it.each([true, false])("reviews MCP scope and sends credential values only for a
   render(<PendingForms bundle={bundle} projectPath="/projeto" busy={false} onAction={onAction} formDrafts={formDrafts} focused />);
   expect(screen.getByRole("region", { name: "Aprovação de servidor MCP" })).toBeVisible();
   expect(screen.getByText("https://docs.example.com/mcp")).toBeVisible();
-  expect(screen.getByText("Global · disponível nos projetos e chats do Jarvis")).toBeVisible();
+  expect(screen.getByText("Global · disponível nos projetos e chats do Mutira")).toBeVisible();
   const approve = screen.getByRole("button", { name: "Aprovar e adicionar" });
   expect(approve).toBeDisabled();
   const credential = screen.getByLabelText("Cabeçalho Authorization");

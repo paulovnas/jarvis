@@ -20,7 +20,7 @@ import { useBootstrapResources } from "@/hooks/use-bootstrap-resources";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Hint } from "@/components/ui/hint";
 
-const ORIGINS = { jarvis: "Jarvis", agents: ".agents · Global", project: ".agents · Projeto", plugin: "Plugin" };
+const ORIGINS = { jarvis: "Mutira", agents: ".agents · Global", project: ".agents · Projeto", plugin: "Plugin" };
 export function SkillsSettings({ onCountChange }: { onCountChange?: (count: number) => void }) {
   const bootstrap = useBootstrapResources();
   const updateBootstrapSkills = bootstrap?.updateSkills;

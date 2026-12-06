@@ -120,14 +120,14 @@ function HookRow({ hook, native = false, untrusted = false, busy, onEdit, onDele
       <CollapsibleTrigger render={<Button variant="ghost" size="icon-sm" />} aria-label={`Detalhes do hook ${hook.name}`} className="group cursor-pointer shrink-0"><ChevronDown className="transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" /></CollapsibleTrigger>
     </CardHeader>
     <CollapsibleContent><CardContent className="flex min-w-0 flex-col gap-3 border-t py-4">
-      {untrusted && <p className="text-xs text-muted-foreground">Este hook foi alterado fora do Jarvis e não será executado. Revise o comando antes de salvar ou ativar novamente.</p>}
+      {untrusted && <p className="text-xs text-muted-foreground">Este hook foi alterado fora do Mutira e não será executado. Revise o comando antes de salvar ou ativar novamente.</p>}
       {"description" in hook && <p className="text-xs text-muted-foreground">{hook.description}</p>}
       {source && <p className="text-xs text-muted-foreground">Para remover este hook, remova o plugin na seção Plugins.</p>}
       <dl className="grid min-w-0 gap-x-4 gap-y-2 text-xs sm:grid-cols-[9rem_minmax(0,1fr)]">
         <dt className="text-muted-foreground">Tipo de hook</dt><dd>{HOOK_EVENT_LABELS[hook.event].label}</dd>
-        <dt className="text-muted-foreground">Comando</dt><dd className="font-mono whitespace-pre-wrap wrap-anywhere">{hook.command ?? "Interno do Jarvis"}</dd>
+        <dt className="text-muted-foreground">Comando</dt><dd className="font-mono whitespace-pre-wrap wrap-anywhere">{hook.command ?? "Interno do Mutira"}</dd>
         <dt className="text-muted-foreground">Matcher</dt><dd className="font-mono wrap-anywhere">{hook.matcher || "Todos"}</dd>
-        <dt className="text-muted-foreground">Tempo limite</dt><dd className="font-mono">{hook.timeoutSeconds === null ? "Interno do Jarvis" : `${hook.timeoutSeconds} s`}</dd>
+        <dt className="text-muted-foreground">Tempo limite</dt><dd className="font-mono">{hook.timeoutSeconds === null ? "Interno do Mutira" : `${hook.timeoutSeconds} s`}</dd>
       </dl>
       {!native && <Button variant="ghost" size="sm" className="cursor-pointer self-end text-destructive" aria-label={`Remover hook ${hook.name}`} disabled={busy} onClick={onDelete}><Trash2 data-icon="inline-start" />Remover</Button>}
     </CardContent></CollapsibleContent>

@@ -1,5 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "mainBinaryName": "Mutira",
   "bundle": {
     "targets": ["nsis"],
     "windows": {
@@ -11,7 +12,7 @@
         "installMode": "currentUser",
         "installerHooks": "./windows/installer-hooks.nsh",
         "languages": ["PortugueseBR", "English"],
-        "startMenuFolder": "Jarvis"
+        "startMenuFolder": "Mutira"
       }
     }
   },

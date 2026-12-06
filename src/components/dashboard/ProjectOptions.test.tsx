@@ -119,7 +119,7 @@ it("keeps self-development absent for an ordinary project and does not request i
   render(<ProjectOptions project={project} projectUpdater={projectUpdater} />);
   await waitFor(() => expect(call).toHaveBeenCalledWith("get_self_development_status", { projectId: project.id }));
   expect(screen.queryByRole("tab", { name: "Autodesenvolvimento" })).not.toBeInTheDocument();
-  expect(screen.queryByText("Investigar com o Jarvis")).not.toBeInTheDocument();
+  expect(screen.queryByText("Investigar com o Mutira")).not.toBeInTheDocument();
   expect(call.mock.calls.map(([command]) => command)).toEqual(["get_self_development_status"]);
 });
 
@@ -128,8 +128,8 @@ it("offers explicit development configuration only after native eligibility is c
   const user = userEvent.setup();
   render(<ProjectOptions project={project} projectUpdater={projectUpdater} />);
   await user.click(await screen.findByRole("tab", { name: "Autodesenvolvimento" }));
-  expect(await screen.findByRole("switch", { name: "Ambiente de desenvolvimento do Jarvis" })).not.toBeChecked();
-  expect(screen.queryByText("Investigar com o Jarvis")).not.toBeInTheDocument();
+  expect(await screen.findByRole("switch", { name: "Ambiente de desenvolvimento do Mutira" })).not.toBeChecked();
+  expect(screen.queryByText("Investigar com o Mutira")).not.toBeInTheDocument();
   expect(call.mock.calls.map(([command]) => command)).toEqual(["get_self_development_status"]);
 });
 

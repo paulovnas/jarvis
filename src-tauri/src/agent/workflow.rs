@@ -1829,7 +1829,7 @@ pub(super) fn validate_options(
             || options.manual_validation
             || options.automatic_publication.is_some()
         {
-            return Err(invalid("A conversa global do Jarvito não executa fluxos de projeto. Confirme um projeto para continuar."));
+            return Err(invalid("A conversa global do bot principal não executa fluxos de projeto. Confirme um projeto para continuar."));
         }
         return settings::validate_choice(
             state,

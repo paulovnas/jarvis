@@ -228,7 +228,7 @@ fn builtin_target(key: &str) -> Option<ModelTarget> {
         id: format!("builtin:{key}"),
         kind: ModelTargetKind::BuiltinAgent,
         label: role_label.into(),
-        details: vec![format!("Fluxo {flow_label}"), "Agente Jarvis".into()],
+        details: vec![format!("Fluxo {flow_label}"), "Agente do Mutira".into()],
     })
 }
 
@@ -532,7 +532,7 @@ fn collect_skill_files(root: &Path) -> Result<Vec<SkillFile>, BackupError> {
     let metadata = fs::symlink_metadata(root)
         .map_err(|_| error("Não foi possível verificar a pasta de skills."))?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(error("A pasta de skills do Jarvis é inválida."));
+        return Err(error("A pasta de skills do Mutira é inválida."));
     }
     let mut files = Vec::new();
     let mut total = 0;
@@ -805,11 +805,11 @@ fn read_archive(path: &Path) -> Result<LoadedBackup, BackupError> {
         serde_json::from_slice(&manifest.ok_or_else(|| error("O backup não contém o manifesto."))?)
             .map_err(|_| error("O manifesto do backup é inválido."))?;
     if manifest.format != FORMAT {
-        return Err(error("O arquivo escolhido não foi criado pelo Jarvis."));
+        return Err(error("O arquivo escolhido não foi criado pelo Mutira."));
     }
     if manifest.version > FORMAT_VERSION {
         return Err(error(
-            "Este backup foi criado por uma versão mais nova do Jarvis. Atualize o aplicativo antes de restaurá-lo.",
+            "Este backup foi criado por uma versão mais nova do Mutira. Atualize o aplicativo antes de restaurá-lo.",
         ));
     }
     if !(1..=FORMAT_VERSION).contains(&manifest.version) {
@@ -997,7 +997,7 @@ fn swap_staged(
             return Err(error(if rolled_back {
                 format!("Não foi possível aplicar a restauração: {cause}")
             } else {
-                "A restauração falhou e as configurações anteriores não puderam ser recuperadas automaticamente. Reinicie o Jarvis antes de continuar.".into()
+                "A restauração falhou e as configurações anteriores não puderam ser recuperadas automaticamente. Reinicie o Mutira antes de continuar.".into()
             }));
         }
         swaps.push(SwappedTarget { name, had_previous });
@@ -1135,7 +1135,7 @@ fn apply_import(
     loaded.payload.system = preferences;
     let jarvis = crate::data_dir::root(home);
     fs::create_dir_all(&jarvis)
-        .map_err(|_| error("Não foi possível acessar a pasta de configuração do Jarvis."))?;
+        .map_err(|_| error("Não foi possível acessar a pasta de configuração do Mutira."))?;
     let staging = tempfile::Builder::new()
         .prefix("settings-restore-")
         .tempdir_in(&jarvis)
@@ -1188,7 +1188,7 @@ fn apply_import(
         return Err(error(if recovered {
             "Não foi possível sincronizar as configurações restauradas em disco."
         } else {
-            "A restauração não pôde ser sincronizada nem revertida. Reinicie o Jarvis."
+            "A restauração não pôde ser sincronizada nem revertida. Reinicie o Mutira."
         }));
     }
     let system_state = app.state::<system::SystemState>();
@@ -1200,7 +1200,7 @@ fn apply_import(
         return Err(error(if recovered {
             cause
         } else {
-            "As preferências não puderam ser recarregadas e a restauração anterior falhou. Reinicie o Jarvis.".into()
+            "As preferências não puderam ser recarregadas e a restauração anterior falhou. Reinicie o Mutira.".into()
         }));
     }
     if let Err(cause) = mcp.replace_from_backup(state, home, &loaded.payload.mcps, &bindings) {
@@ -1211,7 +1211,7 @@ fn apply_import(
         return Err(error(if recovered {
             cause.message
         } else {
-            "Os MCPs não puderam ser restaurados e as configurações anteriores exigem recuperação manual. Reinicie o Jarvis.".into()
+            "Os MCPs não puderam ser restaurados e as configurações anteriores exigem recuperação manual. Reinicie o Mutira.".into()
         }));
     }
 

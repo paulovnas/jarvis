@@ -35,6 +35,7 @@ it("opens the remote library directly at the project list", async () => {
   const { client } = fixtures();
   render(<RemoteApp client={client} />);
   expect(await screen.findByLabelText("Projetos disponíveis")).toBeVisible();
+  expect(screen.getByText("Mutira", { exact: true })).toBeVisible();
   expect(screen.getByRole("button", { name: "Jarvis" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Outro projeto" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Pessoal" })).not.toBeInTheDocument();
@@ -156,6 +157,7 @@ it("pairs with a named device and explains a used or expired QR", async () => {
   const user = userEvent.setup(); const { client } = fixtures();
   const pair = vi.spyOn(client, "pair").mockRejectedValue(new RemoteError("pairing_expired", "Expired"));
   render(<RemoteApp client={client} pairingToken="one-time-secret" />);
+  expect(screen.getByText("Mutira no celular")).toBeVisible();
   await user.clear(screen.getByRole("textbox", { name: "Nome do celular" })); await user.type(screen.getByRole("textbox", { name: "Nome do celular" }), "Meu iPhone");
   await user.click(screen.getByRole("button", { name: "Conectar celular" }));
   expect(pair).toHaveBeenCalledWith("one-time-secret", "Meu iPhone");
@@ -215,7 +217,7 @@ it("recovers the saved device session when the first read fails offline", async 
   vi.mocked(client.session).mockRejectedValueOnce(new RemoteError("offline", "Sem rede"));
   render(<RemoteApp client={client} />);
   expect(await screen.findByText("Reconectando ao computador…")).toBeVisible();
-  expect(screen.queryByText("Pareie novamente pelo Jarvis no computador.")).not.toBeInTheDocument();
+  expect(screen.queryByText("Pareie novamente pelo Mutira no computador.")).not.toBeInTheDocument();
   act(() => { window.dispatchEvent(new Event("online")); });
   expect(await screen.findByRole("button", { name: "Jarvis" })).toBeVisible();
   expect(client.session).toHaveBeenCalledTimes(2);

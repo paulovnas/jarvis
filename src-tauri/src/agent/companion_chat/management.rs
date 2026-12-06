@@ -235,7 +235,7 @@ pub(super) async fn execute(
             )
             .map_err(|_| AgentError::internal())?
         }
-        _ => return Err(invalid("Ferramenta de gestão do Jarvito desconhecida.")),
+        _ => return Err(invalid("Ferramenta de gestão do bot desconhecida.")),
     };
     Ok(output)
 }

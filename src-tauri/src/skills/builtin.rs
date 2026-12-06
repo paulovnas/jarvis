@@ -24,7 +24,7 @@ pub(super) fn sync(home: &Path) -> Result<(), SkillError> {
         for path in [&root, &directory] {
             let metadata = fs::symlink_metadata(path)?;
             if !metadata.is_dir() || metadata.is_symlink() {
-                return Err(error("A pasta das skills nativas do Jarvis não é segura."));
+                return Err(error("A pasta das skills nativas do Mutira não é segura."));
             }
         }
         let path = directory.join("SKILL.md");
@@ -34,7 +34,7 @@ pub(super) fn sync(home: &Path) -> Result<(), SkillError> {
         }
         let metadata = fs::symlink_metadata(&path)?;
         if !metadata.is_file() || metadata.is_symlink() {
-            return Err(error("Uma skill nativa do Jarvis está indisponível."));
+            return Err(error("Uma skill nativa do Mutira está indisponível."));
         }
     }
     Ok(())

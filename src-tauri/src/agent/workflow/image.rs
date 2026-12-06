@@ -4,7 +4,7 @@ use super::*;
 pub(in crate::agent) fn definition(specialist: bool) -> Value {
     let mut definition = super::super::image_generation::definition();
     if !specialist {
-        definition["description"] = json!("Delegate requested image creation or editing to Jarvis's managed Gerador de imagens specialist. Pass the user's visual intent, reference attachment IDs and requested processing controls. It uses the independently configured image account/model and optional ComfyUI processing, with its own durable history and cancellation. Waits for final results and displays verified image attachments automatically; never produces images directly through the conversational provider. Do not duplicate the returned previews in Markdown.");
+        definition["description"] = json!("Delegate requested image creation or editing to Mutira's managed Gerador de imagens specialist. Pass the user's visual intent, reference attachment IDs and requested processing controls. It uses the independently configured image account/model and optional ComfyUI processing, with its own durable history and cancellation. Waits for final results and displays verified image attachments automatically; never produces images directly through the conversational provider. Do not duplicate the returned previews in Markdown.");
     }
     definition
 }
@@ -110,7 +110,7 @@ fn resume_confirmed_image(
                         || matches!(tool.status.as_str(), "pending" | "running"))
             })
         {
-            let mut error = AgentError::new("image_outcome_unknown","A geração anterior foi interrompida e seu resultado é incerto. O Jarvis preservou o histórico e não repetiu a chamada paga. Faça uma nova solicitação explícita se desejar gerar novamente.");
+            let mut error = AgentError::new("image_outcome_unknown","A geração anterior foi interrompida e seu resultado é incerto. O Mutira preservou o histórico e não repetiu a chamada paga. Faça uma nova solicitação explícita se desejar gerar novamente.");
             error.tool_result = Some(json!({"error":{"code":error.code,"message":error.message},"agentId":job.id,"role":"image_generator","generationRepeated":false,"recovery":"The previous provider operation has an unknown outcome. Inspect its durable history. Only a new explicit user request may authorize another paid generation; do not repeat this request automatically."}).to_string());
             return Err(error);
         }

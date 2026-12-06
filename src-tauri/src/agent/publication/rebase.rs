@@ -61,7 +61,7 @@ fn optional(directory: &Path) -> Result<Option<Checkpoint>, AgentError> {
 }
 
 fn load(directory: &Path) -> Result<Checkpoint, AgentError> {
-    optional(directory)?.ok_or_else(|| error("publication_sync_recovery", "Este rebase não possui um checkpoint de publicação do Jarvis. Inspecione a operação existente antes de alterá-la."))
+    optional(directory)?.ok_or_else(|| error("publication_sync_recovery", "Este rebase não possui um checkpoint de publicação do Mutira. Inspecione a operação existente antes de alterá-la."))
 }
 
 fn push_destination(directory: &Path) -> Result<Option<String>, AgentError> {
@@ -224,7 +224,7 @@ pub(super) fn validate(
         if !checkpoint.conflicts.contains(file) {
             return Err(error(
                 "publication_staged_scope",
-                "Inclua somente arquivos do conflito registrado pelo Jarvis.",
+                "Inclua somente arquivos do conflito registrado pelo Mutira.",
             ));
         }
     }

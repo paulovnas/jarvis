@@ -39,9 +39,9 @@ it("activates only by explicit choice, persists native state and revokes inciden
   enabled = false;
   const user = userEvent.setup();
   const view = render(<Settings />);
-  const toggle = await screen.findByRole("switch", { name: "Ambiente de desenvolvimento do Jarvis" });
+  const toggle = await screen.findByRole("switch", { name: "Ambiente de desenvolvimento do Mutira" });
   expect(toggle).not.toBeChecked();
-  expect(screen.queryByText("Investigar com o Jarvis")).not.toBeInTheDocument();
+  expect(screen.queryByText("Investigar com o Mutira")).not.toBeInTheDocument();
   expect(call).not.toHaveBeenCalledWith("list_self_development_sources", expect.anything());
   await user.click(toggle);
   await waitFor(() => expect(call).toHaveBeenCalledWith("set_self_development_enabled", { projectId: "jarvis", enabled: true }));
@@ -55,7 +55,7 @@ it("activates only by explicit choice, persists native state and revokes inciden
   expect(call).not.toHaveBeenCalledWith("set_self_development_enabled", { projectId: "jarvis", enabled: false });
   await user.click(screen.getByRole("button", { name: "Desativar e revogar" }));
   await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
-  expect(screen.queryByText("Investigar com o Jarvis")).not.toBeInTheDocument();
+  expect(screen.queryByText("Investigar com o Mutira")).not.toBeInTheDocument();
 });
 
 it("requires a selected conversation, prepares its bounded incident and copies only the prepared reference", async () => {
@@ -74,7 +74,7 @@ it("requires a selected conversation, prepares its bounded incident and copies o
   expect(screen.getByRole("combobox", { name: "Conversa de origem" })).toHaveTextContent("Escolha uma conversa");
   await user.click(screen.getByRole("button", { name: "Copiar referência para o chat" }));
   expect(writeClipboardText).toHaveBeenCalledWith(incident.reference);
-  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("Cole no chat deste projeto Jarvis"));
+  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("Cole no chat deste projeto do Mutira"));
   expect(call.mock.calls.some(([command]) => command.includes("send_message") || command.includes("create_conversation"))).toBe(false);
 });
 

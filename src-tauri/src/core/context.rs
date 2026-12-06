@@ -61,7 +61,7 @@ pub(super) fn write_adapters(package: &Path, version: &str) -> Result<Vec<String
         ];
         if vendor.iter().any(|path| !package.join(path).is_file()) {
             return Err(error(
-                "O Context-mode não oferece os pontos de entrada esperados pelo Jarvis.",
+                "O Context-mode não oferece os pontos de entrada esperados pelo Mutira.",
             ));
         }
         write(

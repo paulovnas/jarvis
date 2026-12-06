@@ -16,7 +16,7 @@ const actionLabels = {
   media: "processou imagens e anexos",
   video: "usou recursos de vídeo e áudio",
   computer: "usou recursos do computador",
-  jarvis: "configurou o Jarvis",
+  jarvis: "configurou o Mutira",
   integrations: "usou integrações",
   questions: "fez perguntas",
   other: "executou outras ações",

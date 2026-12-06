@@ -28,7 +28,7 @@ export function DeleteItemDialog({ kind, name, conversationCount, pending, error
         <AlertDialogTitle>{kind === "project" ? "Excluir projeto?" : "Excluir conversa?"}</AlertDialogTitle>
         <AlertDialogDescription>
           {kind === "project"
-            ? <>O projeto <strong className="break-words">{name}</strong> será removido do Jarvis junto com todas as suas conversas ({conversationCount}) e seus históricos. A pasta do projeto e seus arquivos permanecerão intactos.</>
+            ? <>O projeto <strong className="break-words">{name}</strong> será removido do Mutira junto com todas as suas conversas ({conversationCount}) e seus históricos. A pasta do projeto e seus arquivos permanecerão intactos.</>
             : <>A conversa <strong className="break-words">{name}</strong> e todo o seu histórico serão apagados. Os arquivos do projeto permanecerão intactos.</>}
           <span className="mt-2 block">Esta exclusão é definitiva e não pode ser desfeita.</span>
         </AlertDialogDescription>

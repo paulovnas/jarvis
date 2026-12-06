@@ -126,7 +126,7 @@ pub(super) async fn execute(
         .await
         .map_err(|_| {
             error(
-                "O executor de patch foi interrompido inesperadamente. Inspecione e leia novamente os arquivos envolvidos antes de tentar outra alteração; o Jarvis não assume que o patch falhou sem efeitos.",
+                "O executor de patch foi interrompido inesperadamente. Inspecione e leia novamente os arquivos envolvidos antes de tentar outra alteração; o Mutira não assume que o patch falhou sem efeitos.",
             )
         })?
 }

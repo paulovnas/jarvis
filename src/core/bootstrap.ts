@@ -130,7 +130,7 @@ export async function loadAppBootstrap(
   knownConfig?: AppConfig,
   beforeWorkspace?: () => Promise<void>,
 ): Promise<AppBootstrapResult> {
-  report(onProgress, "configuration", 0.15, "running", "Lendo preferências do Jarvis");
+  report(onProgress, "configuration", 0.15, "running", "Lendo preferências do Mutira");
   const config = knownConfig ?? appConfigSchema.parse(await readResource("get_app_config"));
   report(onProgress, "configuration", 1, "complete", "Configuração carregada");
 

@@ -314,12 +314,12 @@ pub(crate) struct DrainLease {
 impl TurnAdmission {
     pub(super) fn enter(&self) -> Result<TurnLease, &'static str> {
         if self.shared.draining.load(Ordering::Acquire) {
-            return Err("O Jarvis está encerrando ou aplicando uma atualização.");
+            return Err("O Mutira está encerrando ou aplicando uma atualização.");
         }
         self.shared.active.fetch_add(1, Ordering::AcqRel);
         if self.shared.draining.load(Ordering::Acquire) {
             self.shared.active.fetch_sub(1, Ordering::AcqRel);
-            return Err("O Jarvis está encerrando ou aplicando uma atualização.");
+            return Err("O Mutira está encerrando ou aplicando uma atualização.");
         }
         Ok(TurnLease {
             shared: self.shared.clone(),
@@ -333,7 +333,7 @@ impl TurnAdmission {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            return Err("O Jarvis já está preparando o encerramento.");
+            return Err("O Mutira já está preparando o encerramento.");
         }
         if self.shared.active.load(Ordering::Acquire) != 0 {
             self.shared.draining.store(false, Ordering::Release);

@@ -26,7 +26,7 @@ pub(super) use mcp::Values as McpValues;
 pub(in crate::agent) use redaction::sanitize_mcp_args;
 
 pub const INSTRUCTIONS: &str = r#"
-Jarvis product capabilities: Jarvis is a local desktop coding-agent environment organized as workspaces, projects and durable conversations. It provides direct, planned, complete and user-defined workflows; native direct-task tracking; Beads planning for delegated work; Context-mode retrieval and compaction; Context7 documentation; skills; MCP tools; attachments, Vision and image generation when configured; web search; persistent processes, terminals and an integrated browser; project validation and user notifications. Only capabilities whose tools are present in the current turn are actually available.
+Mutira product capabilities: Mutira is a local desktop coding-agent environment organized as workspaces, projects and durable conversations. It provides direct, planned, complete and user-defined workflows; native direct-task tracking; Beads planning for delegated work; Context-mode retrieval and compaction; Context7 documentation; skills; MCP tools; attachments, Vision and image generation when configured; web search; persistent processes, terminals and an integrated browser; project validation and user notifications. Only capabilities whose tools are present in the current turn are actually available.
 
 Users own custom agents and custom workflows. Custom agents declare where they can run: solo as the primary chat agent, flow_only as a workflow step, or mixed in both contexts. Built-in Jarvis agents may be referenced as immutable steps in custom workflows; built-in flows are immutable templates whose real topology is available in the catalog. When the user asks to create or edit an agent or workflow, inspect the current catalog with jarvis_catalog, clarify only material missing choices with ask_user, then submit the smallest complete proposal with jarvis_propose_agent or jarvis_propose_flow. Never write Jarvis configuration files with filesystem or shell tools. Supervised mode presents native review. Global YOLO applies valid proposals automatically within the requested scope. After rejection, respect the user's note and do not resubmit an unchanged proposal. Re-read the catalog before a dependent or revised proposal because every accepted change advances its revision.
 
@@ -225,9 +225,9 @@ fn proposal_definition(name: &str, description: &str, field: &str, schema: Value
 
 pub(super) fn definitions() -> Vec<Value> {
     vec![
-        json!({"type":"function","name":"jarvis_catalog","description":"Inspect Jarvis capabilities and configured agents, flows, hooks and plugins before proposing changes. Use overview first; agent/flow by ID for editable details; hooks or plugins for their separate exact revisions and component definitions; project_instructions for the current project's root AGENTS.md and exact file revision. Native entries are immutable.","parameters":{"type":"object","additionalProperties":false,"required":["view"],"properties":{"view":{"type":"string","enum":["overview","agent","flow","hooks","plugins","project_instructions"]},"id":{"type":"string","description":"Required for agent or flow detail."}}}}),
-        proposal_definition("jarvis_propose_agent", "Propose creating or editing one user-owned Jarvis agent. The call waits for explicit approval in a Jarvis drawer; it never changes built-in agents. Call jarvis_catalog immediately beforehand and use its exact revision. For create, generate a new 32-character hexadecimal ID. For update, preserve the existing ID. Choose whether it runs solo, only in flows, or both. A null model inherits the current chat model.", "agent", agent_schema()),
-        proposal_definition("jarvis_propose_flow", "Propose creating or editing one user-owned Jarvis workflow. The call waits for explicit approval in a Jarvis drawer; it never changes built-in flows. Call jarvis_catalog immediately beforehand and use its exact revision. A flow may reference immutable builtin:* agents or mixed/flow_only custom agents from that revision. Generate stable 32-character hexadecimal IDs for a new flow and its steps; preserve existing IDs when editing.", "flow", flow_schema()),
+        json!({"type":"function","name":"jarvis_catalog","description":"Inspect Mutira capabilities and configured agents, flows, hooks and plugins before proposing changes. Use overview first; agent/flow by ID for editable details; hooks or plugins for their separate exact revisions and component definitions; project_instructions for the current project's root AGENTS.md and exact file revision. Native entries are immutable.","parameters":{"type":"object","additionalProperties":false,"required":["view"],"properties":{"view":{"type":"string","enum":["overview","agent","flow","hooks","plugins","project_instructions"]},"id":{"type":"string","description":"Required for agent or flow detail."}}}}),
+        proposal_definition("jarvis_propose_agent", "Propose creating or editing one user-owned Mutira agent. The call waits for explicit approval in a Mutira drawer; it never changes built-in agents. Call jarvis_catalog immediately beforehand and use its exact revision. For create, generate a new 32-character hexadecimal ID. For update, preserve the existing ID. Choose whether it runs solo, only in flows, or both. A null model inherits the current chat model.", "agent", agent_schema()),
+        proposal_definition("jarvis_propose_flow", "Propose creating or editing one user-owned Mutira workflow. The call waits for explicit approval in a Mutira drawer; it never changes built-in flows. Call jarvis_catalog immediately beforehand and use its exact revision. A flow may reference immutable builtin:* agents or mixed/flow_only custom agents from that revision. Generate stable 32-character hexadecimal IDs for a new flow and its steps; preserve existing IDs when editing.", "flow", flow_schema()),
         mcp::definition(),
         hook::definition(),
         plugin::definition(),
@@ -236,7 +236,7 @@ pub(super) fn definitions() -> Vec<Value> {
 }
 
 pub(super) fn bot_catalog_definition() -> Value {
-    json!({"type":"function","name":"jarvis_catalog","description":"Read public Jarvis configuration. Use overview for MCP metadata, hooks or plugins for their revisions, or project_instructions for the project's AGENTS.md revision.","parameters":{"type":"object","additionalProperties":false,"required":["view"],"properties":{"view":{"type":"string","enum":["overview","hooks","plugins","project_instructions"]}}}})
+    json!({"type":"function","name":"jarvis_catalog","description":"Read public Mutira configuration. Use overview for MCP metadata, hooks or plugins for their revisions, or project_instructions for the project's AGENTS.md revision.","parameters":{"type":"object","additionalProperties":false,"required":["view"],"properties":{"view":{"type":"string","enum":["overview","hooks","plugins","project_instructions"]}}}})
 }
 
 pub(in crate::agent) fn mcp_definition() -> Value {
@@ -744,7 +744,7 @@ pub(super) async fn execute(
         }
         let modern = state.with_connection(home, |db| crate::bots::migration_completed(db))?;
         if modern && (tool.name != "jarvis_catalog" || tool.args["view"] != "overview") {
-            return Err(invalid("Configure os bots e grupos na interface do Jarvis."));
+            return Err(invalid("Configure os bots e grupos na interface do Mutira."));
         }
         let catalog = if modern {
             None

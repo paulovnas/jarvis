@@ -3,7 +3,6 @@ use crate::agent::workflow::{catalog, settings};
 use std::{fs::Metadata, io};
 
 const QUARANTINE: &str = ".legacy-bots-migration";
-const PRIMARY_NAME: &str = "Muti";
 const PRIMARY_DESCRIPTION: &str = "Bot principal do Mutira.";
 const PRIMARY_INSTRUCTIONS: &str = "Preserve a intenção e o idioma do usuário, responda com clareza e use as ferramentas disponíveis quando precisar agir. Em grupos, use os membros disponíveis para coordenar tarefas quando isso ajudar a concluir o pedido.";
 const HISTORY: &[&str] = &[
@@ -37,35 +36,31 @@ pub(crate) fn completed(db: &Connection) -> Result<bool, PersistenceError> {
 }
 
 pub(crate) fn update_primary_identity(db: &Connection) -> Result<(), PersistenceError> {
-    if phase(db)?.is_none() {
-        return Ok(());
-    }
-    let previous: Option<String> = db
+    let name: Option<String> = db
         .query_row(
-            "SELECT name FROM bots WHERE id=?1 AND lower(trim(name)) IN ('jarvito','jarvinho')
-             AND NOT EXISTS (SELECT 1 FROM bots WHERE id<>?1 AND lower(trim(name))=lower(?2))",
-            params![PRIMARY_BOT_ID, PRIMARY_NAME],
+            "SELECT name FROM bots WHERE id=?1 AND scope_project_id IS NULL",
+            [PRIMARY_BOT_ID],
             |row| row.get(0),
         )
         .optional()?;
-    let Some(previous) = previous else {
+    let Some(mut name) = name else {
         return Ok(());
     };
+    if matches!(name.trim().to_ascii_lowercase().as_str(), "jarvito" | "jarvinho")
+        && !bot_name_keys(db, Some(PRIMARY_BOT_ID), None)?.contains(&PRIMARY_BOT_NAME.to_lowercase())
+    {
+        name = PRIMARY_BOT_NAME.into();
+    }
     db.execute(
-        "UPDATE conversations SET title=?1
-         WHERE id=(SELECT conversation_id FROM bots WHERE id=?2) AND title=?3",
-        params![PRIMARY_NAME, PRIMARY_BOT_ID, previous],
-    )?;
-    db.execute(
-        "UPDATE bots SET name=?1, color='accent',
+        "UPDATE bots SET name=?1,
          description=CASE WHEN description='Assistente principal do Jarvis.' THEN ?2 ELSE description END,
          instructions=CASE WHEN instructions=?3 THEN ?4 ELSE instructions END
          WHERE id=?5",
         params![
-            PRIMARY_NAME,
+            name,
             PRIMARY_DESCRIPTION,
             format!("Você é o Jarvito, o assistente principal do Jarvis. {PRIMARY_INSTRUCTIONS}"),
-            format!("Você é o Muti, o bot principal do Mutira. {PRIMARY_INSTRUCTIONS}"),
+            format!("Você é o {name}, o bot principal do Mutira. {PRIMARY_INSTRUCTIONS}"),
             PRIMARY_BOT_ID,
         ],
     )?;
@@ -98,7 +93,7 @@ pub(super) fn create_private_directory(path: &Path) -> io::Result<()> {
             } else {
                 Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "O caminho reservado do Jarvis não é uma pasta local.",
+                    "O caminho reservado do Mutira não é uma pasta local.",
                 ))
             }
         }
@@ -158,7 +153,7 @@ fn stage(root: &Path, relative: &Path, key: &str) -> Result<(), PersistenceError
     create_private_directory(&quarantine)?;
     let target = quarantine.join(key);
     if metadata(&target)?.is_some() {
-        return Err(error("O histórico antigo foi recriado durante a migração. Feche outras instâncias do Jarvis e tente novamente."));
+        return Err(error("O histórico antigo foi recriado durante a migração. Feche outras instâncias do Mutira e tente novamente."));
     }
     fs::rename(&source, &target)?;
     sync_directory(parent)?;
@@ -266,10 +261,10 @@ fn populate(db: &Connection, home: &Path) -> Result<(), PersistenceError> {
         db,
         BotProfile {
             id: PRIMARY_BOT_ID.into(),
-            name: PRIMARY_NAME.into(),
+            name: PRIMARY_BOT_NAME.into(),
             model,
             description: PRIMARY_DESCRIPTION.into(),
-            instructions: format!("Você é o Muti, o bot principal do Mutira. {PRIMARY_INSTRUCTIONS}"),
+            instructions: format!("Você é o {PRIMARY_BOT_NAME}, o bot principal do Mutira. {PRIMARY_INSTRUCTIONS}"),
             appearance: BotAppearance {
                 shape: "diamond".into(),
                 color: "accent".into(),
@@ -356,6 +351,7 @@ pub(super) fn migrate(
         Some("cleaning") => {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             ensure_schema(&tx)?;
+            update_primary_identity(&tx)?;
             tx.commit()?;
         }
         _ => {

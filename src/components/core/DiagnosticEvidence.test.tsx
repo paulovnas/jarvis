@@ -78,7 +78,9 @@ describe("diagnostic evidence", () => {
 
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("export_diagnostic_bundle", { path: "/tmp/Jarvis-diagnostico.zip" }));
     expect(saveMock).toHaveBeenCalledWith(expect.objectContaining({
-      filters: [{ name: "Diagnóstico do Jarvis", extensions: ["zip"] }],
+      title: "Salvar diagnóstico do Mutira",
+      defaultPath: expect.stringMatching(/^Mutira-diagnostico-.*\.zip$/),
+      filters: [{ name: "Diagnóstico do Mutira", extensions: ["zip"] }],
     }));
     expect(toast.success).toHaveBeenCalledWith("Pacote de diagnóstico salvo", {
       description: "4 KB · 4 eventos",

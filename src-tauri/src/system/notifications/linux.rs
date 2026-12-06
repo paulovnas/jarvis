@@ -18,8 +18,8 @@ async fn connection(session: &mut Option<Connection>) -> Result<Connection, Stri
     }
     let connection = tokio::time::timeout(DEADLINE, Connection::session())
         .await
-        .map_err(|_| "A sessão D-Bus do Linux não respondeu. Reinicie o Jarvis na sua sessão gráfica.".to_string())?
-        .map_err(|_| "Não foi possível acessar a sessão D-Bus. Abra o Jarvis pelo ambiente gráfico, sem sudo, e tente novamente.".to_string())?;
+        .map_err(|_| "A sessão D-Bus do Linux não respondeu. Reinicie o Mutira na sua sessão gráfica.".to_string())?
+        .map_err(|_| "Não foi possível acessar a sessão D-Bus. Abra o Mutira pelo ambiente gráfico, sem sudo, e tente novamente.".to_string())?;
     *session = Some(connection.clone());
     Ok(connection)
 }
@@ -68,12 +68,12 @@ async fn deliver(session: &mut Option<Connection>, title: &str, body: &str) -> R
         DEADLINE,
         connection.call_method(
             Some(SERVICE), PATH, Some(SERVICE), "Notify",
-            &("Jarvis", 0_u32, "jarvis", title, body, Vec::<String>::new(), hints, -1_i32),
+            &("Mutira", 0_u32, "jarvis", title, body, Vec::<String>::new(), hints, -1_i32),
         ),
     )
     .await
     .map_err(|_| "O Linux não confirmou o envio da notificação. Confira o serviço de notificações antes de testar novamente.".to_string())?
-    .map_err(|_| "O Linux recusou a notificação. Confira as notificações do Jarvis e o modo Não incomodar no ambiente gráfico.".to_string())?;
+    .map_err(|_| "O Linux recusou a notificação. Confira as notificações do Mutira e o modo Não incomodar no ambiente gráfico.".to_string())?;
     reply
         .body()
         .deserialize::<u32>()

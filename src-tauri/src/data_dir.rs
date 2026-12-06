@@ -71,7 +71,7 @@ pub(crate) fn configure(identifier: &str) -> io::Result<Profile> {
         if *active != selected {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                "O perfil de dados do Jarvis já foi configurado.",
+                "O perfil de dados do Mutira já foi configurado.",
             ));
         }
         return Ok(*active);
@@ -117,7 +117,7 @@ fn invalid_path(path: &Path) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "O caminho de dados do Jarvis não é uma pasta ou arquivo comum: {}",
+            "O caminho de dados do Mutira não é uma pasta ou arquivo comum: {}",
             path.display()
         ),
     )
@@ -201,7 +201,7 @@ impl Lease {
                 io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!(
-                        "Outra instância do Jarvis já está usando {}.",
+                        "Outra instância do Mutira já está usando {}.",
                         root.display()
                     ),
                 )

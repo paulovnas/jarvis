@@ -34,7 +34,7 @@ const checkStatus = {
 
 const analysisVerdict = {
   compatible: "Nenhuma incompatibilidade detectada",
-  possible_jarvis_change: "Pode exigir ajuste no Jarvis",
+  possible_jarvis_change: "Pode exigir ajuste no Mutira",
   inconclusive: "São necessárias mais evidências",
 };
 
@@ -154,7 +154,7 @@ function ResourceUpdatesContent({ bootstrap }: { bootstrap: BootstrapResourcesCo
         {updateCount > 0 && <Card className="flex-row flex-wrap items-center justify-between gap-2 p-3">
           <div className="min-w-0">
             <p className="text-xs font-medium">Análise de compatibilidade</p>
-            <p className="mt-1 text-xs text-muted-foreground">O modelo interpreta as verificações de instalação e de execução do Jarvis.</p>
+            <p className="mt-1 text-xs text-muted-foreground">O modelo interpreta as verificações de instalação e de execução do Mutira.</p>
           </div>
           <ModelPicker modelGroups={accountGroups(bootstrap.resources.accounts)} selection={model} onSelect={setModel} onClear={() => setModel(null)} clearLabel="Somente diagnóstico" ariaLabel="Modelo para analisar as atualizações" showProviderIdentity disabled={busy} />
         </Card>}
@@ -185,7 +185,7 @@ function ResourceUpdatesContent({ bootstrap }: { bootstrap: BootstrapResourcesCo
         </div>}
         {reviewFailed && <Alert variant="destructive"><CircleAlert /><AlertDescription>As verificações de compatibilidade ficaram indisponíveis.</AlertDescription></Alert>}
         {review && <section aria-labelledby="resource-checks-title" className="space-y-2">
-          <h3 id="resource-checks-title" className="text-xs font-medium">Verificações do Jarvis</h3>
+          <h3 id="resource-checks-title" className="text-xs font-medium">Verificações do Mutira</h3>
           <Card className="divide-y divide-border gap-0 py-0">
             {review.report.resources.map(item => <div className="space-y-1 px-3 py-2" key={`${item.kind}/${item.id}`}>
               <div className="flex flex-wrap items-center justify-between gap-1">
@@ -202,7 +202,7 @@ function ResourceUpdatesContent({ bootstrap }: { bootstrap: BootstrapResourcesCo
             <Sparkles />
             <AlertDescription><strong>{analysisVerdict[review.report.analysis.verdict]}</strong><p className="whitespace-pre-wrap break-words">{review.report.analysis.summary}</p></AlertDescription>
           </Alert>}
-          {review.report.analysisUnavailable && <Alert><CircleAlert /><AlertDescription>O modelo não retornou um parecer válido. Os resultados acima são das verificações do Jarvis.</AlertDescription></Alert>}
+          {review.report.analysisUnavailable && <Alert><CircleAlert /><AlertDescription>O modelo não retornou um parecer válido. Os resultados acima são das verificações do Mutira.</AlertDescription></Alert>}
         </section>}
       </div>
 

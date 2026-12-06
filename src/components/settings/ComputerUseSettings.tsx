@@ -27,7 +27,7 @@ export function ComputerUseSettings() {
       <h2 className="flex items-center gap-2 text-sm font-medium"><Monitor aria-hidden="true" className="size-4 text-muted-foreground" />Uso do computador</h2>
       <Button type="button" variant="ghost" size="sm" className="cursor-pointer" disabled={!!computer.busy} onClick={() => void computer.refresh()} aria-label="Atualizar permissões"><RefreshCw className="size-3.5" />Atualizar estado</Button>
     </div>
-    <p className="text-xs leading-5 text-muted-foreground">Escolha como o agente usa o computador e conceda as permissões do macOS uma vez para o Jarvis.</p>
+    <p className="text-xs leading-5 text-muted-foreground">Escolha como o agente usa o computador e conceda as permissões do macOS uma vez para o Mutira.</p>
     {computer.error && <p role="alert" className="text-xs text-destructive">{computer.error}</p>}
     {!capabilities && !computer.error && <Card className="settings-group"><CardContent className="p-0"><RowsSkeleton label="Carregando permissões do computador" count={3} /></CardContent></Card>}
     {capabilities && !capabilities.supported && <Card className="settings-group"><CardContent className="p-4"><p role="status" className="text-sm">{capabilities.reason ?? "O uso nativo do computador está disponível apenas no macOS."}</p><p className="mt-1 font-mono text-[10px] text-muted-foreground">{capabilities.platform}</p></CardContent></Card>}

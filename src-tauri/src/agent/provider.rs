@@ -256,7 +256,7 @@ impl TurnSession {
         if !step.capabilities().tools && !step.tools().is_empty() {
             return Err(AgentError::new(
                 "provider_tools_unsupported",
-                "O modelo selecionado não aceita as ferramentas obrigatórias do Jarvis. Escolha um modelo com suporte a ferramentas.",
+                "O modelo selecionado não aceita as ferramentas obrigatórias do Mutira. Escolha um modelo com suporte a ferramentas.",
             ));
         }
         let input = provider_input(step.input().to_vec());
@@ -1847,6 +1847,7 @@ pub(super) fn tool_calls(output: &[Value]) -> Result<Vec<ToolCall>, AgentError> 
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
     pub(super) fn captured_image_step(
         options: &TurnOptions,
         capabilities: &Arc<ModelCapabilities>,

@@ -1522,7 +1522,7 @@ fn harness_evaluation_coordinated_recovery_pairs_uncertain_tools_without_replay(
             }],
             error: Some(AgentError::new(
                 "interrupted",
-                "O Jarvis foi encerrado durante esta execução.",
+                "O Mutira foi encerrado durante esta execução.",
             )),
         },
         wire: vec![

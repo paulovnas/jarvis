@@ -57,7 +57,7 @@ pub(crate) fn configure(
             .get(index + 1)
             .is_none_or(|value| value != "meta")
     }) {
-        return Err("O perfil do Jarvis exige o provedor de assinatura do Muse Code.".into());
+        return Err("O perfil do Mutira exige o provedor de assinatura do Muse Code.".into());
     }
     let base = crate::data_dir::root(home).join("muse");
     for path in [
@@ -244,7 +244,7 @@ pub(crate) fn validate_account(account: &Value) -> Result<(), String> {
     match account["state"].as_str() {
         Some("accountLogin") => Ok(()),
         Some("apiKey" | "envKey") => Err("O Muse Code precisa usar a assinatura; cobrança por chave de API não é permitida.".into()),
-        _ => Err("Conecte a assinatura do Muse Code no perfil privado do Jarvis em Configurações → Provedores.".into()),
+        _ => Err("Conecte a assinatura do Muse Code no perfil privado do Mutira em Configurações → Provedores.".into()),
     }
 }
 
@@ -349,7 +349,7 @@ fn ephemeral_config(
     toolset: &[String],
 ) -> Result<MuseSpawnConfig, String> {
     let executable = super::executable()
-        .ok_or("Instale o CLI oficial do Muse Code e conecte a assinatura no Jarvis.")?;
+        .ok_or("Instale o CLI oficial do Muse Code e conecte a assinatura no Mutira.")?;
     let mut config = MuseSpawnConfig::new(executable, root.into());
     configure(&mut config, home, toolset)?;
     config.args.push("--no-session-log".into());

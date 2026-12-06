@@ -80,7 +80,7 @@ export function useSelfDevelopment(projectId: string) {
       setResult({ ...empty(projectId), status, loading: status.eligible && status.enabled });
       await loadData(status, request);
     }).catch(() => {
-      if (generation.current === request) setResult({ ...empty(projectId), loading: false, error: "Não foi possível confirmar o ambiente de desenvolvimento do Jarvis." });
+      if (generation.current === request) setResult({ ...empty(projectId), loading: false, error: "Não foi possível confirmar o ambiente de desenvolvimento do Mutira." });
     });
   }, [loadData, projectId]);
 

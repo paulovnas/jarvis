@@ -20,7 +20,7 @@ let heartbeat: ReturnType<typeof setInterval> | undefined;
 let handshakeTimer: ReturnType<typeof setTimeout> | undefined;
 let attempt = 0;
 let lastMessage = 0;
-let status: Status = { state: "disconnected", message: "Cole o código de conexão fornecido pelo Jarvis." };
+let status: Status = { state: "disconnected", message: "Cole o código de conexão fornecido pelo Mutira." };
 const seen = new Set<string>();
 const pending = new Map<string, { cancelled: boolean }>();
 
@@ -52,7 +52,7 @@ function disconnect() {
 
 function connect() {
   if (!pairing || socket && socket.readyState < WebSocket.CLOSING) return;
-  setStatus({ state: "connecting", message: "Conectando ao Jarvis…" });
+  setStatus({ state: "connecting", message: "Conectando ao Mutira…" });
   const config = pairing;
   const connection = new WebSocket(config.endpoint);
   socket = connection;
@@ -72,7 +72,7 @@ function connect() {
       ready = true;
       attempt = 0;
       clearTimeout(handshakeTimer);
-      setStatus({ state: "connected", message: "Conectado. As abas só serão controladas quando solicitadas no Jarvis." });
+      setStatus({ state: "connected", message: "Conectado. As abas só serão controladas quando solicitadas no Mutira." });
       heartbeat = setInterval(() => {
         if (Date.now() - lastMessage > 65000) connection.close();
         else send({ type: "ping" }, connection);
@@ -111,7 +111,7 @@ function connect() {
     if (connection !== socket) return;
     socket = undefined;
     clearTimeout(handshakeTimer); clearInterval(heartbeat);
-    setStatus({ state: "error", message: ready ? "A conexão foi interrompida. Tentando reconectar, sem repetir ações." : "Abra o Jarvis e confira o código de conexão. Tentando novamente…" });
+    setStatus({ state: "error", message: ready ? "A conexão foi interrompida. Tentando reconectar, sem repetir ações." : "Abra o Mutira e confira o código de conexão. Tentando novamente…" });
     scheduleReconnect();
   };
 }
@@ -156,7 +156,7 @@ api.runtime.onMessage.addListener((raw: unknown, sender, respond: (value: unknow
     if (!controller) throw new Error("Recarregue a extensão antes de conectar.");
     if (message.type === "connect") {
       const config = pairingSchema.safeParse(message.pairing);
-      if (!config.success) throw new Error("Código inválido. Copie o código completo nas configurações do Jarvis.");
+      if (!config.success) throw new Error("Código inválido. Copie o código completo nas configurações do Mutira.");
       disconnect();
       await controller.releaseAll();
       pairing = config.data;

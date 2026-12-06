@@ -365,7 +365,7 @@ impl Context {
                 json!(["overview", "hooks", "plugins"])
             };
             catalog["parameters"]["properties"]["view"]["enum"] = overview;
-            catalog["description"] = json!("Inspect the Jarvis configuration and exact native revisions needed by the advertised MCP, hook, plugin and project tools.");
+            catalog["description"] = json!("Inspect the Mutira configuration and exact native revisions needed by the advertised MCP, hook, plugin and project tools.");
         }
     }
 

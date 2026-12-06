@@ -94,7 +94,9 @@ export function PendingForms({ bundle, projectPath, busy, onAction, questionDraf
   const drafts = questionDrafts ?? localDrafts;
   const formDrafts = providedFormDrafts ?? localFormDrafts;
   const chat = bundle.chat;
-  const owners = [{ id: "main", title: "Jarvis", activeTurnId: chat.activeTurnId, pendingQuestion: chat.pendingQuestion, pendingApproval: chat.pendingApproval, pendingAuthoring: chat.pendingAuthoring }, ...(bundle.workflow?.agents.filter(agent => agent.id !== "main") ?? [])];
+  const mainAgent = bundle.workflow?.agents.find(agent => agent.id === "main");
+  const activeTurn = chat.turns.find(turn => turn.id === chat.activeTurnId);
+  const owners = [{ id: "main", title: mainAgent?.identity?.name ?? activeTurn?.botSpeaker?.name ?? mainAgent?.title ?? "Agente", activeTurnId: chat.activeTurnId, pendingQuestion: chat.pendingQuestion, pendingApproval: chat.pendingApproval, pendingAuthoring: chat.pendingAuthoring }, ...(bundle.workflow?.agents.filter(agent => agent.id !== "main") ?? [])];
   const validation = bundle.workflow?.validation;
   return <FieldSet disabled={busy} className={cn("remote-pending flex min-w-0 flex-col gap-3", focused && "remote-pending-focused")}>
     {owners.filter(owner => owner.pendingQuestion || owner.pendingApproval || owner.pendingAuthoring).map(owner => <section key={owner.id} className="remote-decision-owner flex min-w-0 flex-col gap-2">

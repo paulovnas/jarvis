@@ -231,7 +231,7 @@ async fn hook_mcp_core_call_preserves_structured_content_and_redacts_before_boun
         .await
         .unwrap();
     assert_eq!(long.matches("fixture-task").count(), 1);
-    assert!(long.ends_with("[Resultado abreviado pelo Jarvis]"));
+    assert!(long.ends_with("[Resultado abreviado pelo Mutira]"));
     assert!(long.chars().count() <= 48_050);
     client.close().await;
 }

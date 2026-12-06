@@ -51,9 +51,9 @@ export function RemoteChatSelectors({ catalog, modelGroups, flow, choice, modelP
   const mutationLock = useRef(false);
   const unavailable = disabled || saving;
   const groups: { label: string; options: FlowOption[] }[] = [
-    { label: "Fluxos Jarvis", options: [...BUILTIN_FLOWS] },
+    { label: "Fluxos do Mutira", options: [...BUILTIN_FLOWS] },
     { label: "Fluxos personalizados", options: catalog.flows.map<FlowOption>(item => ({ value: `custom:${item.id}`, title: item.name, description: item.description, icon: workflowAppearance(item.appearance, flowAppearance).Icon })) },
-    { label: "Agentes Jarvis", options: catalog.builtinAgents.filter(item => item.usage === "mixed").map<FlowOption>(item => ({ value: `agent:${item.id}`, title: item.name, description: item.description, icon: workflowAppearance(item.appearance, agentAppearance).Icon })) },
+    { label: "Agentes do Mutira", options: catalog.builtinAgents.filter(item => item.usage === "mixed").map<FlowOption>(item => ({ value: `agent:${item.id}`, title: item.name, description: item.description, icon: workflowAppearance(item.appearance, agentAppearance).Icon })) },
     { label: "Agentes personalizados", options: catalog.agents.filter(item => item.usage !== "flow_only").map<FlowOption>(item => ({ value: `agent:${item.id}`, title: item.name, description: item.description, icon: workflowAppearance(item.appearance, agentAppearance).Icon })) },
   ];
   const currentFlow = groups.flatMap(group => group.options).find(item => item.value === flow);
@@ -144,7 +144,7 @@ export function RemoteChatSelectors({ catalog, modelGroups, flow, choice, modelP
             {levels.length > 0 && <FieldGroup className="px-4 pt-4"><Field><FieldLabel>Raciocínio</FieldLabel><ToggleGroup aria-label="Nível de raciocínio" value={activeChoice?.reasoning ? [activeChoice.reasoning] : []} disabled={unavailable} onValueChange={values => { if (values[0]) setReasoning(values[0]); }} className="flex flex-wrap justify-start">
               {levels.map(level => <ToggleGroupItem key={level} value={level} className="min-h-11 cursor-pointer px-3">{reasoningLabel(level)}</ToggleGroupItem>)}
             </ToggleGroup></Field></FieldGroup>}
-            {!modelGroups.some(group => group.models.length) && <div className="px-4"><Alert><AlertDescription>Nenhum modelo conectado. Revise os provedores no Jarvis.</AlertDescription></Alert></div>}
+            {!modelGroups.some(group => group.models.length) && <div className="px-4"><Alert><AlertDescription>Nenhum modelo conectado. Revise os provedores no Mutira.</AlertDescription></Alert></div>}
           </div>
           <SheetFooter className="shrink-0 border-t border-border">
             <Button type="button" disabled={unavailable || !validDraft} className="min-h-11 cursor-pointer" onClick={() => { if (draft) void apply(() => onModelChange(draft)); }}>{saving ? "Salvando…" : "Aplicar modelo"}</Button>

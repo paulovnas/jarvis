@@ -526,7 +526,7 @@ fn context7_release(releases: Vec<Release>) -> Result<Release, CoreError> {
 pub(super) async fn component_release(id: ComponentId) -> Result<Release, CoreError> {
     if id == ComponentId::Impeccable {
         return Err(error(
-            "Este componente pertence a uma versão anterior do Jarvis.",
+            "Este componente pertence a uma versão anterior do Mutira.",
         ));
     }
     if id == ComponentId::Graft {
@@ -1171,7 +1171,7 @@ pub(super) async fn install(
         }
         ComponentId::OpenDesign | ComponentId::Impeccable => {
             return Err(error(
-                "Este componente pertence a uma versão anterior do Jarvis.",
+                "Este componente pertence a uma versão anterior do Mutira.",
             ));
         }
         ComponentId::ContextMode => {

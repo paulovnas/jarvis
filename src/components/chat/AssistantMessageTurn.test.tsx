@@ -78,6 +78,19 @@ describe("ações da resposta final", () => {
     });
   });
 
+  it("suggests a Mutira filename when none was specified", async () => {
+    vi.mocked(invoke).mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<AssistantMessageTurn message={{ ...message, exportFileName: undefined }} />);
+
+    await user.click(screen.getByRole("button", { name: "Salvar resposta em Markdown" }));
+
+    expect(invoke).toHaveBeenCalledWith("save_markdown_document", {
+      content: message.content,
+      suggestedFileName: "Resposta-Mutira.md",
+    });
+  });
+
   it("keeps export actions hidden until the response is final", () => {
     render(<AssistantMessageTurn message={{ ...message, streaming: true }} />);
 

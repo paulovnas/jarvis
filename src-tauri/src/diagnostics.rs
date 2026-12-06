@@ -769,7 +769,7 @@ fn copyable_summary(
     records: &[Record],
 ) -> String {
     let mut lines = vec![
-        "Diagnóstico do Jarvis".to_owned(),
+        "Diagnóstico do Mutira".to_owned(),
         format!("Versão: {}", state.inner.app_version),
         format!(
             "Sistema: {} {}",
@@ -960,7 +960,7 @@ pub async fn check_database_integrity(
     let home = app
         .path()
         .home_dir()
-        .map_err(|_| error("Não foi possível localizar o banco de dados do Jarvis."))?;
+        .map_err(|_| error("Não foi possível localizar o banco de dados do Mutira."))?;
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         state.check_database_integrity(&home).map_err(|cause| {

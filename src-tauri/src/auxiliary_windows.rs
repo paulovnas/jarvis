@@ -296,10 +296,10 @@ pub(crate) async fn open_auxiliary_window(
     app.run_on_main_thread(move || {
         let _ = sender.send(create_or_focus(&handle, kind, section.as_deref()));
     })
-    .map_err(|_| "Não foi possível abrir a janela do Jarvis.".to_owned())?;
+    .map_err(|_| "Não foi possível abrir a janela do Mutira.".to_owned())?;
     receiver
         .await
-        .map_err(|_| "Não foi possível abrir a janela do Jarvis.".to_owned())?
+        .map_err(|_| "Não foi possível abrir a janela do Mutira.".to_owned())?
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]

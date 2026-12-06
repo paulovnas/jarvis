@@ -2187,9 +2187,9 @@ impl OpenAiCodexState {
             let result = update(&transaction)?;
             finish_disconnect(transaction, self.manager.secret_store.as_ref(), alias).map_err(|cause| match cause {
                 ProviderAccountError::SecretStore(_) => ProviderError::new("provider_credential_removal", if cfg!(target_os = "macos") {
-                    "Não foi possível remover a credencial do Acesso às Chaves do macOS. Verifique o acesso do Jarvis e tente novamente. O provedor e seus vínculos foram mantidos."
+                    "Não foi possível remover a credencial do Acesso às Chaves do macOS. Verifique o acesso do Mutira e tente novamente. O provedor e seus vínculos foram mantidos."
                 } else {
-                    "Não foi possível remover a credencial do armazenamento seguro. Verifique o acesso do Jarvis e tente novamente. O provedor e seus vínculos foram mantidos."
+                    "Não foi possível remover a credencial do armazenamento seguro. Verifique o acesso do Mutira e tente novamente. O provedor e seus vínculos foram mantidos."
                 }),
                 _ => ProviderError::from_account_error(cause),
             })?;
@@ -2722,7 +2722,7 @@ pub(crate) fn render_callback_html(status: &str, body: &str) -> String {
                 ),
                 "Autenticação recebida",
                 "Conexão autorizada",
-                "Volte ao Jarvis para concluir a conexão da conta.",
+                "Volte ao Mutira para concluir a conexão da conta.",
                 "Você pode fechar esta aba com segurança e voltar ao aplicativo.",
             )
         } else {
@@ -2737,7 +2737,7 @@ pub(crate) fn render_callback_html(status: &str, body: &str) -> String {
                 "Falha na requisição",
                 "Não foi possível autenticar",
                 body,
-                "Retorne ao Jarvis para tentar iniciar uma nova conexão.",
+                "Retorne ao Mutira para tentar iniciar uma nova conexão.",
             )
         };
 
@@ -2748,7 +2748,7 @@ pub(crate) fn render_callback_html(status: &str, body: &str) -> String {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Jarvis — Autenticação</title>
+  <title>Mutira — Autenticação</title>
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
     body {{
@@ -2845,7 +2845,7 @@ pub(crate) fn render_callback_html(status: &str, body: &str) -> String {
   <div class="card">
     <div class="accent-bar"></div>
     <div class="logo-container">
-      <img src="{logo}" alt="Jarvis" width="52" height="52" style="display:block;border-radius:14px;" />
+      <img src="{logo}" alt="Mutira" width="52" height="52" style="display:block;border-radius:14px;" />
     </div>
     <div class="status-badge {badge_class}">
       {badge_icon}
@@ -3032,7 +3032,7 @@ fn request_oauth_token(
         {
             return Err(ProviderError::new(
                 "provider_reauthentication_required",
-                "A sessão desta conta expirou ou foi revogada. Reconecte a conta nas configurações do Jarvis para continuar.",
+                "A sessão desta conta expirou ou foi revogada. Reconecte a conta nas configurações do Mutira para continuar.",
             ));
         }
         return Err(ProviderError::new(
@@ -4644,7 +4644,7 @@ pub(crate) mod oauth_tests {
         let rejected = request(&start, "/auth/callback?state=wrong&code=authorization-code");
         assert!(rejected.starts_with("HTTP/1.1 400 Bad Request"));
         assert!(rejected.contains("Não foi possível autenticar"));
-        assert!(rejected.contains("Retorne ao Jarvis para tentar iniciar uma nova conexão."));
+        assert!(rejected.contains("Retorne ao Mutira para tentar iniciar uma nova conexão."));
         assert!(!rejected.contains("<button"));
         assert!(!rejected.contains("<script"));
         assert!(!rejected.contains("authorization-code"));
@@ -4852,7 +4852,7 @@ pub(crate) mod oauth_tests {
             &format!("/auth/callback?state={state}&code=AUTHORIZATION_CODE"),
         );
         assert!(callback_response.starts_with("HTTP/1.1 200 OK"));
-        assert!(callback_response.contains("Jarvis — Autenticação"));
+        assert!(callback_response.contains("Mutira — Autenticação"));
         assert!(callback_response.contains("Autenticação recebida"));
         assert!(callback_response.contains("Você pode fechar esta aba"));
         assert!(!callback_response.contains("<button"));

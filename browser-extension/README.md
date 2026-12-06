@@ -1,18 +1,18 @@
-# Jarvis browser extension
+# Mutira browser extension
 
-Manifest V3 extensions for Chrome, Edge, Brave and compatible Chromium browsers (125+), and Firefox (140+). Both connect to Jarvis over an authenticated loopback WebSocket. Chromium uses its debugger API; Firefox uses WebExtensions scripting, tabs and webRequest APIs. No remote debugging port or separate Node service is required.
+Manifest V3 extensions for Chrome, Edge, Brave and compatible Chromium browsers (125+), and Firefox (140+). Both connect to Mutira over an authenticated loopback WebSocket. Chromium uses its debugger API; Firefox uses WebExtensions scripting, tabs and webRequest APIs. No remote debugging port or separate Node service is required.
 
 ## Build and install externally
 
 1. Run `bun install` and `bun run build:extension` from the repository root. Run the extension build before invoking Cargo directly on a clean checkout; Tauri includes these files as resources. `bun run dev`, `bun run build`, and the release workflow already build them.
-2. In Jarvis, select **Configurações → Navegador → Extensão do navegador**, choose your browser, and prepare the extension. Jarvis copies that browser's packaged assets to a separate application data directory and supplies the connection code.
-3. For Chromium, open `chrome://extensions` (or the equivalent page), enable developer mode, select **Carregar sem compactação**, and choose the directory supplied by Jarvis. For Firefox, open `about:debugging#/runtime/this-firefox`, select **Carregar extensão temporária**, and choose that directory's `manifest.json`. Grant site access if requested. Development output is `browser-extension/dist` for Chromium and `browser-extension/dist-firefox` for Firefox.
-4. Open the extension's options from its toolbar action, paste the connection code, and connect. Keep that code private; it grants access to this local Jarvis connection.
-5. After updating Jarvis or rebuilding the extension, prepare the packaged files again and reload the extension on the browser's extensions page. External installations cannot silently replace a running extension.
+2. In Mutira, select **Configurações → Navegador → Extensão do navegador**, choose your browser, and prepare the extension. Mutira copies that browser's packaged assets to a separate application data directory and supplies the connection code.
+3. For Chromium, open `chrome://extensions` (or the equivalent page), enable developer mode, select **Carregar sem compactação**, and choose the directory supplied by Mutira. For Firefox, open `about:debugging#/runtime/this-firefox`, select **Carregar extensão temporária**, and choose that directory's `manifest.json`. Grant site access if requested. Development output is `browser-extension/dist` for Chromium and `browser-extension/dist-firefox` for Firefox.
+4. Open the extension's options from its toolbar action, paste the connection code, and connect. Keep that code private; it grants access to this local Mutira connection.
+5. After updating Mutira or rebuilding the extension, prepare the packaged files again and reload the extension on the browser's extensions page. External installations cannot silently replace a running extension.
 
-Firefox temporary installations disappear when the browser restarts. Permanent external installation in standard Firefox requires Mozilla signing, including for self-distribution without a public store listing. The current build is unsigned; do not treat its directory or an unsigned XPI as a permanent installer. When changing a paired browser/profile, revoke the old connection in Jarvis and generate a new pairing code.
+Firefox temporary installations disappear when the browser restarts. Permanent external installation in standard Firefox requires Mozilla signing, including for self-distribution without a public store listing. The current build is unsigned; do not treat its directory or an unsigned XPI as a permanent installer. When changing a paired browser/profile, revoke the old connection in Mutira and generate a new pairing code.
 
-The Firefox manifest declares `browsingActivity`, `websiteContent`, and `websiteActivity` under required data collection permissions. Mozilla's [data taxonomy](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/) includes data handled outside the extension or local browser, even when the immediate destination is the paired local Jarvis application. Firefox's installation prompt provides consent for these categories; the extension options explain that available tab URLs and connected page content, interactions, and diagnostics reach Jarvis and may be processed by its configured AI providers. The extension does not contact an AI provider directly or add telemetry.
+The Firefox manifest declares `browsingActivity`, `websiteContent`, and `websiteActivity` under required data collection permissions. Mozilla's [data taxonomy](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/) includes data handled outside the extension or local browser, even when the immediate destination is the paired local Mutira application. Firefox's installation prompt provides consent for these categories; the extension options explain that available tab URLs and connected page content, interactions, and diagnostics reach Mutira and may be processed by its configured AI providers. The extension does not contact an AI provider directly or add telemetry.
 
 ## Behavior and limits
 
@@ -29,7 +29,7 @@ The Firefox manifest declares `browsingActivity`, `websiteContent`, and `website
 
 - Protected browser/store pages are unavailable. Generic CDP is confined to page domains and excludes browser management, persistent scripts, file upload, global cookie operations and download-policy changes. Text fill supports editable fields and native selects, not file inputs.
 - Each conversation can own up to 12 tabs. Explicitly closing a connected tab closes it; deleting a conversation only releases ownership.
-- Pairing credentials stay in trusted extension storage and Jarvis's private pairing file, outside preference backups. The setup screen never exposes credentials to page JavaScript.
+- Pairing credentials stay in trusted extension storage and Mutira's private pairing file, outside preference backups. The setup screen never exposes credentials to page JavaScript.
 
 ## Reference decisions
 
@@ -44,6 +44,6 @@ The Firefox manifest declares `browsingActivity`, `websiteContent`, and `website
 
 API and distribution references: [background pages](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/background), [response filters](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/filterResponseData), [captureTab](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureTab), [signing and self-distribution](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/).
 
-The reliability contracts follow Playwright's actionability, semantic locators, frame coordinate translation and hit-target interception patterns. The implementation is independent; no Playwright runtime, MCP server or additional browser installation is required. Jarvis retains conversation ownership, authenticated loopback transport and its existing native browser tools. Automated fixtures exercise replacement, ambiguity, overlays, focus, child sessions and cancellation; this does not provide the complete Playwright test runner, browser isolation, videos or cross-browser testing.
+The reliability contracts follow Playwright's actionability, semantic locators, frame coordinate translation and hit-target interception patterns. The implementation is independent; no Playwright runtime, MCP server or additional browser installation is required. Mutira retains conversation ownership, authenticated loopback transport and its existing native browser tools. Automated fixtures exercise replacement, ambiguity, overlays, focus, child sessions and cancellation; this does not provide the complete Playwright test runner, browser isolation, videos or cross-browser testing.
 
 Focused validation: `bunx vitest run browser-extension/browser.test.ts browser-extension/page.test.ts browser-extension/frames.test.ts`, `bunx tsc -p tsconfig.extension.json`, and `bun run build:extension`. The complete application gates also include extension lint, tests, types and packaging.

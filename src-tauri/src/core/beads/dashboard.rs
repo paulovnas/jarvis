@@ -134,7 +134,7 @@ fn cancellation_args(
     args.push(epic.id.clone());
     args.extend([
         "--force".into(),
-        "--reason=Encerrado manualmente pelo usuário no Jarvis.".into(),
+        "--reason=Encerrado manualmente pelo usuário no Mutira.".into(),
     ]);
     Ok(args)
 }
@@ -337,7 +337,7 @@ mod tests {
                 "nested",
                 "epic",
                 "--force",
-                "--reason=Encerrado manualmente pelo usuário no Jarvis."
+                "--reason=Encerrado manualmente pelo usuário no Mutira."
             ]
         );
         assert!(cancellation_args(&issues, "other-chat", "epic").is_err());

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 const STEER_AFTER: usize = 5;
 const READ_CACHE_CAPACITY: usize = 64;
-pub(super) const READ_REUSE_MESSAGE: &str = "Resultado reutilizado pelo Jarvis: este intervalo já está coberto por uma leitura anterior e o arquivo continua byte a byte igual. Use o conteúdo já presente no histórico; uma nova cópia foi omitida para reduzir contexto.";
+pub(super) const READ_REUSE_MESSAGE: &str = "Resultado reutilizado pelo Mutira: este intervalo já está coberto por uma leitura anterior e o arquivo continua byte a byte igual. Use o conteúdo já presente no histórico; uma nova cópia foi omitida para reduzir contexto.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ReadEntry {

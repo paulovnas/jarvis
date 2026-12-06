@@ -16,6 +16,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Toaster } from "@/components/ui/sonner";
+import { MutiraLogo } from "@/components/MutiraLogo";
 import { CardsSkeleton, DocumentSkeleton } from "@/components/layout/LoadingSkeletons";
 import type { AgentTurn, DirectTask } from "@/core/chat";
 import type { LibrarySelection } from "@/core/library";
@@ -33,7 +34,6 @@ import { chatAgentModelKey } from "@/core/chat-models";
 import { flowSelection, type FlowSelection } from "@/core/workflow-catalog";
 import type { ModelChoice } from "@/core/provider-references";
 import type { RemoteChoices } from "./client";
-import logoIcon from "../../public/v2/svg/inset-mark.svg?inline";
 
 const emptySelection: LibrarySelection = { workspaceId: null, projectId: null, conversationId: null };
 const attentionLabels: Record<RemoteRuntime["attention"][number]["kind"], string> = { question: "Pergunta", approval: "Permissão", publication: "Git e GitHub", authoring: "Configuração", validation: "Validação" };
@@ -116,7 +116,7 @@ function MobileInspector({ bundle, status, client }: { bundle: RemoteChat; statu
             return <li key={task.id} className="remote-task" data-status={task.status}><Icon aria-hidden="true" /><div><p>{task.title}</p><span>{taskLabels[task.status]}</span></div></li>;
           })}</ul></> : <p className="text-sm text-muted-foreground">Nenhuma tarefa registrada.</p>}
         </section></>}
-        <Separator /><section className="flex flex-col gap-2"><p className="micro-label">Agentes</p>{bundle.workflow?.agents.length ? bundle.workflow.agents.map(agent => <Card key={agent.id} size="sm" className="remote-agent-card" data-status={agent.status}><CardHeader><CardTitle className="break-words">{agent.identity?.name ?? agent.title}</CardTitle><CardDescription>{ROLE_LABELS[agent.role]} · <span className="remote-agent-status">{STATUS_LABELS[agent.status]}</span></CardDescription></CardHeader>{agent.currentThought && <CardContent><p className="whitespace-pre-wrap break-words text-sm">{agent.currentThought}</p></CardContent>}</Card>) : <p className="text-sm text-muted-foreground">Jarvis · {bundle.chat.activeTurnId ? "Executando" : "Aguardando"}</p>}</section>
+        <Separator /><section className="flex flex-col gap-2"><p className="micro-label">Agentes</p>{bundle.workflow?.agents.length ? bundle.workflow.agents.map(agent => <Card key={agent.id} size="sm" className="remote-agent-card" data-status={agent.status}><CardHeader><CardTitle className="break-words">{agent.identity?.name ?? agent.title}</CardTitle><CardDescription>{ROLE_LABELS[agent.role]} · <span className="remote-agent-status">{STATUS_LABELS[agent.status]}</span></CardDescription></CardHeader>{agent.currentThought && <CardContent><p className="whitespace-pre-wrap break-words text-sm">{agent.currentThought}</p></CardContent>}</Card>) : <p className="text-sm text-muted-foreground">Agente · {bundle.chat.activeTurnId ? "Executando" : "Aguardando"}</p>}</section>
         <p className="break-all font-mono text-xs text-muted-foreground">{bundle.options?.model ?? active?.options.model ?? "Configuração do desktop"}</p>
       </div><SheetFooter><SheetClose render={<Button variant="outline" className="cursor-pointer" />}>Fechar Inspector</SheetClose></SheetFooter>
     </SheetContent>
@@ -380,7 +380,7 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
     return conversation && <Button key={runtime.conversationId} variant="outline" className="remote-pending-row h-auto w-full cursor-pointer justify-start whitespace-normal text-left" onClick={() => selectConversation(runtime.conversationId)}><CircleAlert data-icon="inline-start" /><span className="min-w-0 flex-1"><span className="block break-words">{conversation.title}</span><span className="block text-xs text-muted-foreground">{project?.name} · {Array.from(new Set(runtime.attention.map(item => attentionLabels[item.kind]))).join(", ")}</span></span><ChevronRight data-icon="inline-end" /></Button>;
   });
 
-  if (auth !== "ready") return <main className="remote-shell flex items-center justify-center p-4"><Card className="w-full max-w-sm"><CardHeader><Smartphone className="size-6 text-primary" /><CardTitle>Jarvis no celular</CardTitle><CardDescription>{auth === "pair" ? "Autorize este celular para acompanhar e responder às suas conversas." : auth === "checking" ? "Verificando acesso…" : auth === "unavailable" ? "Reconectando ao computador…" : "Pareie novamente pelo Jarvis no computador."}</CardDescription></CardHeader><CardContent className="flex flex-col gap-4">
+  if (auth !== "ready") return <main className="remote-shell flex items-center justify-center p-4"><Card className="w-full max-w-sm"><CardHeader><Smartphone className="size-6 text-primary" /><CardTitle>Mutira no celular</CardTitle><CardDescription>{auth === "pair" ? "Autorize este celular para acompanhar e responder às suas conversas." : auth === "checking" ? "Verificando acesso…" : auth === "unavailable" ? "Reconectando ao computador…" : "Pareie novamente pelo Mutira no computador."}</CardDescription></CardHeader><CardContent className="flex flex-col gap-4">
     {auth === "checking" ? <CardsSkeleton label="Verificando acesso" /> : auth === "pair" && <form id="pair-form" onSubmit={event => { event.preventDefault(); void pair(); }}><FieldGroup><Field><FieldLabel htmlFor="device-name">Nome do celular</FieldLabel><Input id="device-name" autoComplete="off" maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></Field></FieldGroup></form>}
     {error && <Alert variant="destructive"><AlertTitle>{auth === "pair" ? "Pareamento indisponível" : "Acesso indisponível"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
   </CardContent><CardFooter>{auth === "pair" ? <Button form="pair-form" type="submit" className="w-full cursor-pointer" disabled={busy || !name.trim()}>{busy ? "Conectando…" : "Conectar celular"}</Button> : (auth === "expired" || auth === "unavailable") && <Button variant="outline" className="w-full cursor-pointer" disabled={busy} onClick={() => { void reconnect(); }}><RefreshCw data-icon="inline-start" />Tentar reconectar</Button>}</CardFooter></Card><Toaster position="top-center" /></main>;
@@ -389,8 +389,8 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
   const turns = selectedBundle ? Array.from(new Map([...(history?.turns ?? []), ...selectedBundle.chat.turns].map(turn => [turn.id, turn])).values()).sort((a, b) => a.createdAt - b.createdAt) : [];
   return <main className="remote-shell flex flex-col">
     <header className="remote-header flex shrink-0 items-center gap-2 border-b border-border bg-sidebar px-3 py-2">
-      {(selection.projectId || selection.conversationId) ? <Button variant="ghost" size="icon" className="cursor-pointer" aria-label="Voltar" onClick={back}><ArrowLeft /></Button> : <span className="remote-brand"><img src={logoIcon} alt="Jarvis" /></span>}
-      <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{selectedConversation?.title ?? selectedProject?.name ?? "Jarvis"}</p><p className="truncate text-xs text-muted-foreground">{selectedConversation ? selectedProject?.name : session?.name}</p></div>
+      {(selection.projectId || selection.conversationId) ? <Button variant="ghost" size="icon" className="cursor-pointer" aria-label="Voltar" onClick={back}><ArrowLeft /></Button> : <span className="remote-brand"><MutiraLogo variant="icon" className="size-[30px]" /></span>}
+      <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{selectedConversation?.title ?? selectedProject?.name ?? "Mutira"}</p><p className="truncate text-xs text-muted-foreground">{selectedConversation ? selectedProject?.name : session?.name}</p></div>
       <Badge variant="outline" className="remote-connection" data-connected={connection === "connected"} aria-label={connection === "connected" ? "Conectado" : connection === "offline" ? "Sem rede" : "Reconectando"}>{connection === "connected" ? <Wifi aria-hidden="true" /> : <WifiOff aria-hidden="true" />}</Badge>
       <RemoteUsage load={loadUsage} />
       <Button variant="ghost" size="icon" className="cursor-pointer" aria-label="Desconectar celular" disabled={busy} onClick={() => { void logout(); }}><LogOut /></Button>
@@ -414,7 +414,7 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
           }}>Carregar mensagens anteriores</Button>}
           {turns.length === 0 && <Empty><EmptyHeader><EmptyTitle>Esta conversa está pronta</EmptyTitle><EmptyDescription>Envie sua primeira mensagem.</EmptyDescription></EmptyHeader></Empty>}
           {turns.map(turn => <article key={turn.id} className="flex min-w-0 flex-col gap-3"><UserMessage content={turn.user} />
-            <section className="flex min-w-0 flex-col gap-3 px-1" aria-label="Resposta do Jarvis"><AuxiliaryMessages turn={turn} boundary={0} />{turn.steps.map((step, index) => <Fragment key={index}><div className="min-w-0 flex flex-col gap-2">
+            <section className="flex min-w-0 flex-col gap-3 px-1" aria-label={turn.botSpeaker?.name ? `Resposta de ${turn.botSpeaker.name}` : "Resposta do agente"}><AuxiliaryMessages turn={turn} boundary={0} />{turn.steps.map((step, index) => <Fragment key={index}><div className="min-w-0 flex flex-col gap-2">
               {step.summary && <Collapsible className="remote-reasoning"><CollapsibleTrigger render={<Button variant="ghost" className="cursor-pointer justify-start whitespace-normal" />}><Activity data-icon="inline-start" />Raciocínio<ChevronDown data-icon="inline-end" /></CollapsibleTrigger><CollapsibleContent><p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{step.summary}</p></CollapsibleContent></Collapsible>}
               {step.text && <MessageMarkdown content={step.text} />}{step.tools.filter(tool => tool.status === "running" || tool.status === "error").map(tool => <StatusBadge key={tool.id} status={tool.status === "error" ? "failed" : "running"}>{tool.name} · {tool.status === "error" ? "Erro" : "Executando"}</StatusBadge>)}
             </div><AuxiliaryMessages turn={turn} boundary={index + 1} /></Fragment>)}{turn.error && <Alert variant="destructive"><AlertTitle>A execução falhou</AlertTitle><AlertDescription className="whitespace-pre-wrap break-words">{turn.error.message}</AlertDescription></Alert>}</section>
@@ -435,7 +435,7 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
       {!library ? <CardsSkeleton label="Carregando biblioteca" /> : <>
         <div className="remote-library-heading"><p className="micro-label">{selection.projectId ? "Conversas" : "Projetos"}</p><h1>{selection.projectId ? "Acompanhe as conversas" : "Seus projetos"}</h1>{scopeActivity && <ActivityCounts activity={scopeActivity} />}</div>
         {library.discoveringAttention && <p role="status" className="remote-discovery text-xs text-muted-foreground"><Activity aria-hidden="true" />Verificando pendências…</p>}
-        {library.attentionDiscoveryFailed && <Alert><AlertTitle>Pendências incompletas</AlertTitle><AlertDescription>Algumas conversas não puderam ser verificadas. O Jarvis tentará novamente.</AlertDescription></Alert>}
+        {library.attentionDiscoveryFailed && <Alert><AlertTitle>Pendências incompletas</AlertTitle><AlertDescription>Algumas conversas não puderam ser verificadas. O Mutira tentará novamente.</AlertDescription></Alert>}
         {needsYou.length > 0 && <Card size="sm" className="remote-attention-card"><CardHeader><CardTitle><CircleAlert aria-hidden="true" />Precisa de você <span className="font-mono">{needsYou.length}</span></CardTitle></CardHeader><CardContent className="flex flex-col gap-2">{pendingRows}</CardContent></Card>}
         <div className="remote-navigation-list" aria-label={selection.projectId ? "Conversas do projeto" : "Projetos disponíveis"}>
         {selection.projectId ? library.library.conversations.filter(item => item.projectId === selection.projectId).sort((a, b) => (b.lastActivityAt ?? b.createdAt) - (a.lastActivityAt ?? a.createdAt)).map(conversation => {
@@ -450,7 +450,7 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
 
         })}
         </div>
-        {(selection.projectId ? !library.library.conversations.some(item => item.projectId === selection.projectId) : !library.library.projects.length) && <Empty><EmptyHeader><EmptyTitle>Nenhum item por aqui</EmptyTitle><EmptyDescription>Adicione projetos e conversas no Jarvis do computador.</EmptyDescription></EmptyHeader></Empty>}
+        {(selection.projectId ? !library.library.conversations.some(item => item.projectId === selection.projectId) : !library.library.projects.length) && <Empty><EmptyHeader><EmptyTitle>Nenhum item por aqui</EmptyTitle><EmptyDescription>Adicione projetos e conversas no Mutira do computador.</EmptyDescription></EmptyHeader></Empty>}
       </>}
     </div>}
     <Toaster position="top-center" />

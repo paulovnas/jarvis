@@ -682,7 +682,7 @@ fn parse(event: Event, hook: &Hook, output: Output, outcome: &mut Outcome) {
         || specific.get("updatedInput").is_some()
         || (!blocking(event) && value["decision"] == "block")
     {
-        outcome.diagnostics.push(format!("{}: alteração de argumentos, aprovação automática e controle do turno não são suportados; a autorização do Jarvis foi preservada.", hook.name));
+        outcome.diagnostics.push(format!("{}: alteração de argumentos, aprovação automática e controle do turno não são suportados; a autorização do Mutira foi preservada.", hook.name));
     }
 }
 
@@ -753,7 +753,7 @@ fn parse_plugin_hooks(source: &crate::plugins::HookSource) -> Result<Vec<BoundHo
     for (event_name, groups) in events {
         let event: Event = serde_json::from_value(json!(event_name)).map_err(|_| HooksError {
             code: "plugin_hooks",
-            message: format!("O evento {event_name} ainda não está disponível no Jarvis."),
+            message: format!("O evento {event_name} ainda não está disponível no Mutira."),
         })?;
         if event == Event::BeforeAgent {
             continue;

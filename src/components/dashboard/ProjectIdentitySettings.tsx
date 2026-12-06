@@ -180,7 +180,7 @@ export function ProjectIdentitySettings({
                 </Button>
               </div>
               {groupMode ? <p className="text-xs text-muted-foreground">Pasta de trabalho compartilhada pelos bots do grupo.</p> : <p className="text-[11px] text-muted-foreground">
-                O Jarvis passa a trabalhar na nova pasta e mantém o histórico
+                O Mutira passa a trabalhar na nova pasta e mantém o histórico
                 das conversas deste projeto.
               </p>}
             </div>

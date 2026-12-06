@@ -1,13 +1,13 @@
 ---
 name: jarvis-plugins
-description: Manage Codex-compatible Jarvis plugins and marketplaces, or create a plugin package, using the supervised native tools.
+description: Manage Codex-compatible Mutira plugins and marketplaces, or create a plugin package, using the supervised native tools.
 ---
 
 Read `jarvis_catalog` with `view=plugins` (or `jarvito_catalog` in the global assistant) for the separate plugins revision, sources, installed components and requirements. Use `jarvis_propose_plugin` with that exact `pluginsRevision`. The native review approves the materialized package and its fingerprint once. Never write the plugin registry or other agents' configuration files through shell or filesystem tools.
 
 Choose the requested operation from the tool schema. Marketplaces accept a GitHub repository, Git URL or local folder; Git references and sparse paths apply only to Git sources. After adding or refreshing a marketplace, inspect the catalog again before installing a plugin by its exact ID. Local folders and archives can be imported; creating a package accepts the draft fields supported by the schema. Use real product requirements to decide which skills, MCPs, hooks and resources belong in the package.
 
-Preserve unrelated installations and the user's component choices. Explain material dependencies, local commands, external service requirements and conflicts with native Jarvis components before proposing activation. In particular, a second Context-mode, Beads, Ponytail or other native integration can duplicate behavior. Do not disable the native integration automatically or present a duplicate package as ready merely because its manifest parsed.
+Preserve unrelated installations and the user's component choices. Explain material dependencies, local commands, external service requirements and conflicts with native Mutira components before proposing activation. In particular, a second Context-mode, Beads, Ponytail or other native integration can duplicate behavior. Do not disable the native integration automatically or present a duplicate package as ready merely because its manifest parsed.
 
 Installation and trusting hooks are separate changes. Hook trust applies to the reviewed package and commands; updates can require fresh trust. An empty explicit hooks definition must remain empty. Portable and legacy manifests have different host capabilities; use the catalog's supported flags and warnings. Never promise unsupported components will run.
 

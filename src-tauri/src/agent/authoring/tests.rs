@@ -443,7 +443,7 @@ fn catalog_tools_expose_overview_and_typed_proposals() {
     assert!(!overview
         .to_string()
         .contains("Read the project and return evidence"));
-    assert!(INSTRUCTIONS.contains("Jarvis product capabilities"));
+    assert!(INSTRUCTIONS.contains("Mutira product capabilities"));
     assert!(INSTRUCTIONS.contains("Supervised mode presents native review"));
     assert!(INSTRUCTIONS.contains("Global YOLO applies valid proposals automatically"));
 

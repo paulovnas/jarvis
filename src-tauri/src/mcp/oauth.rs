@@ -351,13 +351,13 @@ async fn start(
     manager.set_credential_store(store.clone());
     let session = AuthorizationSession::new(
         manager,
-        AuthorizationRequest::new(&redirect).with_client_name("Jarvis"),
+        AuthorizationRequest::new(&redirect).with_client_name("Mutira"),
     )
     .await
     .map_err(|_| {
         coded_error(
             "mcp_oauth_registration",
-            "O servidor não permitiu registrar o Jarvis para autenticação.",
+            "O servidor não permitiu registrar o Mutira para autenticação.",
         )
     })?;
     let authorization_url = session.get_authorization_url().to_owned();
@@ -462,7 +462,7 @@ async fn callback(
         } else if parsed.is_some() {
             (
                 "200 OK",
-                "Autenticação recebida. Você pode voltar ao Jarvis.",
+                "Autenticação recebida. Você pode voltar ao Mutira.",
             )
         } else {
             ("400 Bad Request", "Retorno inválido.")
@@ -671,7 +671,7 @@ mod tests {
                 "text/html; charset=utf-8"
             );
             let html = response.text().await.unwrap();
-            assert!(html.contains("Jarvis — Autenticação"));
+            assert!(html.contains("Mutira — Autenticação"));
             assert!(html.contains("data:image/png;base64,"));
             assert!(html.contains(if denied {
                 "A autorização foi recusada."
@@ -679,7 +679,7 @@ mod tests {
                 "Autenticação recebida"
             }));
             assert!(html.contains(if denied {
-                "Retorne ao Jarvis"
+                "Retorne ao Mutira"
             } else {
                 "Você pode fechar esta aba"
             }));

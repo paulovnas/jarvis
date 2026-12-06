@@ -495,7 +495,7 @@ describe("Persistent live conversation", () => {
     expect(screen.getByText("Conteúdo 0")).toBeVisible();
     expect(screen.queryByText("Conteúdo 1")).not.toBeInTheDocument();
     await user.click(summary);
-    expect(within(screen.getByLabelText("Processamento do Jarvis")).getAllByRole("button")).toHaveLength(1);
+    expect(within(screen.getByLabelText("Atividades da execução")).getAllByRole("button")).toHaveLength(1);
     expect(screen.getByText("Este projeto organiza tarefas.")).toBeVisible();
   });
   it("sends selected options, streams revisioned results and cancels only the current turn", async () => {
@@ -553,7 +553,7 @@ describe("Persistent live conversation", () => {
     const running = { ...emptyChat(), activeTurnId: "turn1", turns: [{ ...savedTurn(), status: "running" as const }], pendingAuthoring: proposal };
     call.mockImplementation(async command => command === "answer_agent_authoring" ? { ...running, revision: 3, pendingAuthoring: null } : running);
     render(<TestChat />);
-    expect(await screen.findByRole("heading", { name: "Revisar alteração no Jarvis" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Revisar alteração no Mutira" })).toBeVisible();
     expect(screen.getByTestId("active-execution-status")).toHaveTextContent("Aguardando sua resposta");
     await user.click(screen.getByRole("button", { name: "Aprovar e salvar" }));
     expect(call).toHaveBeenCalledWith("answer_agent_authoring", { conversationId: "c1", decision: { turnId: "turn1", toolId: "author-1", approved: true, note: null } });
@@ -602,7 +602,7 @@ describe("Persistent live conversation", () => {
       turns: [{ ...turn, steps: [{ ...turn.steps[0], tools: [{ ...tool, status: "completed", output: JSON.stringify(response) }] }] }],
     } : running);
     render(<TestChat />);
-    const card = await screen.findByRole("region", { name: "Perguntas do Jarvis" });
+    const card = await screen.findByRole("region", { name: "Perguntas do Mutira" });
     expect(screen.getByTestId("active-execution-status")).toHaveTextContent("Aguardando sua resposta");
     const composer = await screen.findByRole("textbox", { name: "Mensagem" });
     await user.type(composer, "Meu rascunho");
@@ -611,7 +611,7 @@ describe("Persistent live conversation", () => {
     await user.click(within(card).getByRole("button", { name: "Escuro" }));
     await user.click(within(card).getByRole("button", { name: "Enviar respostas" }));
     expect(call).toHaveBeenCalledWith("answer_agent_question", { conversationId: "c1", turnId: "turn1", toolId: "ask1", response });
-    expect(screen.queryByRole("region", { name: "Perguntas do Jarvis" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Perguntas do Mutira" })).not.toBeInTheDocument();
     expect(screen.getByTestId("active-execution-status")).toHaveTextContent("Trabalhando…");
     expect(composer).toHaveTextContent("Meu rascunho");
     expect(composer).toHaveFocus();
@@ -625,7 +625,7 @@ describe("Persistent live conversation", () => {
     expect(screen.getByText("Qual tema prefere?")).toBeVisible();
     expect(screen.getByText("Escuro")).toBeVisible();
     await update({ ...running, revision: 2 });
-    expect(screen.queryByRole("region", { name: "Perguntas do Jarvis" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Perguntas do Mutira" })).not.toBeInTheDocument();
   });
   it("restores partial question answers after switching conversations and ignores late answer snapshots", async () => {
     const user = userEvent.setup();
@@ -641,7 +641,7 @@ describe("Persistent live conversation", () => {
     const next = populatedLibrary(); next.selection = { workspaceId: "w2", projectId: "p2", conversationId: "c2" };
     rerender(<TestChat library={next} />);
     await waitFor(() => expect(screen.getByRole("main", { name: "Conversa" })).toHaveAccessibleDescription("Conversa do trabalho"));
-    expect(screen.queryByRole("region", { name: "Perguntas do Jarvis" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Perguntas do Mutira" })).not.toBeInTheDocument();
     rerender(<TestChat />);
     expect(await screen.findByRole("textbox", { name: "Sua resposta" })).toHaveValue("Um tema escuro");
     await user.click(screen.getByRole("button", { name: "Enviar respostas" }));
@@ -649,7 +649,7 @@ describe("Persistent live conversation", () => {
     await waitFor(() => expect(screen.getByRole("main", { name: "Conversa" })).toHaveAccessibleDescription("Conversa do trabalho"));
     await act(async () => resolve({ ...running, revision: 10, pendingQuestion: null }));
     expect(screen.getByRole("main", { name: "Conversa" })).toHaveAccessibleDescription("Conversa do trabalho");
-    expect(screen.queryByRole("region", { name: "Perguntas do Jarvis" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Perguntas do Mutira" })).not.toBeInTheDocument();
   });
   it("reports missing history and retries without inventing a session", async () => {
     const user = userEvent.setup(); call.mockRejectedValueOnce({ message: "Histórico ausente." });

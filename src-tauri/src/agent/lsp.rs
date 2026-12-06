@@ -389,7 +389,7 @@ impl Server {
                 "name":self.root.file_name().and_then(|value| value.to_str()).unwrap_or("projeto")
             }]),
             "workspace/applyEdit" => {
-                json!({"applied":false,"failureReason":"Jarvis não aceita edições iniciadas pelo servidor LSP."})
+                json!({"applied":false,"failureReason":"Mutira não aceita edições iniciadas pelo servidor LSP."})
             }
             _ => Value::Null,
         };

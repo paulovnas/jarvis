@@ -627,7 +627,7 @@ impl TerminalState {
             let entries = self.0.lock().map_err(|_| AgentError::internal())?;
             let store_guard = self.3.lock().map_err(|_| AgentError::internal())?;
             if store_guard.frozen {
-                return Err(invalid("O Jarvis está encerrando os terminais."));
+                return Err(invalid("O Mutira está encerrando os terminais."));
             }
             let entry = entries
                 .get(id)
@@ -777,7 +777,7 @@ impl TerminalState {
         let (pending_count, pending_project_count) = {
             let store = self.3.lock().map_err(|_| AgentError::internal())?;
             if store.frozen {
-                return Err(invalid("O Jarvis está encerrando os terminais."));
+                return Err(invalid("O Mutira está encerrando os terminais."));
             }
             let pending = store
                 .pending
@@ -1016,13 +1016,13 @@ impl TerminalState {
         if let Some(input) = initial_input {
             if let Err(error) = self.write(project, &info.id, input) {
                 runtime.close();
-                self.retained_notice(&info.id, &events, &format!("\r\n[Jarvis] O terminal foi aberto, mas a entrada falhou: {} Não repita um comando sem verificar o histórico.\r\n", error.message()));
+                self.retained_notice(&info.id, &events, &format!("\r\n[Mutira] O terminal foi aberto, mas a entrada falhou: {} Não repita um comando sem verificar o histórico.\r\n", error.message()));
             }
         }
         if self.checkpoint().is_err() {
             // Process launch is a confirmed result. A disk failure must never
             // report the command as unexecuted and provoke a duplicate retry.
-            self.retained_notice(&info.id, &events, "\r\n[Jarvis] O terminal está aberto, mas não foi possível salvar sua sessão. Verifique as permissões e o espaço em disco.\r\n");
+            self.retained_notice(&info.id, &events, "\r\n[Mutira] O terminal está aberto, mas não foi possível salvar sua sessão. Verifique as permissões e o espaço em disco.\r\n");
         }
         (events.changed)(project);
         Ok(info)
@@ -1325,7 +1325,7 @@ impl TerminalState {
                 };
                 saved.live = false;
                 saved.execution = tracking::Execution::Idle;
-                saved.output.push_str("\r\n[Jarvis] A pasta usada por este terminal mudou ou não está mais disponível. O histórico foi preservado; o comando não foi executado novamente.\r\n");
+                saved.output.push_str("\r\n[Mutira] A pasta usada por este terminal mudou ou não está mais disponível. O histórico foi preservado; o comando não foi executado novamente.\r\n");
             }
             let shell_supported = saved.info.command.is_some()
                 || (saved.shell_restorable
@@ -1377,7 +1377,7 @@ impl TerminalState {
                     continue;
                 };
                 saved.info.status = "failed".into();
-                saved.output.push_str(&format!("\r\n[Jarvis] Não foi possível restaurar este terminal: {} O histórico foi preservado.\r\n", error.message()));
+                saved.output.push_str(&format!("\r\n[Mutira] Não foi possível restaurar este terminal: {} O histórico foi preservado.\r\n", error.message()));
             } else if saved.info.running() {
                 saved.info.status = "exited".into();
             }

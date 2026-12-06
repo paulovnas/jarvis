@@ -58,7 +58,7 @@ fn prepare(home: &Path) -> Result<PathBuf, SkillError> {
     let cache = cache_root(home);
     ensure_real_directory(&cache)?;
     if !cache.canonicalize()?.starts_with(jarvis.canonicalize()?) {
-        return Err(error("O cache de skills está fora da pasta do Jarvis."));
+        return Err(error("O cache de skills está fora da pasta do Mutira."));
     }
     Ok(cache)
 }
@@ -324,7 +324,7 @@ pub(super) fn with_repository<T>(
         .map_err(|_| error("Cache de skills indisponível."))?;
     let cache_file = file_lock(home)?;
     FileExt::try_lock_shared(&cache_file)
-        .map_err(|_| error("O cache de skills está sendo limpo por outro Jarvis."))?;
+        .map_err(|_| error("O cache de skills está sendo limpo por outra instância do Mutira."))?;
     let repository_access = repository_lock(home, source)?;
     let repository_guard = repository_access.try_lock().map_err(|_| {
         error("O repositório da skill já está sendo consultado. Aguarde e tente novamente.")
@@ -408,7 +408,7 @@ pub(super) fn status(home: &Path) -> Result<SkillCacheStatus, SkillError> {
         .map_err(|_| error("Cache de skills indisponível."))?;
     let cache_file = file_lock(home)?;
     FileExt::lock_shared(&cache_file)
-        .map_err(|_| error("O cache de skills está sendo limpo por outro Jarvis."))?;
+        .map_err(|_| error("O cache de skills está sendo limpo por outra instância do Mutira."))?;
     status_locked(home)
 }
 
@@ -520,7 +520,7 @@ pub(super) fn clear(home: &Path) -> Result<SkillCacheCleanup, SkillError> {
         .map_err(|_| error("O cache de skills está em uso. Tente novamente em instantes."))?;
     let cache_file = file_lock(home)?;
     FileExt::try_lock_exclusive(&cache_file).map_err(|_| {
-        error("O cache de skills está sendo usado por outro Jarvis. Tente novamente em instantes.")
+        error("O cache de skills está sendo usado por outra instância do Mutira. Tente novamente em instantes.")
     })?;
     let before = status_locked(home)?;
     let cache = cache_root(home);

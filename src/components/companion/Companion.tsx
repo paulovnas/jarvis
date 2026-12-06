@@ -147,12 +147,12 @@ function DockConversation({ entry, conversationId, roster, onClose, drafts, ques
   };
   const openMain = async () => {
     try { await invoke("companion_open_conversation", { conversationId }); onClose(); }
-    catch (cause) { setError(libraryError(cause, "Não foi possível abrir a conversa no Jarvis.")); }
+    catch (cause) { setError(libraryError(cause, "Não foi possível abrir a conversa no Mutira.")); }
   };
 
   return <>
     <DockHeader title={entry.name} entry={entry} motions={motions} onClose={onClose} actions={
-      <Button type="button" variant="ghost" size="icon-sm" aria-label="Abrir conversa no Jarvis" className="cursor-pointer" onClick={() => void openMain()}><ExternalLink aria-hidden="true" /></Button>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="Abrir conversa no Mutira" className="cursor-pointer" onClick={() => void openMain()}><ExternalLink aria-hidden="true" /></Button>
     } />
     {error && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{error}</p>}
     {chat.snapshot && entry.speaker ? (
@@ -161,7 +161,7 @@ function DockConversation({ entry, conversationId, roster, onClose, drafts, ques
         : <div className="grid min-h-0 flex-1 place-items-center px-6 text-center text-xs text-muted-foreground">Envie uma mensagem a {entry.name}.</div>
     ) : chat.error ? <div className="min-h-0 flex-1 space-y-2 p-3"><p role="alert" className="text-xs text-destructive">{chat.error}</p><Button size="sm" variant="outline" onClick={chat.retry} className="cursor-pointer">Tentar novamente</Button></div>
       : <DockChatSkeleton />}
-    {needsReview && <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">Revisão pendente no Jarvis</p>}
+    {needsReview && <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">Revisão pendente no Mutira</p>}
     <form className="flex min-w-0 shrink-0 items-end gap-1.5 border-t border-border/80 p-2"
       onSubmit={event => { event.preventDefault(); void send(); }}>
       {entry.target.kind === "group" && entry.bots.length > 1 && <DropdownMenu>
@@ -203,6 +203,15 @@ export function Companion() {
   const desiredExpanded = useRef(false);
   const appliedExpanded = useRef<boolean | null>(null);
   const layoutRequest = useRef<Promise<void>>(Promise.resolve());
+  const dragRequest = useRef<Promise<void>>(Promise.resolve());
+  const drag = useRef<{ pointerId: number; screenY: number; started: Promise<void> } | null>(null);
+  const finishDrag = (pointerId: number, screenY?: number) => {
+    const start = drag.current;
+    if (start?.pointerId !== pointerId) return;
+    drag.current = null;
+    const args = screenY === undefined ? undefined : { deltaY: screenY - start.screenY };
+    dragRequest.current = start.started.then(() => invoke<void>("companion_finish_drag", args)).catch(() => {});
+  };
 
   const resize = useCallback((expanded: boolean) => {
     desiredExpanded.current = expanded;
@@ -379,7 +388,7 @@ export function Companion() {
   if (!prefs || !geometry) return null;
   const onRight = geometry.robotSide === "right";
   const panelWidth = Math.max(0, geometry.width - geometry.compactWidth - 8);
-  return <main aria-label="Dock do Jarvis" className="relative h-dvh w-full overflow-hidden bg-transparent text-foreground"
+  return <main aria-label="Dock do Mutira" className="relative h-dvh w-full overflow-hidden bg-transparent text-foreground"
     onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) close(); }}>
     <aside aria-label="Atalhos para bots e grupos" style={{ left: geometry.compactX, top: geometry.compactY, width: geometry.compactWidth, height: geometry.compactHeight }}
       className="absolute flex min-h-0 flex-col items-center rounded-2xl border border-border bg-card/98 p-1 shadow-md">
@@ -389,11 +398,16 @@ export function Companion() {
         title="Arraste para mover o dock"
         className="h-[18px] w-full min-w-0 shrink-0 touch-none cursor-grab rounded-md p-0 text-muted-foreground active:cursor-grabbing"
         onPointerDown={event => {
-          if (event.button !== 0) return;
-          void invoke("companion_start_drag").catch(cause => toast.error(libraryError(cause, "Não foi possível mover o dock.")));
+          if (event.button !== 0 || drag.current) return;
+          const { clientY, pointerId, screenY } = event;
+          event.currentTarget.setPointerCapture?.(pointerId);
+          const started = dragRequest.current.then(() => invoke<void>("companion_start_drag", { pointerY: clientY }));
+          drag.current = { pointerId, screenY, started };
+          void started.catch(cause => toast.error(libraryError(cause, "Não foi possível mover o dock.")));
         }}
-        onPointerUp={() => void invoke("companion_finish_drag").catch(() => {})}
-        onPointerCancel={() => void invoke("companion_finish_drag").catch(() => {})}
+        onPointerUp={event => finishDrag(event.pointerId, event.screenY)}
+        onPointerCancel={event => finishDrag(event.pointerId)}
+        onLostPointerCapture={event => finishDrag(event.pointerId)}
         onKeyDown={event => {
           const step = positionMax / 20;
           const next = event.key === "ArrowUp" ? prefs.verticalPosition - step

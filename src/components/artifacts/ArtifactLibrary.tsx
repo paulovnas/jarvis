@@ -68,7 +68,7 @@ export function ArtifactLibrary({ workspace }: { workspace: ArtifactWorkspaceCon
               <span className="shrink-0 font-mono text-[10px] text-muted-foreground">v{artifact.revision} · {artifactSize(artifact.size)}</span>
             </Button>
           </li>)}
-        </ul> : <Empty className="min-h-56 border border-border bg-card"><EmptyHeader><EmptyMedia variant="icon"><Archive /></EmptyMedia><EmptyTitle>{query.trim() ? "Nenhum resultado" : "Nenhum artefato ainda"}</EmptyTitle><EmptyDescription>{query.trim() ? "Busque por outro título ou nome de arquivo." : "Peça a um bot para criar um artefato ou adicione um arquivo do Mac."}</EmptyDescription></EmptyHeader></Empty>}
+        </ul> : <Empty className="min-h-56 border border-border bg-card"><EmptyHeader><EmptyMedia variant="icon"><Archive /></EmptyMedia><EmptyTitle>{query.trim() ? "Nenhum resultado" : "Nenhum artefato ainda"}</EmptyTitle><EmptyDescription>{query.trim() ? "Busque por outro título ou nome de arquivo." : "Peça a um bot para criar um artefato ou adicione um arquivo local."}</EmptyDescription></EmptyHeader></Empty>}
         {result && "data" in result && (page > 0 || result.data.hasMore) && <div className="mt-3 flex items-center justify-end gap-2"><Button size="sm" variant="ghost" disabled={!page} className="cursor-pointer" onClick={() => setPage(previous => previous - 1)}><ChevronLeft aria-hidden="true" />Anterior</Button><Button size="sm" variant="ghost" disabled={!result.data.hasMore} className="cursor-pointer" onClick={() => setPage(previous => previous + 1)}>Próxima<ChevronRight aria-hidden="true" /></Button></div>}
       </div>
     </div>

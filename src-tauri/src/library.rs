@@ -164,7 +164,7 @@ impl From<PersistenceError> for LibraryError {
     fn from(_: PersistenceError) -> Self {
         Self::new(
             "database",
-            "Não foi possível acessar os dados do Jarvis. Tente novamente.",
+            "Não foi possível acessar os dados do Mutira. Tente novamente.",
         )
     }
 }
@@ -174,7 +174,7 @@ impl From<rusqlite::Error> for LibraryError {
         crate::diagnostics::record_storage_failure("library_sqlite", None);
         Self::new(
             "database",
-            "Não foi possível salvar ou consultar os dados do Jarvis. Tente novamente.",
+            "Não foi possível salvar ou consultar os dados do Mutira. Tente novamente.",
         )
     }
 }
@@ -816,6 +816,22 @@ pub(crate) fn create_bot_conversation(
     write_conversation(tx, home, &project, "Nova conversa", "manual")
 }
 
+fn read_session_header(path: &Path) -> Result<SessionHeader, LibraryError> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| LibraryError::invalid_session())?;
+    if metadata.is_symlink() || !metadata.is_file() {
+        return Err(LibraryError::invalid_session());
+    }
+    let file = File::open(path).map_err(|_| LibraryError::storage())?;
+    let mut first_line = String::new();
+    BufReader::new(file.take(65_537))
+        .read_line(&mut first_line)
+        .map_err(|_| LibraryError::invalid_session())?;
+    if first_line.len() > 65_536 || !first_line.ends_with('\n') {
+        return Err(LibraryError::invalid_session());
+    }
+    serde_json::from_str(&first_line).map_err(|_| LibraryError::invalid_session())
+}
+
 fn read_conversation(
     connection: &Connection,
     home: &Path,
@@ -830,20 +846,7 @@ fn read_conversation(
         .and_then(|parent| parent.file_name())
         .and_then(|name| name.to_str())
         .ok_or_else(LibraryError::invalid_session)?;
-    let metadata = fs::symlink_metadata(&path).map_err(|_| LibraryError::invalid_session())?;
-    if metadata.is_symlink() || !metadata.is_file() {
-        return Err(LibraryError::invalid_session());
-    }
-    let file = File::open(&path).map_err(|_| LibraryError::storage())?;
-    let mut first_line = String::new();
-    BufReader::new(file.take(65_537))
-        .read_line(&mut first_line)
-        .map_err(|_| LibraryError::invalid_session())?;
-    if first_line.len() > 65_536 || !first_line.ends_with('\n') {
-        return Err(LibraryError::invalid_session());
-    }
-    let header: SessionHeader =
-        serde_json::from_str(&first_line).map_err(|_| LibraryError::invalid_session())?;
+    let header = read_session_header(&path)?;
     if header.kind != "session"
         || header.version != 1
         || header.id != id
