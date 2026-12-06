@@ -126,7 +126,7 @@ fn authenticated_request_with_client(
     if openrouter {
         // App attribution is transport metadata, independent of the model or agent role.
         request = request
-            .header("HTTP-Referer", "https://github.com/paulovnas/jarvis")
+            .header("HTTP-Referer", "https://github.com/paulovnas/mutira")
             .header("X-OpenRouter-Title", "Jarvis")
             .header("X-OpenRouter-App-Visibility", "hidden");
     }

@@ -17,7 +17,7 @@ it("publishes the Apple Silicon DMG and signed updater using the existing manife
     platforms: {
       "darwin-aarch64": {
         signature: "signature",
-        url: "https://github.com/paulovnas/jarvis/releases/download/v2.0.8-beta/Jarvis_2.0.8-beta_aarch64-apple-darwin.app.tar.gz",
+        url: "https://github.com/paulovnas/mutira/releases/download/v2.0.8-beta/Jarvis_2.0.8-beta_aarch64-apple-darwin.app.tar.gz",
       },
     },
   });
@@ -25,12 +25,12 @@ it("publishes the Apple Silicon DMG and signed updater using the existing manife
 });
 
 it("keeps publication restricted to the official main and explicit version tags", () => {
-  expect(() => validateCIRequest("paulovnas/jarvis", "refs/heads/main", "", false)).not.toThrow();
-  expect(() => validateCIRequest("paulovnas/jarvis", "refs/heads/main", "v0.8.3-beta.1", true)).not.toThrow();
-  expect(() => validateCIRequest("paulovnas/jarvis", "refs/heads/main", "v0.8.4-beta", true)).not.toThrow();
-  for (const ref of ["refs/heads/feature", "refs/pull/1/merge", "refs/tags/v0.8.3", undefined]) expect(() => validateCIRequest("paulovnas/jarvis", ref, "v0.8.3", true)).toThrow();
-  expect(() => validateCIRequest("fork/jarvis", "refs/heads/main", "v0.8.3", true)).toThrow();
-  for (const tag of ["", "main", "v../main", "v0.8.3\ninjected", "v0.8.3+build", "--help"]) expect(() => validateCIRequest("paulovnas/jarvis", "refs/heads/main", tag, true)).toThrow();
+  expect(() => validateCIRequest("paulovnas/mutira", "refs/heads/main", "", false)).not.toThrow();
+  expect(() => validateCIRequest("paulovnas/mutira", "refs/heads/main", "v0.8.3-beta.1", true)).not.toThrow();
+  expect(() => validateCIRequest("paulovnas/mutira", "refs/heads/main", "v0.8.4-beta", true)).not.toThrow();
+  for (const ref of ["refs/heads/feature", "refs/pull/1/merge", "refs/tags/v0.8.3", undefined]) expect(() => validateCIRequest("paulovnas/mutira", ref, "v0.8.3", true)).toThrow();
+  for (const repository of ["fork/mutira", "paulovnas/jarvis"]) expect(() => validateCIRequest(repository, "refs/heads/main", "v0.8.3", true)).toThrow();
+  for (const tag of ["", "main", "v../main", "v0.8.3\ninjected", "v0.8.3+build", "--help"]) expect(() => validateCIRequest("paulovnas/mutira", "refs/heads/main", tag, true)).toThrow();
 });
 
 it("parses launcher options without allowing ambiguous or unsupported release targets", () => {

@@ -61,7 +61,7 @@ beforeEach(() => {
         state.tagContents = readFileSync(args[args.indexOf("--file") + 1], "utf8");
       }
     }
-    if (program === "gh" && text.startsWith("repo view")) return JSON.stringify({ nameWithOwner: "paulovnas/jarvis", isPrivate: false });
+    if (program === "gh" && text.startsWith("repo view")) return JSON.stringify({ nameWithOwner: "paulovnas/mutira", isPrivate: false });
     if (program === "gh" && text.startsWith("secret list")) return JSON.stringify([{ name: "KEY" }]);
     if (program === "gh" && args[0] === "api") return generatedNotes;
     return "";
@@ -81,7 +81,7 @@ it("validates the final version commit locally before tagging and dispatching si
   expect(process.exitCode).toBe(0);
   expect(JSON.parse(readFileSync(path.join(state.root, "package.json"), "utf8"))).toEqual({ version: "0.8.4-beta", scripts: { untouched: "value" } });
   expect(state.command).toHaveBeenCalledWith("git", ["push", "--atomic", "origin", `${releaseSha}:refs/heads/main`, "refs/tags/v0.8.4-beta"]);
-  expect(state.command).toHaveBeenCalledWith("gh", ["workflow", "run", "release-macos.yml", "--repo", "paulovnas/jarvis", "--ref", "main", "-f", "tag=v0.8.4-beta", "-f", "publish=true"]);
+  expect(state.command).toHaveBeenCalledWith("gh", ["workflow", "run", "release-macos.yml", "--repo", "paulovnas/mutira", "--ref", "main", "-f", "tag=v0.8.4-beta", "-f", "publish=true"]);
   expect(state.command).toHaveBeenCalledWith("git", ["ls-remote", "--refs", "origin", "refs/heads/main", "refs/tags/v0.8.4-beta"], true);
   const calls = state.command.mock.calls.map(([program, args]) => `${program} ${(args as string[]).join(" ")}`);
   expect(calls.some(call => /^git (fetch|pull)\b/.test(call))).toBe(false);
@@ -89,7 +89,7 @@ it("validates the final version commit locally before tagging and dispatching si
   expect(ordered.every((index, i) => index >= 0 && (i === 0 || index > ordered[i - 1]))).toBe(true);
   expect(state.tagContents).toContain(`Jarvis-Local-Checks-v1: ${releaseSha}`);
   expect(state.tagContents).toContain(generatedNotes);
-  expect(state.command).toHaveBeenCalledWith("gh", ["api", "repos/paulovnas/jarvis/releases/generate-notes", "--method", "POST", "-f", "tag_name=v0.8.4-beta", "-f", `target_commitish=${originalSha}`, "--jq", ".body"], true);
+  expect(state.command).toHaveBeenCalledWith("gh", ["api", "repos/paulovnas/mutira/releases/generate-notes", "--method", "POST", "-f", "tag_name=v0.8.4-beta", "-f", `target_commitish=${originalSha}`, "--jq", ".body"], true);
   expect(state.command.mock.calls.some(([program]) => ["security", "codesign"].includes(String(program)))).toBe(false);
 });
 it("preserves complete custom notes in the tag without generating a different changelog", async () => {
@@ -107,7 +107,7 @@ it("dispatches an explicitly selected macOS release after the unchanged local ga
   process.argv.push("--target", "aarch64-apple-darwin");
   await import("./release");
   expect(process.exitCode).toBe(0);
-  expect(state.command).toHaveBeenCalledWith("gh", ["workflow", "run", "release-macos.yml", "--repo", "paulovnas/jarvis", "--ref", "main", "-f", "tag=v0.8.4-beta", "-f", "publish=true"]);
+  expect(state.command).toHaveBeenCalledWith("gh", ["workflow", "run", "release-macos.yml", "--repo", "paulovnas/mutira", "--ref", "main", "-f", "tag=v0.8.4-beta", "-f", "publish=true"]);
   expect(state.tagContents).toContain(`Jarvis-Local-Checks-v1: ${releaseSha}`);
   expect(state.command).toHaveBeenCalledWith("cargo", expect.arrayContaining(["clippy", "--all-targets", "-D", "warnings"]), false, expect.objectContaining({ CI: "true" }));
   expect(state.command).toHaveBeenCalledWith("cargo", expect.arrayContaining(["test", "--locked"]), false, expect.objectContaining({ CI: "true" }));
@@ -163,6 +163,7 @@ it.each(["custom", "generated"])("rejects blank %s notes before changing files, 
 });
 it("uses the current launcher to select a validated release source without repeating full gates in packaging", () => {
   const workflow = readFileSync(path.join(process.cwd(), ".github/workflows/release-macos.yml"), "utf8");
+  expect(workflow).toContain("if: github.repository == 'paulovnas/mutira' && github.ref == 'refs/heads/main'");
   expect(workflow).toContain("ref: ${{ github.sha }}");
   expect(workflow).toContain("bun scripts/release-ci.ts prepare");
   for (const check of ["bun run check", "cargo clippy", "cargo test", "check-linux-keyring.sh"]) expect(workflow).not.toContain(check);

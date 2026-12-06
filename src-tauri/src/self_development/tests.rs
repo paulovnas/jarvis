@@ -187,7 +187,7 @@ fn enabling_a_relocated_registration_replaces_its_old_consent_and_incidents() {
 fn same_name_and_spoofed_origins_never_grant_access() {
     let fixture = Fixture::new();
     let other = fixture.home.join("Jarvis");
-    create_repo(&other, "https://github.com/attacker/jarvis.git");
+    create_repo(&other, "https://github.com/attacker/mutira.git");
     fixture.add_project(&other, OTHER);
     assert!(
         !status(&fixture.state, &fixture.home, OTHER)
@@ -197,11 +197,12 @@ fn same_name_and_spoofed_origins_never_grant_access() {
     assert!(set_enabled(&fixture.state, &fixture.home, OTHER, true).is_err());
     fixture.enable();
     for origin in [
+        "https://github.com/paulovnas/mutira.git.evil",
         "https://github.com/paulovnas/jarvis.git.evil",
-        "https://github.com.evil/paulovnas/jarvis.git",
-        "https://github.com/paulovnas/jarvis.git?query=1",
-        "https://attacker@github.com/paulovnas/jarvis.git",
-        "git@github.com:paulovnas/jarvis.git/other",
+        "https://github.com.evil/paulovnas/mutira.git",
+        "https://github.com/paulovnas/mutira.git?query=1",
+        "https://attacker@github.com/paulovnas/mutira.git",
+        "git@github.com:paulovnas/mutira.git/other",
         "file:///tmp/jarvis",
     ] {
         assert!(!official_origin(origin));
@@ -217,7 +218,9 @@ fn official_transport_aliases_and_display_version_changes_preserve_identity() {
     fixture.enable();
     for origin in [
         "https://github.com/paulovnas/jarvis",
-        "ssh://git@github.com/paulovnas/jarvis.git",
+        "git@github.com:paulovnas/mutira.git",
+        "https://github.com/paulovnas/mutira",
+        "ssh://git@github.com/paulovnas/mutira.git",
     ] {
         git_ok(&fixture.root, &["remote", "set-url", "origin", origin]);
         assert!(enabled_for_root(&fixture.home, &fixture.root, PROJECT));

@@ -81,7 +81,7 @@ it.each(["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])("rejects other b
 function preparePublication(contents: string, taggedSha = sha) {
   vi.stubEnv("RELEASE_TAG", "v1.4.0");
   vi.stubEnv("RELEASE_PUBLISH", "true");
-  vi.stubEnv("GITHUB_REPOSITORY", "paulovnas/jarvis");
+  vi.stubEnv("GITHUB_REPOSITORY", "paulovnas/mutira");
   vi.stubEnv("GITHUB_REF", "refs/heads/main");
   vi.stubEnv("GITHUB_OUTPUT", path.join(state.root, "output"));
   state.command.mockImplementation((program: string, args: string[]) => {
@@ -121,7 +121,7 @@ it("clears stale release notes when validating an untagged development build", a
   const file = path.join(state.root, "release-artifacts/installed-release.json");
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ version: "1.4.0", notes: "Notas antigas." }));
-  vi.stubEnv("GITHUB_REPOSITORY", "paulovnas/jarvis");
+  vi.stubEnv("GITHUB_REPOSITORY", "paulovnas/mutira");
   vi.stubEnv("GITHUB_REF", "refs/heads/main");
   process.argv[2] = "prepare";
   await import("./release-ci");
@@ -175,14 +175,14 @@ it.each(["## Novidades\n\n- Alteração completa.\n\n## Correções\n\n- Última
   state.optionalRelease.mockReturnValueOnce(null);
   await import("./release-ci");
   expect(process.exitCode).toBe(0);
-  expect(state.command).toHaveBeenCalledWith("gh", ["release", "create", "v1.4.0", "--repo", "paulovnas/jarvis", "--verify-tag", "--draft", "--title", "Jarvis 1.4.0", "--notes-file", path.join(output, "notes.md")]);
+  expect(state.command).toHaveBeenCalledWith("gh", ["release", "create", "v1.4.0", "--repo", "paulovnas/mutira", "--verify-tag", "--draft", "--title", "Jarvis 1.4.0", "--notes-file", path.join(output, "notes.md")]);
   expect(readFileSync(path.join(output, "notes.md"), "utf8")).toBe(notes);
   for (const platform of ["latest.json", "latest-darwin-aarch64.json"]) {
     expect(JSON.parse(readFileSync(path.join(output, platform), "utf8")).notes).toBe(notes);
   }
   expect(verifyReleaseArtifacts).toHaveBeenCalledTimes(1);
   expect(state.command.mock.calls.some(([, args]) => (args as string[]).includes("--generate-notes"))).toBe(false);
-  expect(state.command).toHaveBeenCalledWith("gh", ["release", "edit", "v1.4.0", "--repo", "paulovnas/jarvis", "--draft=false", "--latest=true"]);
+  expect(state.command).toHaveBeenCalledWith("gh", ["release", "edit", "v1.4.0", "--repo", "paulovnas/mutira", "--draft=false", "--latest=true"]);
 });
 
 it("verifies and uploads only macOS packages and updater manifests by default", async () => {
@@ -194,8 +194,8 @@ it("verifies and uploads only macOS packages and updater manifests by default", 
   expect(Object.keys(JSON.parse(readFileSync(path.join(output, "latest.json"), "utf8")).platforms)).toEqual(["darwin-aarch64"]);
   expect(Object.keys(JSON.parse(readFileSync(path.join(output, "latest-darwin-aarch64.json"), "utf8")).platforms)).toEqual(["darwin-aarch64"]);
   expect(readdirSync(output).some(name => /windows|linux|\.exe|\.deb|\.AppImage/.test(name))).toBe(false);
-  expect(state.command).toHaveBeenCalledWith("gh", ["release", "upload", "v1.4.0", "--repo", "paulovnas/jarvis", "--clobber", ...[...artifactNames("1.4.0").names, "latest.json", "latest-darwin-aarch64.json"].map(name => path.join(output, name))]);
-  expect(state.command).toHaveBeenCalledWith("gh", ["release", "edit", "v1.4.0", "--repo", "paulovnas/jarvis", "--draft=false", "--latest=true"]);
+  expect(state.command).toHaveBeenCalledWith("gh", ["release", "upload", "v1.4.0", "--repo", "paulovnas/mutira", "--clobber", ...[...artifactNames("1.4.0").names, "latest.json", "latest-darwin-aarch64.json"].map(name => path.join(output, name))]);
+  expect(state.command).toHaveBeenCalledWith("gh", ["release", "edit", "v1.4.0", "--repo", "paulovnas/mutira", "--draft=false", "--latest=true"]);
 });
 
 it.each(["Jarvis_1.4.0_x86_64-pc-windows-msvc-setup.exe", "latest-linux-x86_64.json"])("keeps a macOS-only draft private when it contains an unselected asset: %s", async name => {

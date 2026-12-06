@@ -9,8 +9,9 @@ use std::{
 use tauri::{ipc::Channel, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-const REPOSITORY: &str = "paulovnas/jarvis";
-const RELEASES_API: &str = "https://api.github.com/repos/paulovnas/jarvis/releases?per_page=100";
+const REPOSITORY: &str = "paulovnas/mutira";
+const LEGACY_REPOSITORY: &str = "paulovnas/jarvis";
+const RELEASES_API: &str = "https://api.github.com/repos/paulovnas/mutira/releases?per_page=100";
 const MAX_RELEASES_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
@@ -90,9 +91,10 @@ fn release_url(url: &str, tag: &str) -> bool {
         && url.password().is_none()
         && url.query().is_none()
         && url.fragment().is_none()
-        && url
-            .path()
-            .starts_with(&format!("/{REPOSITORY}/releases/download/{tag}/"))
+        && [REPOSITORY, LEGACY_REPOSITORY].iter().any(|repository| {
+            url.path()
+                .starts_with(&format!("/{repository}/releases/download/{tag}/"))
+        })
 }
 
 fn select_release(
@@ -475,10 +477,18 @@ mod tests {
     }
     #[test]
     fn release_assets_must_belong_to_the_expected_repository_and_tag() {
+        for repository in ["paulovnas/mutira", "paulovnas/jarvis"] {
+            assert!(release_url(
+                &format!("https://github.com/{repository}/releases/download/v2.1.0/app.tar.gz"),
+                "v2.1.0"
+            ));
+        }
         for url in [
-            "https://evil.example/paulovnas/jarvis/releases/download/v0.8.0/x",
-            "https://github.com/other/jarvis/releases/download/v0.8.0/x",
-            "http://github.com/paulovnas/jarvis/releases/download/v0.8.0/x",
+            "https://evil.example/paulovnas/mutira/releases/download/v0.8.0/x",
+            "https://github.com/other/mutira/releases/download/v0.8.0/x",
+            "http://github.com/paulovnas/mutira/releases/download/v0.8.0/x",
+            "https://github.com/paulovnas/mutira-copy/releases/download/v0.8.0/x",
+            "https://github.com/paulovnas/jarvis-copy/releases/download/v0.8.0/x",
             "https://github.com/paulovnas/jarvis/releases/download/v0.8.1/x",
         ] {
             assert!(!release_url(url, "v0.8.0"));

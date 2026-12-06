@@ -30,7 +30,7 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'paulovnas/jarvis' && github.ref == 'refs/heads/main'
+    if: github.repository == 'paulovnas/mutira' && github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 60
     environment: macos-release

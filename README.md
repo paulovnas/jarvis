@@ -7,7 +7,7 @@
 <p align="center">A desktop workspace for chatting with AI bots and collaborating on software projects.</p>
 
 <p align="center">
-  <a href="https://github.com/paulovnas/jarvis/releases">Releases</a> ·
+  <a href="https://github.com/paulovnas/mutira/releases">Releases</a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="#development">Development</a>
 </p>
@@ -16,7 +16,7 @@ Mutira is the next version of Jarvis. Chat with Muti, the principal bot, or put 
 
 ## Getting started
 
-The macOS build targets **Apple Silicon on macOS 13 or later**. Open the DMG from [Releases](https://github.com/paulovnas/jarvis/releases) and drag the app to **Applications**. Older releases may use the Jarvis name.
+The macOS build targets **Apple Silicon on macOS 13 or later**. Open the DMG from [Releases](https://github.com/paulovnas/mutira/releases) and drag the app to **Applications**. Older releases may use the Jarvis name.
 
 1. Follow the setup to install the Core components, connect a provider, and choose your first model. Git and GitHub CLI are optional during setup. Git enables version control, and GitHub CLI enables pull request operations.
 2. Open **Configurações** and set **Seu nome** so bots can address you in group conversations. Use the search field to find settings by name or topic.
@@ -79,8 +79,8 @@ The status bar surfaces app and resource updates. App updates are signature-chec
 Mutira uses Tauri v2 and Rust for the desktop runtime, and React 19, TypeScript, Tailwind CSS v4, and shadcn/ui for the interface. On macOS, install Bun, Rust, Git, CMake, Ninja, and the Xcode Command Line Tools.
 
 ```bash
-git clone https://github.com/paulovnas/jarvis.git
-cd jarvis
+git clone https://github.com/paulovnas/mutira.git
+cd mutira
 bun install
 bun run tauri dev
 ```
@@ -107,4 +107,4 @@ For release preparation, signing, notarization, and updater artifacts, see [the 
 
 ## Author
 
-Created by [Paulo Vitor Nascimento](https://github.com/paulovnas). Report bugs or suggest features in [Issues](https://github.com/paulovnas/jarvis/issues).
+Created by [Paulo Vitor Nascimento](https://github.com/paulovnas). Report bugs or suggest features in [Issues](https://github.com/paulovnas/mutira/issues).

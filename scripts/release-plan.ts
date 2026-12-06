@@ -1,6 +1,6 @@
 import { compare, parse, valid } from "semver";
 
-export const RELEASE_REPOSITORY = "paulovnas/jarvis";
+export const RELEASE_REPOSITORY = "paulovnas/mutira";
 export const localValidationTrailer = "Jarvis-Local-Checks-v1: ";
 export const releaseTarget = "aarch64-apple-darwin";
 export const releasePlatform = "darwin-aarch64";
@@ -31,7 +31,7 @@ export function parseReleaseArguments(args: string[]) {
 }
 
 export function validateCIRequest(repository: string | undefined, ref: string | undefined, tag: string, publish: boolean) {
-  if (repository !== RELEASE_REPOSITORY || ref !== "refs/heads/main") throw new Error("O workflow de release só pode executar na main do repositório Jarvis.");
+  if (repository !== RELEASE_REPOSITORY || ref !== "refs/heads/main") throw new Error("O workflow de release só pode executar na main do repositório Mutira.");
   if (publish && !tag) throw new Error("Informe a tag para publicar; sem tag, use o modo de validação.");
   if (tag && (!tag.startsWith("v") || releaseVersion(tag.slice(1), "0.0.0-0") !== tag.slice(1))) throw new Error("Tag de release inválida.");
 }

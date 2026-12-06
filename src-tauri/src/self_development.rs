@@ -353,7 +353,10 @@ fn official_origin(origin: &str) -> bool {
     else {
         return false;
     };
-    matches!(path, "paulovnas/jarvis" | "paulovnas/jarvis.git")
+    matches!(
+        path.strip_suffix(".git").unwrap_or(path),
+        "paulovnas/mutira" | "paulovnas/jarvis"
+    )
 }
 
 fn manifest(path: &Path) -> Option<Vec<u8>> {

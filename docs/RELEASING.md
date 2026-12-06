@@ -1,6 +1,6 @@
-# Jarvis releases and updates
+# Mutira releases and updates
 
-New builds and releases target macOS Apple Silicon (`aarch64-apple-darwin`) through [GitHub Releases](https://github.com/paulovnas/jarvis/releases). Previous Windows and Linux installers are available in the release history. Beta installations accept previews and stable releases. Stable installations only accept stable releases. Clients look for their platform manifest in published releases.
+New builds and releases target macOS Apple Silicon (`aarch64-apple-darwin`) through [GitHub Releases](https://github.com/paulovnas/mutira/releases). Previous Windows and Linux installers are available in the release history. Beta installations accept previews and stable releases. Stable installations only accept stable releases. Clients look for their platform manifest in published releases.
 
 ## Publish a macOS release
 
@@ -92,11 +92,13 @@ Each macOS release contains five assets.
 - macOS DMG, `.app.tar.gz` updater package and `.app.tar.gz.sig`.
 - `latest.json` and `latest-darwin-aarch64.json`, both containing the `darwin-aarch64` updater entry.
 
-Both manifests contain the updater URL and signature alongside the version, date and notes. The updater only accepts assets under the corresponding `v<version>` tag in the official repository. Build metadata stays in CI artifacts.
+Both manifests contain the updater URL and signature alongside the version, date and notes. The updater only accepts assets under the corresponding `v<version>` tag in the official repository, including the former `paulovnas/jarvis` URLs in published manifests. Build metadata stays in CI artifacts.
+
+Mutira 2.1.0 checks for the former repository name in asset URLs. Upgrading from that version after the GitHub rename requires installing the next release from its DMG. Subsequent upgrades use automatic discovery in `paulovnas/mutira`.
 
 The update UI shows download progress and verifies the package before installation. Agents, compactions, terminals and Core installations must finish first. New executions are blocked during the update and layout preferences are persisted.
 
-Install Jarvis on macOS by copying the app from the DMG to Applications. The new process confirms native-window creation with the expected version and a temporary local handshake. If reopening fails, the previous window offers a retry using the downloaded package. In-place updates require a writable installed app.
+Install Mutira on macOS by copying the app from the DMG to Applications. The new process confirms native-window creation with the expected version and a temporary local handshake. If reopening fails, the previous window offers a retry using the downloaded package. In-place updates require a writable installed app.
 
 Unit tests cover channel and platform discovery, signed manifests, asset sets, version and commit mismatches, tampering, launcher guards and the update UI. Verify an upgrade between two installed versions on macOS to exercise the native restart.
 

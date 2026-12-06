@@ -962,7 +962,7 @@ fn openrouter_attribution_identifies_jarvis_for_each_protocol_only_on_its_offici
                 .unwrap();
             assert_eq!(
                 request.headers()["http-referer"],
-                "https://github.com/paulovnas/jarvis"
+                "https://github.com/paulovnas/mutira"
             );
             assert_eq!(request.headers()["x-openrouter-title"], "Jarvis");
             assert_eq!(request.headers()["x-openrouter-app-visibility"], "hidden");

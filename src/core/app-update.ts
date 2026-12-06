@@ -4,7 +4,7 @@ import { readResource } from "./resource-request";
 import { version } from "../../package.json";
 
 export const APP_VERSION = version;
-export const PROJECT_URL = "https://github.com/paulovnas/jarvis";
+export const PROJECT_URL = "https://github.com/paulovnas/mutira";
 export const updateInfoSchema = z.object({
   currentVersion: z.string(), installable: z.boolean(),
   available: z.object({ version: z.string(), notes: z.string(), publishedAt: z.string().nullable() }).nullable(),

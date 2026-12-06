@@ -5,7 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppUpdate } from "./AppUpdate";
 import { invoke } from "@tauri-apps/api/core";
-import { APP_VERSION, checkAppUpdate, displayVersion, getAppShutdownStatus, installAppUpdate, PROJECT_URL, type UpdateInfo, type UpdateProgress } from "@/core/app-update";
+import { APP_VERSION, checkAppUpdate, displayVersion, getAppShutdownStatus, installAppUpdate, type UpdateInfo, type UpdateProgress } from "@/core/app-update";
 
 vi.mock("@/core/app-update", async original => ({ ...await original<typeof import("@/core/app-update")>(), nativeUpdaterAvailable: () => true, checkAppUpdate: vi.fn(), getAppShutdownStatus: vi.fn(), installAppUpdate: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn().mockResolvedValue(undefined) }));
@@ -67,7 +67,7 @@ it("oferece download manual para instalações sem atualização automática", a
   expect(screen.getByText(/instale o novo DEB ou use um AppImage/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Atualizar e reiniciar" })).not.toBeInTheDocument();
   expect(installAppUpdate).not.toHaveBeenCalled();
-  expect(openUrl).toHaveBeenCalledWith(`${PROJECT_URL}/releases`);
+  expect(openUrl).toHaveBeenCalledWith("https://github.com/paulovnas/mutira/releases");
 });
 
 it("confirma em verde uma verificação manual sem atualização e remove a confirmação ao tentar novamente", async () => {

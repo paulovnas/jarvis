@@ -99,6 +99,6 @@ Hoje o Jarvis está disponível para **macOS com Apple Silicon** e **Windows x64
 
 Ele continua evoluindo conforme o uso real revela problemas, necessidades e novas ideias. Se alguém quiser testar, sugerir alguma coisa ou contribuir, vou gostar bastante de ouvir o feedback.
 
-- **Repositório:** <https://github.com/paulovnas/jarvis>
-- **Downloads:** <https://github.com/paulovnas/jarvis/releases>
-- **Sugestões e problemas:** <https://github.com/paulovnas/jarvis/issues>
+- **Repositório:** <https://github.com/paulovnas/mutira>
+- **Downloads:** <https://github.com/paulovnas/mutira/releases>
+- **Sugestões e problemas:** <https://github.com/paulovnas/mutira/issues>
