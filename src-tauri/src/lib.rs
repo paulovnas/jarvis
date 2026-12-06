@@ -568,6 +568,8 @@ pub fn run() {
                 core::beads::dashboard::get_bead_detail,
                 core::beads::dashboard::add_bead_comment,
                 core::beads::dashboard::close_conversation_plan,
+                core::beads::migration::get_project_beads_import_status,
+                core::beads::migration::import_project_beads,
                 agent::get_chat,
                 agent::reactions::list_chat_reactions,
                 agent::reactions::set_chat_reaction,

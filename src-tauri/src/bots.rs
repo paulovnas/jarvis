@@ -954,7 +954,7 @@ fn write_section(db: &Connection, section: SaveBotSectionInput) -> Result<String
     }
 }
 
-fn open_conversation(
+pub(crate) fn open_conversation(
     db: &mut Connection,
     home: &Path,
     target: BotChatTarget,

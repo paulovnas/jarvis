@@ -140,7 +140,7 @@ fn cancellation_args(
 }
 
 impl Beads {
-    async fn board(&self, signal: watch::Receiver<bool>) -> Result<Vec<Issue>, CoreError> {
+    pub(super) async fn board(&self, signal: watch::Receiver<bool>) -> Result<Vec<Issue>, CoreError> {
         if !self.validate_store()? {
             return Ok(vec![]);
         }
@@ -148,10 +148,11 @@ impl Beads {
         // pinned/hooked, without the CLI's default 50-item truncation. The shared
         // process output bound fails explicitly instead of returning partial data.
         let value = self
-            .run(
+            .run_with_limit(
                 &["list", "--status=all", "--limit=0"].map(String::from),
                 false,
                 signal,
+                TRACKER_OUTPUT_LIMIT,
             )
             .await?;
         let mut issues: Vec<Issue> = decode(value)?;

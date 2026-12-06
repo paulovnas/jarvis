@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { markdownSource } from "@/test/markdown-editor";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ import { DEFAULT_HTTP_SETTINGS } from "@/core/http-client";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 const call = vi.mocked(invoke);
 const project = populatedLibrary().projects[0];
 const projectUpdater = {
@@ -29,20 +29,137 @@ const settings = {
   ghAvailable: true,
 };
 const knowledge = { scopes: ["."], documents: [{ scope: ".", kind: "product", path: "prd.md", content: "# Product", essential: "", revision: "v1", sources: [], staleSources: [], error: null }] };
+type BeadsResult = { imported: number; alreadyImported: number; followUpQueued: boolean };
+let beadsStatus: (projectId: string) => Promise<string>;
+let importBeads: () => Promise<BeadsResult>;
 
 beforeEach(() => {
+  vi.clearAllMocks();
+  beadsStatus = async () => "unavailable";
+  importBeads = async () => ({ imported: 0, alreadyImported: 0, followUpQueued: true });
   projectUpdater.clearError.mockReset();
   projectUpdater.updateProject.mockReset().mockResolvedValue(true);
   call.mockReset().mockImplementation(async (command, args) => {
     if (command === "get_self_development_status") return { projectId: "p1", eligible: false, enabled: false };
     if (command === "get_project_publication_settings") return settings;
     if (command === "get_project_knowledge") return knowledge;
+    if (command === "get_project_beads_import_status") return beadsStatus((args as { projectId: string }).projectId);
+    if (command === "import_project_beads") return importBeads();
     if (command === "get_project_http_settings") return { ...DEFAULT_HTTP_SETTINGS, projectId: "p1", revision: 0 };
     if (command === "get_project_repositories") return [];
     if (command === "list_execution_grants") return [];
     if (command === "save_project_publication_settings") return { ...settings, ...(args as { settings: object }).settings };
     throw new Error(`Unexpected command ${command}`);
   });
+});
+
+it("checks Beads availability only in group knowledge and keeps the import hidden if unavailable", async () => {
+  const user = userEvent.setup();
+  const standalone = render(<ProjectOptions project={project} projectUpdater={projectUpdater} />);
+  await user.click(screen.getByRole("tab", { name: "Conhecimento" }));
+  expect(await screen.findByText("Conhecimento do projeto")).toBeVisible();
+  expect(call).not.toHaveBeenCalledWith("get_project_beads_import_status", expect.anything());
+  standalone.unmount();
+
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Conhecimento" }));
+  expect(call).toHaveBeenCalledWith("get_project_beads_import_status", { projectId: project.id });
+  expect(screen.queryByRole("button", { name: "Importar tarefas do Beads" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Tentar enviar novamente" })).not.toBeInTheDocument();
+});
+
+it("explains the Beads migration, requires confirmation, and reports counts after a single submission", async () => {
+  let finish!: (result: BeadsResult) => void;
+  beadsStatus = async () => "available";
+  importBeads = () => new Promise(resolve => { finish = resolve; });
+  const user = userEvent.setup();
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Conhecimento" }));
+  const trigger = await screen.findByRole("button", { name: "Importar tarefas do Beads" });
+  await user.click(trigger);
+  const dialog = await screen.findByRole("alertdialog", { name: "Importar tarefas do Beads?" });
+  expect(dialog).toHaveAccessibleDescription(/preservadas e adicionadas.*\.beads será arquivada em \.old-beads.*cópia do AGENTS\.md da raiz.*revisar o AGENTS\.md e as regras em Conhecimento/i);
+  await user.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+  expect(call).not.toHaveBeenCalledWith("import_project_beads", expect.anything());
+
+  await user.click(trigger);
+  await user.dblClick(screen.getByRole("button", { name: "Confirmar importação" }));
+  expect(screen.getByRole("button", { name: "Importando…" })).toBeDisabled();
+  expect(call.mock.calls.filter(([command]) => command === "import_project_beads")).toEqual([["import_project_beads", { projectId: project.id }]]);
+  beadsStatus = async () => "unavailable";
+  await act(async () => finish({ imported: 3, alreadyImported: 1, followUpQueued: true }));
+
+  expect(call).toHaveBeenLastCalledWith("get_project_beads_import_status", { projectId: project.id });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Importar tarefas do Beads" })).not.toBeInTheDocument();
+  expect(toast.success).toHaveBeenCalledWith("Solicitação de revisão na fila do grupo", { description: "3 tarefas importadas, 1 já importada." });
+});
+
+it("refreshes the state after an import failure and retries a pending follow-up without reopening confirmation", async () => {
+  beadsStatus = async () => "available";
+  importBeads = async () => {
+    beadsStatus = async () => "pending_follow_up";
+    throw "Fila temporariamente indisponível.";
+  };
+  const user = userEvent.setup();
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Conhecimento" }));
+  await user.click(await screen.findByRole("button", { name: "Importar tarefas do Beads" }));
+  await user.click(screen.getByRole("button", { name: "Confirmar importação" }));
+  const retry = await screen.findByRole("button", { name: "Tentar enviar novamente" });
+  expect(screen.getByRole("alert")).toHaveTextContent("Fila temporariamente indisponível.");
+  expect(toast.error).toHaveBeenCalledWith("Não foi possível concluir a importação do Beads", { description: "Fila temporariamente indisponível." });
+  expect(screen.queryByRole("button", { name: "Importar tarefas do Beads" })).not.toBeInTheDocument();
+  expect(call).toHaveBeenLastCalledWith("get_project_beads_import_status", { projectId: project.id });
+
+  importBeads = async () => {
+    beadsStatus = async () => "unavailable";
+    return { imported: 0, alreadyImported: 2, followUpQueued: true };
+  };
+  await user.click(retry);
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Tentar enviar novamente" })).not.toBeInTheDocument();
+  expect(call.mock.calls.filter(([command]) => command === "import_project_beads")).toHaveLength(2);
+});
+
+it("reports a pending follow-up with its counts and recovers from an unavailable status check", async () => {
+  beadsStatus = async () => { throw { message: "Não foi possível consultar a pasta." }; };
+  const user = userEvent.setup();
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Conhecimento" }));
+  const recheck = await screen.findByRole("button", { name: "Verificar novamente" });
+  expect(screen.getByRole("alert")).toHaveTextContent("Não foi possível consultar a pasta.");
+  beadsStatus = async () => "available";
+  importBeads = async () => {
+    beadsStatus = async () => "pending_follow_up";
+    return { imported: 1, alreadyImported: 0, followUpQueued: false };
+  };
+  await user.click(recheck);
+  await user.click(await screen.findByRole("button", { name: "Importar tarefas do Beads" }));
+  await user.click(screen.getByRole("button", { name: "Confirmar importação" }));
+  expect(await screen.findByRole("button", { name: "Tentar enviar novamente" })).toBeEnabled();
+  expect(toast.warning).toHaveBeenCalledWith("Solicitação de revisão pendente", { description: "1 tarefa importada, 0 já importadas." });
+});
+
+it("ignores a previous group's status and checks the current group when documents are reloaded", async () => {
+  let oldStatus!: (status: string) => void;
+  beadsStatus = id => id === project.id ? new Promise(resolve => { oldStatus = resolve; }) : Promise.resolve("unavailable");
+  const user = userEvent.setup();
+  const onEditMembers = vi.fn();
+  const view = render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={onEditMembers} />);
+  await user.click(screen.getByRole("button", { name: "Conhecimento" }));
+  const nextProject = { ...project, id: "next-project" };
+  view.rerender(<ProjectOptions project={nextProject} projectUpdater={projectUpdater} onEditMembers={onEditMembers} />);
+  expect(call).toHaveBeenCalledWith("get_project_beads_import_status", { projectId: nextProject.id });
+  await act(async () => oldStatus("available"));
+  expect(screen.queryByRole("button", { name: "Importar tarefas do Beads" })).not.toBeInTheDocument();
+
+  const editor = await markdownSource(user, "Produto · Markdown");
+  await user.type(editor, "\nRascunho do grupo");
+  beadsStatus = async () => "available";
+  await user.click(screen.getByRole("button", { name: "Recarregar documentos" }));
+  expect(await screen.findByRole("button", { name: "Importar tarefas do Beads" })).toBeVisible();
+  expect(editor).toHaveValue("# Product\nRascunho do grupo");
 });
 
 it("loads HTTP options on demand and keeps its draft when switching sections", async () => {

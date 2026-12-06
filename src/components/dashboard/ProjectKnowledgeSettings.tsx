@@ -23,10 +23,11 @@ import { BootstrapResourcesContext } from "@/core/bootstrap-context";
 import { executionChoice, type ExecutionSelection } from "@/core/executors";
 import { libraryError } from "@/core/library";
 import { KNOWLEDGE_KINDS, knowledgeChanged, knowledgeDocumentSchema, knowledgeDraftSchema, knowledgeKey, knowledgeSnapshotSchema, type KnowledgeDocument, type KnowledgeDraft, type KnowledgeKind, type KnowledgeSnapshot } from "@/core/project-knowledge";
+import { ProjectBeadsImport } from "./ProjectBeadsImport";
 
 const phases: Record<string, string> = { scanning: "Analisando arquivos do projeto…", generating: "Gerando rascunho…", reconnecting: "Reconectando ao provedor…", cancelling: "Cancelando geração…" };
 
-export function ProjectKnowledgeSettings({ projectId }: { projectId: string }) {
+export function ProjectKnowledgeSettings({ projectId, showBeadsImport = false }: { projectId: string; showBeadsImport?: boolean }) {
   const bootstrap = useContext(BootstrapResourcesContext);
   const [snapshot, setSnapshot] = useState<KnowledgeSnapshot | null>(null);
   const [drafts, setDrafts] = useState<Record<string, KnowledgeDocument>>({});
@@ -35,6 +36,7 @@ export function ProjectKnowledgeSettings({ projectId }: { projectId: string }) {
   const [selection, setSelection] = useState<ExecutionSelection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [beadsRefreshVersion, setBeadsRefreshVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [phase, setPhase] = useState<string | null>(null);
   const [preview, setPreview] = useState<(KnowledgeDraft & { title: string }) | null>(null);
@@ -43,6 +45,7 @@ export function ProjectKnowledgeSettings({ projectId }: { projectId: string }) {
   const request = useRef(0);
   const job = useRef<string | null>(null);
   const mounted = useRef(true);
+  const reloadButton = useRef<HTMLButtonElement>(null);
 
   const reload = useCallback(() => {
     const id = ++request.current;
@@ -154,11 +157,16 @@ export function ProjectKnowledgeSettings({ projectId }: { projectId: string }) {
     <CardHeader className="border-b border-border">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2"><BookOpen className="size-4 text-onedark-cyan" />Conhecimento do projeto</CardTitle>
-        <Button variant="ghost" size="sm" disabled={loading || busy} onClick={() => { setLoading(true); void reload(); }}><RefreshCw className="size-3.5" />Recarregar documentos</Button>
+        <Button ref={reloadButton} variant="ghost" size="sm" disabled={loading || busy} onClick={() => {
+          setLoading(true);
+          if (showBeadsImport) setBeadsRefreshVersion(version => version + 1);
+          void reload();
+        }}><RefreshCw className="size-3.5" />Recarregar documentos</Button>
       </div>
       <CardDescription>Uma base editável para os agentes consultarem somente os trechos relevantes. Regras essenciais entram automaticamente no contexto do escopo correspondente.</CardDescription>
     </CardHeader>
     <CardContent className="min-w-0 space-y-4 pt-5">
+      {showBeadsImport && <ProjectBeadsImport key={projectId} projectId={projectId} refreshVersion={beadsRefreshVersion} fallbackFocus={reloadButton} />}
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       {!snapshot && loading && <div role="status" aria-label="Carregando conhecimento"><Skeleton className="mb-3 h-9 w-60" /><Skeleton className="h-64 w-full" /></div>}
       {snapshot && <>

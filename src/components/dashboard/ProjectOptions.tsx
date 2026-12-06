@@ -62,7 +62,7 @@ export function ProjectOptions({ project, projectUpdater, onEditMembers }: { pro
   }, [groupMode, selectedValue]);
   const panels = {
     general: <ProjectIdentitySettings key={`${project.id}:${project.name}:${project.path}:${project.icon ?? ""}:${project.color ?? ""}`} project={project} updater={projectUpdater} onEditMembers={onEditMembers} />,
-    knowledge: <ProjectKnowledgeSettings key={`${project.id}:${project.path}`} projectId={project.id} />,
+    knowledge: <ProjectKnowledgeSettings key={`${project.id}:${project.path}`} projectId={project.id} showBeadsImport={groupMode} />,
     learning: <ProjectLearningSettings key={`${project.id}:${project.path}`} projectId={project.id} />,
     repositories: <ProjectRepositoriesSettings key={`${project.id}:${project.path}`} projectId={project.id} projectPath={project.path} />,
     http: <Suspense fallback={<CardsSkeleton label="Carregando configurações HTTP" />}><ProjectHttpSettings key={project.id} projectId={project.id} /></Suspense>,

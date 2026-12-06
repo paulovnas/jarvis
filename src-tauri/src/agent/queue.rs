@@ -402,6 +402,13 @@ impl Session {
     }
 
     pub(super) fn reserve_next(&self) -> Result<Option<watch::Receiver<bool>>, AgentError> {
+        self.reserve_next_matching(None)
+    }
+
+    fn reserve_next_matching(
+        &self,
+        expected: Option<&str>,
+    ) -> Result<Option<watch::Receiver<bool>>, AgentError> {
         let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
         if data.active.is_some()
             || data.recovery.is_some()
@@ -422,6 +429,9 @@ impl Session {
         else {
             return Ok(None);
         };
+        if expected.is_some_and(|expected| message.id != expected) {
+            return Ok(None);
+        }
         let signal = self.reserve_routed_locked(
             &mut data,
             message.content,
@@ -432,6 +442,43 @@ impl Session {
         )?;
         data.extras.queue.remove(index);
         Ok(Some(signal))
+    }
+
+    fn append_beads_import_follow_up(&self, message: QueuedMessage) -> Result<bool, AgentError> {
+        let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
+        if self.journal_maintenance.load(Ordering::Acquire) {
+            return Err(journal_maintenance::maintenance_error());
+        }
+        if data.storage_failed {
+            return Err(AgentError::storage());
+        }
+        if data.turns.iter().any(|stored| {
+            stored.turn.id == message.id
+                || stored
+                    .turn
+                    .auxiliary_messages
+                    .iter()
+                    .any(|auxiliary| auxiliary.id == message.id)
+        }) || data
+            .extras
+            .queue
+            .iter()
+            .any(|queued| queued.id == message.id)
+        {
+            return Ok(false);
+        }
+        if data.extras.queue.len() >= 20 {
+            return Err(AgentError::new(
+                "queue_full",
+                "A fila deste grupo está cheia.",
+            ));
+        }
+        let mut queue = data.extras.queue.clone();
+        queue.push(message);
+        self.checkpoint(&mut data, "queue_checkpoint", &queue)?;
+        data.extras.queue = queue;
+        data.revision = next_revision();
+        Ok(true)
     }
 
     fn remove_queued(&self, id: &str) -> Result<QueuedMessage, AgentError> {
@@ -741,6 +788,127 @@ pub struct QueuedDelivery {
     snapshot: ChatSnapshot,
 }
 
+pub(crate) async fn queue_beads_import_follow_up(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    home: &Path,
+    project_id: &str,
+    message_id: &str,
+    content: &str,
+    resuming: bool,
+) -> Result<(), AgentError> {
+    let app_for_lookup = app.clone();
+    let state_for_lookup = state.clone();
+    let home_for_lookup = home.to_owned();
+    let project = project_id.to_owned();
+    let (conversation, speaker, choice) = tauri::async_runtime::spawn_blocking(move || {
+        let conversation = state_for_lookup.with_connection(&home_for_lookup, |db| {
+            crate::bots::open_conversation(
+                db,
+                &home_for_lookup,
+                crate::bots::BotChatTarget::Group(project),
+            )
+        })?;
+        let route = state_for_lookup.with_connection(&home_for_lookup, |db| {
+            crate::bots::conversation_route(db, &conversation)
+        })?;
+        let Some(crate::bots::ConversationRoute::Group {
+            admin_bot_id,
+            members,
+        }) = route
+        else {
+            return Err(AgentError::storage());
+        };
+        let admin = bot_runtime::member(&members, &admin_bot_id)?;
+        Ok::<_, AgentError>((
+            conversation,
+            bot_runtime::Speaker::from(admin),
+            bot_model::resolve(admin, Some(&app_for_lookup)).ok(),
+        ))
+    })
+    .await
+    .map_err(|_| AgentError::internal())??;
+    let agent = app.state::<AgentState>();
+    let oauth = app.state::<OpenAiCodexState>().inner().clone();
+    let persistence = app.state::<AppState>();
+    let session = agent
+        .runtime_session(app, &persistence, &conversation)
+        .await?;
+    if resuming
+        && agent
+            .histories
+            .has_group_user_message(&session.journal, message_id)?
+    {
+        return Ok(());
+    }
+    let fallback = workflow::settings::ModelChoice {
+        executor: crate::claude::Executor::Jarvis,
+        account: String::new(),
+        model: String::new(),
+        reasoning: None,
+        service_tier: None,
+        fallback: None,
+    };
+    let mut options = TurnOptions::auxiliary_text(choice.as_ref().unwrap_or(&fallback));
+    options.workflow = Some(workflow::Flow::Standard);
+    let new = session.append_beads_import_follow_up(QueuedMessage {
+        id: message_id.into(),
+        content: content.into(),
+        options,
+        parts: Vec::new(),
+        bot_speaker: Some(speaker),
+        auxiliary_for: None,
+        sent_at: None,
+        after_step: None,
+    })?;
+    if new {
+        if let Ok(snapshot) = session.snapshot() {
+            (session.emit)(snapshot);
+        }
+        let _ = app.emit("library:changed", ());
+    }
+    // Leave older requests and paused work alone. With no usable model, the
+    // scheduled turn remains in the group and can run after configuration.
+    if !new
+        || !choice
+            .as_ref()
+            .is_some_and(|model| bot_model::validate_for_turn(state, &oauth, home, model).is_ok())
+        || app
+            .state::<crate::core::CoreState>()
+            .require_ready(home)
+            .is_err()
+    {
+        return Ok(());
+    }
+    let Ok(activity) = crate::updater::begin_activity(app) else {
+        return Ok(());
+    };
+    let Ok(admission) = agent.begin_turn() else {
+        return Ok(());
+    };
+    let Ok(Some(signal)) = session.reserve_next_matching(Some(message_id)) else {
+        return Ok(());
+    };
+    if let Ok(snapshot) = session.snapshot() {
+        (session.emit)(snapshot);
+    }
+    spawn_run(
+        session,
+        state.clone(),
+        oauth,
+        app.state::<crate::mcp::McpState>().inner().clone(),
+        home.to_owned(),
+        app.clone(),
+        RunControl {
+            signal,
+            activity,
+            admission,
+            workflow_recovery: None,
+        },
+    );
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn remove_queued_message(
     app: tauri::AppHandle,
@@ -833,6 +1001,53 @@ mod tests {
     use super::*;
     use crate::agent::tests::Fixture;
     use std::fs;
+
+    #[test]
+    fn beads_import_follow_up_is_queued_once_behind_earlier_requests() {
+        let fixture = Fixture::new();
+        let session = crate::agent::tests::session(&fixture);
+        let scheduled = |id: &str, content: &str| QueuedMessage {
+            id: id.into(),
+            content: content.into(),
+            options: tests_options(),
+            parts: Vec::new(),
+            bot_speaker: None,
+            auxiliary_for: None,
+            sent_at: None,
+            after_step: None,
+        };
+        let earlier = "a123456789abcdef0123456789abcdef";
+        let follow_up = "b123456789abcdef0123456789abcdef";
+        assert!(session
+            .append_beads_import_follow_up(scheduled(earlier, "Earlier request"))
+            .unwrap());
+        assert!(session
+            .append_beads_import_follow_up(scheduled(follow_up, "Review project rules"))
+            .unwrap());
+        assert!(!session
+            .append_beads_import_follow_up(scheduled(follow_up, "Review project rules"))
+            .unwrap());
+        assert!(session
+            .reserve_next_matching(Some(follow_up))
+            .unwrap()
+            .is_none());
+        assert!(session.reserve_next().unwrap().is_some());
+        assert!(session
+            .reserve_next_matching(Some(follow_up))
+            .unwrap()
+            .is_none());
+        finish(&session, Ok(()));
+        assert!(session
+            .reserve_next_matching(Some(follow_up))
+            .unwrap()
+            .is_some());
+        assert!(!session
+            .append_beads_import_follow_up(scheduled(follow_up, "Review project rules"))
+            .unwrap());
+        let snapshot = session.snapshot().unwrap();
+        assert_eq!(snapshot.turns.last().unwrap().id, follow_up);
+        assert!(snapshot.queued_messages.is_empty());
+    }
 
     #[test]
     fn live_admission_does_not_resume_or_enqueue_an_old_request() {

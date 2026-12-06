@@ -1262,6 +1262,20 @@ impl HistoryState {
     pub(super) fn has_turn(&self, path: &Path, id: &str) -> Result<bool, AgentError> {
         self.with(path, |index| Ok(index.ids.contains(id)))
     }
+    pub(super) fn has_group_user_message(&self, path: &Path, id: &str) -> Result<bool, AgentError> {
+        self.with(path, |index| {
+            if index.ids.contains(id) || index.queue.iter().any(|message| message.id == id) {
+                return Ok(true);
+            }
+            for position in (0..index.entries.len()).rev() {
+                let turn = index.stored_turn(path, position)?.turn;
+                if turn.auxiliary_messages.iter().any(|message| message.id == id) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+    }
     pub(super) fn worker_snapshot(
         &self,
         path: &Path,

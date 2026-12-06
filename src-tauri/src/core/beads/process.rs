@@ -44,7 +44,7 @@ pub(super) fn command(package: &Path, workspace: &Path, session: &str) -> tokio:
     command
 }
 
-async fn drain(mut stream: impl AsyncRead + Unpin) -> std::io::Result<(Vec<u8>, bool)> {
+async fn drain(mut stream: impl AsyncRead + Unpin, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
     let mut result = Vec::new();
     let mut buffer = [0; 8192];
     let mut overflow = false;
@@ -53,7 +53,7 @@ async fn drain(mut stream: impl AsyncRead + Unpin) -> std::io::Result<(Vec<u8>, 
         if count == 0 {
             break;
         }
-        let keep = count.min((2 * 1024 * 1024_usize).saturating_sub(result.len()));
+        let keep = count.min(limit.saturating_sub(result.len()));
         result.extend_from_slice(&buffer[..keep]);
         overflow |= keep < count;
     }
@@ -61,8 +61,16 @@ async fn drain(mut stream: impl AsyncRead + Unpin) -> std::io::Result<(Vec<u8>, 
 }
 
 pub(super) async fn run(
+    command: tokio::process::Command,
+    signal: watch::Receiver<bool>,
+) -> Result<String, CoreError> {
+    run_bounded(command, signal, 2 * 1024 * 1024).await
+}
+
+pub(super) async fn run_bounded(
     mut command: tokio::process::Command,
     mut signal: watch::Receiver<bool>,
+    stdout_limit: usize,
 ) -> Result<String, CoreError> {
     if *signal.borrow() {
         return Err(super::super::cancelled_error());
@@ -92,7 +100,7 @@ pub(super) async fn run(
     let result = tokio::select! {
         _ = super::super::context::cancelled(&mut signal) => Err(super::super::cancelled_error()),
         _ = tokio::time::sleep(std::time::Duration::from_secs(90)) => Err(failure("O Beads excedeu o tempo limite. Consulte a tarefa antes de repetir uma alteração.")),
-        result = async { tokio::try_join!(child.wait(), drain(stdout), drain(stderr)) } => (|| {
+        result = async { tokio::try_join!(child.wait(), drain(stdout, stdout_limit), drain(stderr, 128 * 1024)) } => (|| {
             let (status, (output, overflow), (stderr, _)) = result.map_err(|_| failure("Não foi possível ler a resposta do Beads."))?;
             if !status.success() {
                 let detail = String::from_utf8_lossy(if output.is_empty() { &stderr } else { &output });
