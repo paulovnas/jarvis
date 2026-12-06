@@ -84,6 +84,7 @@ fn prepare(hub: &Hub) -> Result<Job, AgentError> {
         }
     };
     Ok(Job {
+        managed: None,
         bot: None,
         bot_parent_scope: None,
         custom_agent: None,

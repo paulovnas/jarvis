@@ -11,7 +11,7 @@ it("preserves optional usage display names and rejects invalid new names without
 
 it("keeps the complete alias suffix and formats only available quota data", () => {
   expect(aliasSuffix("openai-codex-paulo-trabalho")).toBe("paulo-trabalho");
-  expect(aliasSuffix("antigravity-pessoal")).toBe("pessoal");
+  expect(aliasSuffix("opencode-go-pessoal")).toBe("pessoal");
   expect(aliasSuffix("opencode-go-pessoal-trabalho")).toBe("pessoal-trabalho");
   expect(planLabel("go", "unknown")).toBe("Go");
   expect(planLabel("self_serve_business_prolite", "enterprise")).toBe("Business");

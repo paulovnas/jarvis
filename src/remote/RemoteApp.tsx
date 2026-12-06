@@ -290,7 +290,6 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
 
   const botManaged = selectedBundle?.botManaged === true;
   const selectedProject = library?.library.projects.find(project => project.id === selection.projectId);
-  const selectedWorkspace = library?.library.workspaces.find(workspace => workspace.id === selection.workspaceId);
   const selectedConversation = library?.library.conversations.find(conversation => conversation.id === selection.conversationId);
   const active = !!selectedBundle?.chat.activeTurnId || !!selectedBundle?.workflow?.agents.some(agent => ["queued", "running", "waiting"].includes(agent.status));
   const pendingDecision = !!(selectedBundle?.chat.pendingQuestion || selectedBundle?.chat.pendingApproval || selectedBundle?.chat.pendingAuthoring || selectedBundle?.workflow?.agents.some(agent => agent.pendingQuestion || agent.pendingApproval || agent.pendingAuthoring) || selectedBundle?.workflow?.validation && !selectedBundle.workflow.validation.submitted && !selectedBundle.workflow.validation.stale);
@@ -369,11 +368,11 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
     if (conversation && project) setSelection({ workspaceId: project.workspaceId, projectId: project.id, conversationId });
     else if (conversation?.projectId === null) setSelection({ workspaceId: null, projectId: null, conversationId });
   };
-  const back = () => setSelection(current => current.conversationId ? { ...current, conversationId: null } : current.projectId ? { ...current, projectId: null } : emptySelection);
+  const back = () => setSelection(current => current.conversationId ? { ...current, conversationId: null } : emptySelection);
   const needsYou = library?.runtime.filter(runtime => runtime.attention.length > 0) ?? [];
   const runtimeFor = (conversationId: string) => library?.runtime.find(runtime => runtime.conversationId === conversationId);
   const conversationIds = (projectIds: string[]) => library?.library.conversations.filter(item => item.projectId !== null && projectIds.includes(item.projectId)).map(item => item.id) ?? [];
-  const scopedIds = selection.projectId ? conversationIds([selection.projectId]) : selection.workspaceId ? conversationIds(library?.library.projects.filter(project => project.workspaceId === selection.workspaceId).map(project => project.id) ?? []) : library?.library.conversations.map(item => item.id) ?? [];
+  const scopedIds = selection.projectId ? conversationIds([selection.projectId]) : library?.library.conversations.map(item => item.id) ?? [];
   const scopeActivity = library ? aggregateActivity(library, scopedIds) : null;
   const pendingRows = needsYou.map(runtime => {
     const conversation = library?.library.conversations.find(item => item.id === runtime.conversationId);
@@ -390,8 +389,8 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
   const turns = selectedBundle ? Array.from(new Map([...(history?.turns ?? []), ...selectedBundle.chat.turns].map(turn => [turn.id, turn])).values()).sort((a, b) => a.createdAt - b.createdAt) : [];
   return <main className="remote-shell flex flex-col">
     <header className="remote-header flex shrink-0 items-center gap-2 border-b border-border bg-sidebar px-3 py-2">
-      {selection.workspaceId ? <Button variant="ghost" size="icon" className="cursor-pointer" aria-label="Voltar" onClick={back}><ArrowLeft /></Button> : <span className="remote-brand"><img src={logoIcon} alt="Jarvis" /></span>}
-      <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{selectedConversation?.title ?? selectedProject?.name ?? selectedWorkspace?.name ?? "Jarvis"}</p><p className="truncate text-xs text-muted-foreground">{selectedConversation ? `${selectedWorkspace?.name} / ${selectedProject?.name}` : selectedProject ? selectedWorkspace?.name : session?.name}</p></div>
+      {(selection.projectId || selection.conversationId) ? <Button variant="ghost" size="icon" className="cursor-pointer" aria-label="Voltar" onClick={back}><ArrowLeft /></Button> : <span className="remote-brand"><img src={logoIcon} alt="Jarvis" /></span>}
+      <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{selectedConversation?.title ?? selectedProject?.name ?? "Jarvis"}</p><p className="truncate text-xs text-muted-foreground">{selectedConversation ? selectedProject?.name : session?.name}</p></div>
       <Badge variant="outline" className="remote-connection" data-connected={connection === "connected"} aria-label={connection === "connected" ? "Conectado" : connection === "offline" ? "Sem rede" : "Reconectando"}>{connection === "connected" ? <Wifi aria-hidden="true" /> : <WifiOff aria-hidden="true" />}</Badge>
       <RemoteUsage load={loadUsage} />
       <Button variant="ghost" size="icon" className="cursor-pointer" aria-label="Desconectar celular" disabled={busy} onClick={() => { void logout(); }}><LogOut /></Button>
@@ -413,7 +412,7 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
             lock.current = true; setBusy(true);
             void client.history(conversationId, history?.start ?? selectedBundle.chat.history?.start ?? 0).then(page => setOlder(current => ({ ...current, [conversationId]: { start: page.history.start, turns: [...page.turns, ...(current[conversationId]?.turns ?? [])] } }))).catch(cause => toast.error(cause instanceof Error ? cause.message : "Não foi possível carregar o histórico.")).finally(() => { lock.current = false; setBusy(false); });
           }}>Carregar mensagens anteriores</Button>}
-          {turns.length === 0 && <Empty><EmptyHeader><EmptyTitle>Esta conversa está pronta</EmptyTitle><EmptyDescription>Escolha um fluxo ou agente e envie sua mensagem.</EmptyDescription></EmptyHeader></Empty>}
+          {turns.length === 0 && <Empty><EmptyHeader><EmptyTitle>Esta conversa está pronta</EmptyTitle><EmptyDescription>Envie sua primeira mensagem.</EmptyDescription></EmptyHeader></Empty>}
           {turns.map(turn => <article key={turn.id} className="flex min-w-0 flex-col gap-3"><UserMessage content={turn.user} />
             <section className="flex min-w-0 flex-col gap-3 px-1" aria-label="Resposta do Jarvis"><AuxiliaryMessages turn={turn} boundary={0} />{turn.steps.map((step, index) => <Fragment key={index}><div className="min-w-0 flex flex-col gap-2">
               {step.summary && <Collapsible className="remote-reasoning"><CollapsibleTrigger render={<Button variant="ghost" className="cursor-pointer justify-start whitespace-normal" />}><Activity data-icon="inline-start" />Raciocínio<ChevronDown data-icon="inline-end" /></CollapsibleTrigger><CollapsibleContent><p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{step.summary}</p></CollapsibleContent></Collapsible>}
@@ -434,26 +433,24 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
       }} onCancel={selectedBundle?.chat.activeTurnId ? () => { void onAction("cancel", { conversationId: selection.conversationId, turnId: selectedBundle.chat.activeTurnId }); } : undefined} /></footer>
     </> : <div className="remote-scroll remote-library flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
       {!library ? <CardsSkeleton label="Carregando biblioteca" /> : <>
-        <div className="remote-library-heading"><p className="micro-label">{selection.projectId ? "Conversas" : selection.workspaceId ? "Projetos" : "Espaços"}</p><h1>{selection.projectId ? "Acompanhe as conversas" : selection.workspaceId ? "Seus projetos" : "Seu Jarvis por perto"}</h1>{scopeActivity && <ActivityCounts activity={scopeActivity} />}</div>
+        <div className="remote-library-heading"><p className="micro-label">{selection.projectId ? "Conversas" : "Projetos"}</p><h1>{selection.projectId ? "Acompanhe as conversas" : "Seus projetos"}</h1>{scopeActivity && <ActivityCounts activity={scopeActivity} />}</div>
         {library.discoveringAttention && <p role="status" className="remote-discovery text-xs text-muted-foreground"><Activity aria-hidden="true" />Verificando pendências…</p>}
         {library.attentionDiscoveryFailed && <Alert><AlertTitle>Pendências incompletas</AlertTitle><AlertDescription>Algumas conversas não puderam ser verificadas. O Jarvis tentará novamente.</AlertDescription></Alert>}
         {needsYou.length > 0 && <Card size="sm" className="remote-attention-card"><CardHeader><CardTitle><CircleAlert aria-hidden="true" />Precisa de você <span className="font-mono">{needsYou.length}</span></CardTitle></CardHeader><CardContent className="flex flex-col gap-2">{pendingRows}</CardContent></Card>}
-        <div className="remote-navigation-list" aria-label={selection.projectId ? "Conversas do projeto" : selection.workspaceId ? "Projetos do espaço" : "Espaços disponíveis"}>
+        <div className="remote-navigation-list" aria-label={selection.projectId ? "Conversas do projeto" : "Projetos disponíveis"}>
         {selection.projectId ? library.library.conversations.filter(item => item.projectId === selection.projectId).sort((a, b) => (b.lastActivityAt ?? b.createdAt) - (a.lastActivityAt ?? a.createdAt)).map(conversation => {
           const runtime = runtimeFor(conversation.id);
           const activity = aggregateActivity(library, [conversation.id]);
           return <NavigationCard key={conversation.id} title={conversation.title} subtitle={runtime?.attention.length ? Array.from(new Set(runtime.attention.map(item => attentionLabels[item.kind]))).join(" · ") : selectedProject?.name ?? "Conversa"} icon={<MessageSquare />} status={activity.status} onOpen={() => selectConversation(conversation.id)}>
             <StatusBadge status={activity.status}>{runtime?.attention.length ? "Precisa de você" : runtime?.compacting ? "Compactando" : runtime?.status ? runtimeLabels[runtime.status] : runtime?.activeTurnId ? "Executando" : "Pronta"}</StatusBadge>
           </NavigationCard>;
-        }) : selection.workspaceId ? library.library.projects.filter(item => item.workspaceId === selection.workspaceId).map(project => {
+        }) : library.library.projects.map(project => {
           const ids = conversationIds([project.id]); const activity = aggregateActivity(library, ids);
-          return <NavigationCard key={project.id} title={project.name} subtitle={`${ids.length} conversa${ids.length === 1 ? "" : "s"}`} icon={<Folder />} status={activity.status} onOpen={() => setSelection(current => ({ ...current, projectId: project.id, conversationId: null }))}><ActivityCounts activity={activity} /></NavigationCard>;
-        }) : library.library.workspaces.map(workspace => {
-          const projects = library.library.projects.filter(project => project.workspaceId === workspace.id); const activity = aggregateActivity(library, conversationIds(projects.map(project => project.id)));
-          return <NavigationCard key={workspace.id} title={workspace.name} subtitle={`${projects.length} projeto${projects.length === 1 ? "" : "s"} · ${activity.total} conversa${activity.total === 1 ? "" : "s"}`} icon={<Layers3 />} status={activity.status} onOpen={() => setSelection({ workspaceId: workspace.id, projectId: null, conversationId: null })}><ActivityCounts activity={activity} /></NavigationCard>;
+          return <NavigationCard key={project.id} title={project.name} subtitle={`${ids.length} conversa${ids.length === 1 ? "" : "s"}`} icon={<Folder />} status={activity.status} onOpen={() => setSelection({ workspaceId: project.workspaceId, projectId: project.id, conversationId: null })}><ActivityCounts activity={activity} /></NavigationCard>;
+
         })}
         </div>
-        {(selection.projectId ? !library.library.conversations.some(item => item.projectId === selection.projectId) : selection.workspaceId ? !library.library.projects.some(item => item.workspaceId === selection.workspaceId) : !library.library.workspaces.length) && <Empty><EmptyHeader><EmptyTitle>Nenhum item por aqui</EmptyTitle><EmptyDescription>Crie espaços, projetos e conversas no Jarvis do computador.</EmptyDescription></EmptyHeader></Empty>}
+        {(selection.projectId ? !library.library.conversations.some(item => item.projectId === selection.projectId) : !library.library.projects.length) && <Empty><EmptyHeader><EmptyTitle>Nenhum item por aqui</EmptyTitle><EmptyDescription>Adicione projetos e conversas no Jarvis do computador.</EmptyDescription></EmptyHeader></Empty>}
       </>}
     </div>}
     <Toaster position="top-center" />

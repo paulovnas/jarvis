@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Maximize2, Minimize2, Minus, X } from "lucide-react";
-import { JarvisLogo } from "@/components/JarvisLogo";
+import { MutiraLogo } from "@/components/MutiraLogo";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/hint";
 
@@ -126,7 +126,7 @@ export function TitleBar() {
       {isMac && !isFullscreen && controls}
       <div id="titlebar-left-navigation" className="flex shrink-0 items-center" />
       <div data-tauri-drag-region className="flex min-w-0 items-center">
-        <JarvisLogo variant="horizontal" alt="Jarvis" className="pointer-events-none h-6 w-auto shrink-0" />
+        <MutiraLogo variant="horizontal" alt="Mutira" className="pointer-events-none h-6 w-auto shrink-0" />
       </div>
       <div data-tauri-drag-region className="h-full flex-1" />
       <div id="titlebar-right-navigation" className="flex shrink-0 items-center" />

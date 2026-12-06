@@ -1,211 +1,82 @@
 <p align="center">
-  <img src="public/v2/png/jarvis-banner@2x.png" width="640" alt="Jarvis" />
+  <img src="public/mutira.png" width="96" height="96" alt="Mutira app icon" />
 </p>
+
+<h1 align="center">Mutira</h1>
+
+<p align="center">A desktop workspace for chatting with AI bots and collaborating on software projects.</p>
 
 <p align="center">
-  <strong>Seus projetos, modelos e agentes em um só lugar.</strong><br />
-  Um aplicativo desktop para desenvolver software de forma assistida por inteligência artificial.
+  <a href="https://github.com/paulovnas/jarvis/releases">Releases</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#development">Development</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/paulovnas/jarvis/releases"><img src="https://img.shields.io/github/v/release/paulovnas/jarvis?include_prereleases&label=vers%C3%A3o&color=61afef&style=flat-square" alt="Versão do Jarvis" /></a>
-  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-969eac?style=flat-square&logo=apple&logoColor=white" alt="Disponível para macOS com Apple Silicon" />
-  <img src="https://img.shields.io/badge/idioma-pt--BR-98c379?style=flat-square" alt="Interface em português do Brasil" />
-</p>
+Mutira is the next version of Jarvis. Chat with Muti, the principal bot, or put together a team for a project. Bring your own model accounts and choose how each bot works. The app interface is in Brazilian Portuguese.
 
-<p align="center">
-  <a href="https://github.com/paulovnas/jarvis/releases">Baixar Jarvis</a> ·
-  <a href="#primeiros-passos">Primeiros passos</a> ·
-  <a href="#desenvolvimento">Desenvolvimento</a>
-</p>
+## Getting started
 
-## O que é o Jarvis
+The macOS build targets **Apple Silicon on macOS 13 or later**. Open the DMG from [Releases](https://github.com/paulovnas/jarvis/releases) and drag the app to **Applications**. Older releases may use the Jarvis name.
 
-O Jarvis reúne conversas com IA, arquivos, terminais, navegador, planejamento e acompanhamento de tarefas em uma interface desktop. Você conecta seus próprios provedores, escolhe os modelos de cada agente e acompanha o trabalho em vários projetos sem perder o contexto.
+1. Follow the setup to install the Core components, connect a provider, and choose your first model. Git and GitHub CLI are optional during setup. Git enables version control, and GitHub CLI enables pull request operations.
+2. Open **Configurações** and set **Seu nome** so bots can address you in group conversations. Use the search field to find settings by name or topic.
+3. Start with Muti in the sidebar, or choose **Criar grupo** and select the project's root folder. The first message from the group admin explains how to set up repositories, project knowledge, and learnings.
 
-Os agentes podem investigar o projeto, consultar documentação, editar arquivos, executar comandos, navegar pelo código, usar MCPs e realizar verificações. Operações sensíveis, validações e publicações podem ser apresentadas para sua revisão antes da execução.
+## Bots and project groups
 
-O Jarvis evolui continuamente. Relate problemas e sugestões nas [issues do projeto](https://github.com/paulovnas/jarvis/issues).
-
-## Principais recursos
-
-| Área | O que o Jarvis oferece |
+| Scope | Where the bot works |
 | --- | --- |
-| **Organização** | Workspaces, projetos e conversas persistentes, reordenação por arrastar e soltar, rascunhos por chat e indicadores de atividade, mensagens não lidas e terminais abertos. |
-| **Chat** | Raciocínio em tempo real, chamadas de ferramentas agrupadas, blocos de código destacados, anexos, imagens geradas, perguntas interativas e fila de mensagens que pode ser reordenada, editada ou enviada durante a execução. |
-| **Agentes e fluxos** | Agentes nativos e personalizados, uso individual ou em fluxos, permissões por ferramenta e editor visual em canvas. Alterações de agentes e fluxos feitas pela IA exigem aprovação. |
-| **Planejamento** | Tasks para agentes diretos e planos persistentes com épicos, tarefas, dependências, comentários e validações nos fluxos Planejado e Completo. |
-| **Ambiente** | Explorer, visualização de arquivos, diff das alterações, terminal configurável, processos persistentes, navegador integrado, LSP e patch transacional. |
-| **Imagens** | Gerador de imagens especializado, variações com o provedor configurado e preparação local no ComfyUI: tamanho, remoção de fundo e exportação PNG, JPG ou WEBP. Resultados podem ser ampliados e salvos pelo chat. |
-| **Detalhes do projeto** | Métricas de uso, atividade dos agentes, Kanban e opções próprias de publicação para cada projeto. |
-| **Desktop** | Notificações do sistema, badges de mensagens não lidas, prevenção de repouso, atalhos controlados, backup de configurações e atualização automática do aplicativo e dos recursos. Assistente flutuante opcional no macOS, Windows e Linux com X11. |
+| **Global** | Has a direct chat in the sidebar and can join any group. Each global bot has a managed working folder, including a folder for artifacts, under `~/.jarvis/bots/`. |
+| **Project group** | Belongs to one group and uses that project's root folder. Use **Importar de outro grupo** to create an independent copy of the configuration in a different group. The imported bot starts with its own memory and conversations. |
 
-### Jarvito desktop companion
+Change **Escopo do bot** in its profile to move it into a project. Existing groups retain local copies of its prior configuration and keep their chats. When a global bot becomes project-owned, its former global chat is kept for use if the bot returns to global scope. Within the sidebar, drag bots and projects into sections. Right-click a section to rename it. Expanded and collapsed sections are remembered.
 
-Enable **Configurações → Geral → Assistente na área de trabalho** on macOS,
-Windows or Linux with X11. Drag the original, transparent robot to place it; its position survives
-restarts. Click it to expand the animated island around its current screen position;
-Jarvito keeps the nearest corner as the island opens and closes. It shows agents,
-subagents, active time, questions, recent results and provider usage. Speech bubbles
-return after dragging and describe the actual response or error. Clicking outside
-collapses the island smoothly. Motion pauses when hidden and respects reduced motion.
+In a group, type `@` to find and mention a bot. Bots can send each other messages while work is in progress, and the shared chat carries the context between turns. The project planner can record epics, tasks, and dependencies in Beads. The conversation's progress panel shows the shorter list of tasks for the current work. **Kanban** sits beside **Chat**, terminals open from the composer, and **Detalhes** gives access to group options.
 
-The character uses a locally bundled Rive vector rig with coordinated expressions,
-gestures and blended transitions. The Canvas runtime and both WASM variants are
-packaged with the application; animation does not contact a CDN or an AI provider.
-The original artwork and choreography are reproducible with
-`bun scripts/generate-jarvito-rive.mjs`; `--check` verifies the committed asset.
-The Sobo marketplace character informed motion quality only; its artwork is not
-distributed. The rig uses the public input API supported by the pinned runtime.
+Use **Abrir chat individual** to talk to one bot in a separate tab with its own history and the project's tools. The picker includes bots owned by the project and global bots. **Continuar no grupo** lets you review the context to bring back to the group chat. Closing an individual tab deletes that session after confirmation.
 
-The Chat tab supports general conversations without choosing a folder, project
-discovery across workspaces and access to existing chats. Project proposals require
-explicit confirmation before creating or continuing a project conversation. This
-handoff and subsequent messages reuse the normal agent runtime without moving the
-main window or its navigation selection. The general conversation has no project
-filesystem, shell or MCP tools. Detailed approvals can open their chat explicitly.
+Muti's global chat can manage bot profiles, groups, and sidebar sections at your request. In a group, administration applies to that group's roster and profiles. Bots can react to messages and use an emoji alone when it conveys the response. Click a reaction to see who reacted. Questions appear in the conversation, and the selected or typed answer remains in the history.
 
-The companion remains available while Jarvis is minimized, never resumes chats
-just by observing them and does not activate another window on activity updates.
-On macOS, an independent nonactivating panel handles companion interactions; the
-Dock restores the main window even while the companion remains visible. Closing
-Jarvis still exits the application. Linux companion interactions are validated in X11 sessions.
+### Models and temporary subagents
 
-## Fluxos e agentes
+Set the main model and reasoning level per bot. The direct composer can update the bot's main model. An optional reserve model can handle a run when the main one is unavailable. The next run starts by trying the main model again.
 
-Os fluxos nativos cobrem diferentes níveis de coordenação:
+Enable **Subagentes** in a bot's profile, add the models and reasoning levels it can use, and set how many can run in parallel. The bot can use the same model for several assignments. The badge beside its activity shows the temporary runs and opens their details. Subagents return their work to the parent bot for review.
 
-| Fluxo | Para que serve |
+## Desktop
+
+The bot dock pins bots and groups for quick access. Drag it vertically or use its settings to choose a screen edge. It shows active work, questions, reactions, and unread replies. Opening a conversation in the app clears its unread indicator once the latest messages are visible. The dock chat offers a compact view with a shortcut to open the full conversation.
+
+Enable **Dock na área de trabalho** under **Configurações → Geral** to keep it available while Mutira is minimized. In **Aparência**, choose **Cor de destaque** for the top-bar logo and interface controls. The default is pear green. The status bar shows app and resource updates, the clock, and provider usage when the account exposes it.
+
+The Mutira mark in the macOS menu bar gives you shortcuts to open the app, settings, and running or recent chats.
+
+## Providers and tools
+
+| Provider | Connection |
 | --- | --- |
-| **Padrão** | Trabalhar diretamente com o Construtor em implementações e ajustes gerais. |
-| **Designer** | Investigar, projetar e implementar interfaces com foco em experiência e acabamento visual. |
-| **Imagens** | Criar e preparar assets estáticos com o Gerador de imagens e workflows do ComfyUI. |
-| **Planejado** | Criar um plano persistente e delegar a execução aos agentes adequados. |
-| **Completo** | Coordenar planejamento, investigação, documentação, design, construção e revisão. |
+| **OpenAI Codex** | Connect a ChatGPT account in the browser. |
+| **xAI OAuth** | Connect a Grok account. The usage display shows the weekly window when available to the account. |
+| **OpenCode Go** | Connect with an OpenCode Go key. |
+| **Custom** | Set a base URL, API key, and OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages protocol. |
+| **Claude Code / Muse Code** | Connect the local installation through its settings in Mutira. |
 
-Em **Configurações → Workflow**, você pode consultar as instruções dos agentes nativos, selecionar provedor, modelo e raciocínio e criar seus próprios agentes e fluxos. Agentes personalizados podem ser individuais, exclusivos de fluxos ou mistos. Os fluxos nativos também podem ser visualizados no canvas em modo somente leitura.
+- **Images and artifacts.** Choose an active ChatGPT account in **Configurações → Provedores → Ferramentas → Gerar imagens** to use GPT Image 2. The image account is configured separately from the chat model. Generated images appear as attachments and can be reused in versioned artifacts from the same conversation. Open **Artefatos** to view or download them.
+- **MCPs and extensions.** Manage servers, skills, plugins, and hooks in Settings. Enabled global MCPs are available to eligible direct bot chats. Project chats can use their project's tools and configured integrations.
+- **Computer use.** Enable **Uso do computador** for the individual bot. On macOS, review the driver and system permissions under **Configurações → Ferramentas → Uso do computador**. An enabled bot can inspect permitted windows and interact with the mouse and keyboard in direct and group chats.
+- **Project tools.** Project chats can work with files, Git, the integrated terminal, browser, and Core tools. The Core manages Beads for persistent planning, Graft and Context Mode for navigating and retrieving code, language servers, and ComfyUI for local image processing. Context7 is optional. The integrated browser uses the bundled Chromium Embedded Framework. You can also connect a selected tab from your own browser. [Browser extension setup](docs/CHROMIUM-EXTENSION.md)
 
-Nos fluxos Planejado e Completo, o Inspector acompanha o agente em atividade, o plano da conversa, os itens de validação e os arquivos alterados. Nos modos diretos, a lista de tasks mostra o trabalho concluído, atual e pendente.
+## Local data and updates
 
-## Core
+Settings and conversation data live under `~/.jarvis`. Provider credentials use the operating system's secure storage. Prompts, attachments, and relevant tool content are sent to the providers or services used for the conversation.
 
-O Core reúne ferramentas essenciais e o Context7, opcional. Versões, integridade, atualizações, diagnóstico, reparo e cancelamento de downloads ficam em **Configurações → Ferramentas → Core**. Os pacotes gerenciados e seus runtimes privados são armazenados em `~/.jarvis`.
+**Configurações → Geral → Backup e restauração** exports a settings ZIP. Projects, conversations, and provider accounts remain in their local installation. Keep project folders with their knowledge documents, and use the separate project export for learnings. Deleting a project preserves the files in the selected root folder. Deleting a global bot after removing its group memberships deletes its managed folder and direct chat.
 
-| Componente | Papel no Jarvis |
-| --- | --- |
-| [Context-mode](https://github.com/mksglu/context-mode) | Indexa e recupera conteúdo sob demanda para economizar contexto em leituras, buscas e análises extensas. |
-| [Graft](https://github.com/trailhq/Graft) | Localiza código, símbolos, APIs e dependências em um grafo estrutural privado, atualizado sob demanda. Trabalha com o Context-mode, que conserva os resultados extensos e o histórico. Não usa modelo, chave ou serviço externo. |
-| [Ponytail](https://github.com/DietrichGebert/ponytail) | Fornece diretrizes de execução e revisão de código para reduzir ruído e retrabalho. |
-| [Beads](https://github.com/gastownhall/beads) | Mantém épicos, tarefas, dependências e comentários persistentes por projeto. |
-| [Context7](https://github.com/upstash/context7) | Opcional: consulta documentação e exemplos atualizados de bibliotecas. A chave fica no armazenamento seguro do sistema. |
-| [Servidores LSP](https://github.com/typescript-language-server/typescript-language-server) | Localiza definições, referências, símbolos e diagnósticos em projetos TypeScript, JavaScript e Python. Rust e Go usam a toolchain do projeto quando disponível. |
-| [ComfyUI](https://github.com/Comfy-Org/ComfyUI) | Executa workflows locais de preparação de imagens, redimensionamento, remoção de fundo e exportação PNG/JPG/WEBP. Usa um ambiente Python privado e a imagem produzida pelo provedor configurado, sem exigir créditos da ComfyUI ou modelos locais de difusão. |
+The status bar surfaces app and resource updates. App updates are signature-checked. Core packages and skills update separately.
 
-Para criar imagens, selecione o fluxo **Imagens** ou o agente **Gerador de imagens**. Ele também pode participar de fluxos personalizados e é acionado como subagente quando outro agente precisa gerar uma imagem. Seu modelo de raciocínio, configurado em **Workflow → Imagens**, interpreta o pedido e coordena o trabalho; o provedor de geração continua sendo o escolhido em **Provedores → Ferramentas → Gerar imagens**. A integração preserva essa configuração.
+## Development
 
-Cada pedido pode produzir até quatro variações. O ComfyUI prepara as imagens finais, com tamanho configurável, remoção de fundo e exportação PNG, JPG ou WEBP; o upscale usa interpolação, sem prometer novos detalhes generativos. Os resultados aparecem no chat, com ampliação e opção de salvar, e podem ser exportados para uma pasta do projeto quando solicitado. Workflows e relatórios ficam junto dos anexos. Refinar uma imagem existente usa o processamento local, sem repetir a chamada ao provedor de geração.
-
-Se um componente essencial estiver ausente ou inválido, o Jarvis bloqueia novas interações e abre o fluxo de **Diagnóstico e Reparo** para corrigir ou reinstalar o recurso.
-
-## Provedores, ferramentas e extensões
-
-O Jarvis aceita várias contas, que podem ser ativadas ou desativadas sem perder a configuração:
-
-| Provedor | Conexão |
-| --- | --- |
-| **OpenAI Codex** | Login com a conta ChatGPT pelo navegador. |
-| **Antigravity** | Login pelo navegador e catálogo compatível com a conta conectada. |
-| **Custom** | Alias próprio, URL base, chave de API e protocolo OpenAI Chat Completions, OpenAI Responses ou Anthropic Messages. |
-
-Modelos Custom podem receber contexto, capacidades e níveis de raciocínio do catálogo quando o ID é reconhecido, ou ser configurados manualmente. O seletor do chat organiza provedor, modelo e raciocínio e preserva a escolha por conversa.
-
-No provedor OpenAI Codex, **Ultra** é uma opção do cliente. O Jarvis envia o esforço compatível indicado pelo catálogo do modelo, com preferência por Máximo quando não há uma indicação específica. A seleção de Ultra é preservada na conversa; a coordenação dos subagentes continua seguindo o fluxo configurado no Jarvis.
-
-Em **Configurações → Provedores → Ferramentas**, Web Search e Vision podem herdar o modelo do chat ou usar outra seleção. A geração de imagens usa um provedor Antigravity compatível e apresenta progresso e resultado diretamente na conversa.
-
-Outras extensões ficam disponíveis sob demanda:
-
-- **MCPs:** servidores locais ou remotos, teste de conexão, descoberta de ferramentas e ativação individual.
-- **Extensão externa:** integração opcional para inspecionar uma aba do seu navegador pessoal quando você a escolhe ou solicita isso explicitamente. A navegação dos agentes usa o Chromium incluído no Jarvis; não há um seletor global de navegador. Configure a extensão em **Configurações → Navegador** e consulte [instalação e capacidades](docs/CHROMIUM-EXTENSION.md).
-- **Skills:** instruções locais, pastas `.agents/skills` e atalhos simbólicos, Marketplace, detalhes em Markdown, atualização, ativação e remoção.
-- **Ferramentas dos agentes:** busca de arquivos, terminal, processos, navegador, LSP, Context-mode, patch, perguntas, tarefas, leitura de skills e MCPs. Cada agente personalizado pode receber somente as permissões necessárias.
-
-O catálogo enviado ao modelo é reduzido de acordo com a intenção e as permissões do agente. Resultados de leitura local podem ser reutilizados enquanto o arquivo não mudar, reduzindo chamadas e tokens desperdiçados.
-
-## Detalhes e publicação assistida
-
-A tela **Detalhes** possui três abas:
-
-- **Geral:** métricas do projeto, conversas, tokens, cache, ferramentas e atividade recente.
-- **Kanban:** tarefas persistentes, filtros, comentários e detalhes dos planos.
-- **Opções:** instruções de commit e política de pull request próprias do projeto.
-
-O botão **Publicar** no Inspector pede que a IA prepare uma proposta com os arquivos exatos, mensagens de commit, branches, pull requests e merges. A proposta aceita repositórios Git aninhados e só executa o que você aprovar. A opção de perguntar sobre PR ou PR e merge exige o [GitHub CLI](https://cli.github.com/) instalado e autenticado; cada autorização é explícita e descartável.
-
-## Primeiros passos
-
-As novas versões são para **macOS 13 ou superior com Apple Silicon**. Baixe o `.dmg` em [Releases](https://github.com/paulovnas/jarvis/releases), abra-o e copie o Jarvis para **Aplicativos**. Instaladores anteriores de Windows e Linux estão no histórico de releases.
-
-O onboarding conduz cinco etapas:
-
-1. Conhecer os recursos principais e, se necessário, restaurar um backup antes de configurar a máquina.
-2. Instalar os seis componentes essenciais do Core. O Context7 continua disponível como uma integração opcional de documentação.
-3. Verificar **Git** e **GitHub CLI**. Os dois são opcionais; quando ausentes, o Jarvis oferece Homebrew no macOS, WinGet no Windows ou instruções oficiais compatíveis com o sistema. Com Git instalado, também informa se nome e e-mail estão prontos para commits; com GitHub CLI, informa se a conta está autenticada.
-4. Conectar ao menos um provedor e configurar as ferramentas de IA.
-5. Dar um nome ao workspace padrão e adicionar a pasta do primeiro projeto.
-
-Git é necessário para versionamento e publicação. Configure `git config --global user.name` e `git config --global user.email` antes do primeiro commit; um projeto também pode definir essa identidade localmente. O GitHub CLI é necessário somente para criar ou mesclar pull requests pelo Jarvis; autentique-o com `gh auth login` antes do primeiro uso.
-
-Não é necessário instalar Bun, Node.js, Python, Rust, Cargo, Visual Studio, Chrome, WebView2 ou Playwright para usar o Jarvis. O navegador integrado usa o Chromium Embedded Framework (CEF), incluído no aplicativo e atualizado junto com ele. O navegador integrado usa uma sessão própria. O Core mantém seus próprios runtimes para outras ferramentas. Toolchains adicionais pertencem ao projeto aberto: o Jarvis os detecta quando um comando de build, teste ou linguagem realmente precisar deles. No Windows, PowerShell 7, Git Bash e WSL são opções de terminal, não pré-requisitos.
-
-O macOS pode pedir autorização adicional porque as versões atuais ainda não possuem notarização Apple. Use **Ajustes do Sistema → Privacidade e Segurança** se necessário.
-
-## Conversas e experiência desktop
-
-- O histórico é carregado sob demanda, e a compactação automática preserva o contexto quando a conversa se aproxima do limite configurado.
-- O andamento mostra tempo de execução, raciocínio e grupos de ferramentas; ao finalizar, o painel recolhe para destacar a resposta.
-- Mensagens escritas ficam salvas por conversa. Se o agente estiver trabalhando, novas mensagens podem entrar na fila ou ser enviadas imediatamente como orientação adicional.
-- Notificações avisam sobre conclusão, perguntas, validações e falhas. Em fluxos coordenados, a conclusão pertence ao fluxo inteiro.
-- Alertas de uso podem ser configurados por conta e janela de limite. A statusbar mostra consumo, reserva ou déficit, tempo até a renovação e a posição esperada pelo tempo decorrido.
-- O terminal integrado respeita shell, argumentos, fonte e tamanho definidos pelo usuário. Terminais e processos ficam na aba **Terminais** dos detalhes do projeto, compartilhados entre suas conversas. Trocar ou excluir um chat preserva os processos; encerrá-los explicitamente ou excluir o projeto termina sua execução.
-- A opção de repouso pode ficar desligada, acompanhar execuções ativas ou permanecer ligada enquanto o Jarvis estiver aberto.
-
-### Windows system tray
-
-On Windows, closing the main window minimizes Jarvis to the system tray by default.
-Jarvito and running tasks stay active. Change this in **Configurações → Geral →
-Aplicativo → Ao fechar o Jarvis**. Right-click the tray icon to open up to four
-running chats and four recent chats, open Jarvis, Settings or About, or quit.
-Recent chats follow their last activity across all spaces and global conversations.
-Chat names use up to 28 characters and project names up to 18, including `...`.
-**Encerrar** always requests an actual exit, with the usual confirmation for active work.
-Tray integration is currently exclusive to Windows.
-
-## Backup, dados e privacidade
-
-Configurações, conversas, recursos e dados locais ficam em `~/.jarvis`. Credenciais são protegidas pelo **Acesso às Chaves** no macOS, pelo armazenamento seguro do Windows e pelo **Secret Service** no Linux. Prompts, anexos e o conteúdo necessário das ferramentas são enviados somente aos provedores e serviços usados na conversa.
-
-Em **Configurações → Geral → Exportar e importar**, um arquivo ZIP reúne as preferências gerais, agentes, fluxos, skills e configurações de MCP. Ele não inclui workspaces, projetos, conversas, histórico, pacotes do Core, contas de provedores, credenciais de IA, vínculos de modelos, layout da janela, abas abertas ou dimensões dos painéis. Após a importação, o Jarvis permite associar agentes aos modelos disponíveis nesta instalação.
-
-O ZIP registra o sistema de origem. Ao restaurar em outra plataforma, Jarvis redefine automaticamente shell, argumentos de terminal e fontes que não possam funcionar no destino, preservando as demais preferências. MCPs locais podem referenciar caminhos, executáveis ou chaves próprios da máquina de origem; revise-os antes de ativá-los. Configurações de MCP podem conter segredos, portanto guarde o ZIP em local seguro.
-
-Excluir um projeto remove seu registro e o histórico do Jarvis após confirmação. **A pasta e os arquivos do projeto no disco não são apagados.** Excluir um workspace também preserva as pastas dos projetos, mas remove seu histórico de conversas.
-
-## Atualizações
-
-Antes de abrir a interface principal, a tela de inicialização verifica configuração, Core, provedores e recursos necessários. Verificações não essenciais podem ser ignoradas; a consulta de atualizações de skills acontece fora desse caminho para manter a abertura rápida.
-
-A statusbar informa quando há uma nova versão do aplicativo ou atualizações de recursos. A janela correspondente mostra notas, itens disponíveis e progresso, inclusive downloads sem tamanho total conhecido. Atualizações do app têm assinatura verificada e reiniciam o Jarvis automaticamente. Atualizações do Core e das skills são instaladas separadamente.
-
-Versões beta recebem novas betas e versões estáveis; instalações estáveis recebem somente versões estáveis.
-
-## Desenvolvimento
-
-O projeto usa **Tauri v2 e Rust** no backend, com **React 19, TypeScript estrito, Tailwind CSS v4, shadcn/ui e Bun** na interface.
-
-No macOS, instale [Bun](https://bun.sh/), [Rust](https://www.rust-lang.org/tools/install), Git, CMake, Ninja e as ferramentas de linha de comando do Xcode.
-
-O launcher `bun run tauri` prepara o CLI e o bundler da revisão Tauri com suporte a CEF fixada pelo projeto. Use esse comando para desenvolvimento e empacotamento: o aplicativo precisa do Chromium e dos seus processos auxiliares no bundle completo. Preserve as revisões do runtime, dos plugins e do CLI, junto com `Cargo.lock`; a primeira preparação pode demorar enquanto as ferramentas são compiladas.
+Mutira uses Tauri v2 and Rust for the desktop runtime, and React 19, TypeScript, Tailwind CSS v4, and shadcn/ui for the interface. On macOS, install Bun, Rust, Git, CMake, Ninja, and the Xcode Command Line Tools.
 
 ```bash
 git clone https://github.com/paulovnas/jarvis.git
@@ -214,43 +85,26 @@ bun install
 bun run tauri dev
 ```
 
-Para visualizar apenas a interface, execute `bun run dev` e abra `http://localhost:1420`. Recursos nativos exigem o aplicativo Tauri.
+Use `bun run tauri` to build the app with the pinned CEF runtime and bundled helper processes. The first run prepares the corresponding CLI and bundler. Use `bun run dev` for the UI alone at `http://localhost:1420`.
 
-No macOS, as compilações de desenvolvimento usam uma identidade Apple estável para preservar o acesso ao Keychain. Se houver mais de um certificado **Apple Development**, informe qual deve ser usado:
+Build a local Apple Silicon app bundle with the project launcher.
 
 ```bash
-security find-identity -v -p codesigning
-export APPLE_SIGNING_IDENTITY="<hash do certificado>"
-bun run tauri dev
+bun run tauri build --target aarch64-apple-darwin --bundles app
 ```
 
-### Verificações
+A local build without updater artifacts can use an additional Tauri configuration with `{"bundle":{"createUpdaterArtifacts":false}}`. A consistent macOS signing identity preserves access to the Keychain across local builds. If several Apple Development certificates are installed, set `APPLE_SIGNING_IDENTITY` to the appropriate identity.
+
+### Verification
 
 ```bash
-# Lint, tipos, testes da interface e build de produção.
 bun run check
-
-# Backend nativo.
 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml --locked
 ```
 
-### Publicar uma versão
+For release preparation, signing, notarization, and updater artifacts, see [the release guide](docs/RELEASING.md).
 
-Com as alterações commitadas, a publicação exige que a `main` do GitHub aponte para o commit local.
+## Author
 
-```bash
-# Validar o fluxo sem alterar arquivos.
-bun run release 2.0.8 --dry-run
-
-# Preparar a versão, validar localmente e enviar a tag ao GitHub Actions.
-bun run release 2.0.8
-```
-
-O comando valida o commit local da versão e agenda no Actions o build, a assinatura e a publicação do DMG e do atualizador de **macOS Apple Silicon**. As chaves de assinatura ficam no CI. O workflow de integrações nativas também compila e testa no macOS e ignora commits que alteram apenas a versão. Consulte [docs/RELEASING.md](docs/RELEASING.md) para configuração, recuperação e detalhes dos artefatos.
-
-Release notes are generated before tagging and bundled into every installer. After installation, Jarvis shows the installed version's changelog once the application is ready, including when offline, and remembers dismissal locally. Use `bun run release <version> --notes-file <file.md>` to provide curated Markdown; otherwise GitHub generates the notes. The installer, GitHub release and updater manifest use the same version-specific content. Development launches do not show the changelog dialog.
-
-## Autoria
-
-Criado por **[Paulo Vitor Nascimento](https://github.com/paulovnas)**. O Jarvis é desenvolvido sem fins lucrativos para ajudar pessoas que desejam criar software de forma assistida por IA.
+Created by [Paulo Vitor Nascimento](https://github.com/paulovnas). Report bugs or suggest features in [Issues](https://github.com/paulovnas/jarvis/issues).

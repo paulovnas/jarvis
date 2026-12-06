@@ -9,11 +9,10 @@ import { Progress } from "@/components/ui/progress";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { CardsSkeleton } from "@/components/layout/LoadingSkeletons";
 import { providerDisplayName, providerKindLabels } from "@/core/provider-accounts";
-import { expectedQuotaRemaining, planLabel, quotaPercent, quotaReserve, remainingTime, type AccountUsage, type UsageWindow } from "@/core/provider-usage";
+import { expectedQuotaRemaining, planLabel, quotaPercent, quotaReserve, remainingTime, type UsageWindow } from "@/core/provider-usage";
 import { cn } from "@/lib/utils";
+import type { RemoteUsageAccount } from "./client";
 import { RemoteProviderIcon } from "./RemoteProviderIcon";
-
-export type RemoteUsageAccount = AccountUsage & { providerKind: "openai-codex" | "antigravity" | "claude-code" | "muse-code" | "opencode-go" };
 
 function WindowUsage({ window, now, stale }: { window: UsageWindow; now: number; stale: boolean }) {
   const reset = remainingTime(window.resetsAt, now);

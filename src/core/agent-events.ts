@@ -139,7 +139,10 @@ function applyEvent(snapshot: ChatSnapshot, event: z.infer<typeof agentEventSche
       return { ...snapshot, pendingApproval: event.approval };
     case "stateChanged": {
       const total = event.state.history.total;
-      return { ...snapshot, ...event.state, history: { start: Math.max(0, total - snapshot.turns.length), total } };
+      const turns = total === 0 ? [] : snapshot.turns;
+      return { ...snapshot, ...event.state, turns, history: { start: Math.max(0, total - turns.length), total },
+        ...(total === 0 ? { latestOptions: undefined, navigation: [] } : {}),
+      };
     }
   }
 }

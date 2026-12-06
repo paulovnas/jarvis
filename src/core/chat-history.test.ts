@@ -9,6 +9,15 @@ function page(start: number, end: number, total = 500): HistoryPage {
 function snapshot(start: number, end: number): ChatSnapshot { return { ...emptyChat(), ...page(start, end) }; }
 
 describe("bounded conversation windows", () => {
+  it("replaces cleared history and rejects a late snapshot of the deleted turns", () => {
+    const previous = { ...snapshot(0, 2), revision: 5, history: { start: 0, total: 2 } };
+    const cleared = { ...emptyChat(), revision: 6, history: { start: 0, total: 0 }, navigation: [] };
+    const result = mergeChat(previous, cleared);
+    expect(result.turns).toEqual([]);
+    expect(result.history).toEqual(cleared.history);
+    expect(result.latestOptions).toBeUndefined();
+    expect(mergeChat(result, previous)).toBe(result);
+  });
   it("loads adjacent pages without duplicates and evicts distant turns", () => {
     let current = snapshot(480, 500);
     for (let start = 460; start >= 0; start -= 20) current = mergeHistory(current, page(start, start + 20), "older");

@@ -801,7 +801,6 @@ const PUBLIC_ERROR_CODES: &[&str] = &[
 ];
 const PROVIDERS: &[&str] = &[
     "openai-codex",
-    "antigravity",
     "custom",
     "claude-code",
     "opencode-go",

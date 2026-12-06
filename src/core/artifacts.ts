@@ -19,6 +19,7 @@ const detailsSchema = z.object({
   versions: z.array(artifactSchema),
   preview: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("text"), value: z.string() }),
+    z.object({ kind: z.literal("html"), value: z.object({ rendered: z.string(), source: z.string() }) }),
     z.object({ kind: z.literal("image"), value: z.string() }),
     z.object({ kind: z.literal("pdfText"), value: z.string() }),
     z.object({ kind: z.literal("file") }),

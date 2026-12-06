@@ -9,7 +9,7 @@ use jsonschema::{
     ValidationError,
 };
 use rmcp::{
-    model::{CallToolRequestParams, Tool},
+    model::{CallToolRequestParams, CallToolResult, Tool},
     service::{NotificationContext, RunningService, ServiceError},
     transport::{
         streamable_http_client::StreamableHttpClientTransportConfig, StreamableHttpClientTransport,
@@ -103,7 +103,7 @@ pub(crate) struct CatalogFeedback {
     pub(crate) tool_names: Vec<String>,
 }
 
-fn result_text(value: &Value) -> String {
+pub(crate) fn result_text(value: &Value) -> String {
     // MCP servers may mirror structuredContent in a JSON text block for older
     // clients. Compare the data, not its whitespace or object key order, while
     // retaining supplementary prose and resource text from the server.
@@ -770,34 +770,13 @@ impl Client {
         &self,
         name: &str,
         args: &Value,
-        mut signal: watch::Receiver<bool>,
+        signal: watch::Receiver<bool>,
         usage: Option<(
             crate::core::activity::Activity,
             &Mutex<Vec<crate::core::activity::Activity>>,
         )>,
     ) -> Result<String, McpError> {
-        let tool = self
-            .tools
-            .iter()
-            .find(|tool| tool.original == name)
-            .ok_or_else(protocol_error)?;
-        if !tool.validator.is_valid(args) || args.to_string().len() > 256 * 1024 {
-            return Err(error("Argumentos inválidos para a ferramenta do Core."));
-        }
-        let arguments = args.as_object().cloned().ok_or_else(protocol_error)?;
-        let mut observed = None;
-        let request = async {
-            observed = usage.map(|(activity, sink)| PluginCall::new(activity, sink));
-            self.service
-                .call_tool(
-                    CallToolRequestParams::new(tool.original.clone()).with_arguments(arguments),
-                )
-                .await
-        };
-        let response = tokio::select! {
-            _ = cancelled(&mut signal) => { self.service.cancellation_token().cancel(); return Err(error("Ferramenta do Core interrompida; confira o resultado antes de repetir a ação.")); },
-            result = tokio::time::timeout(self.config.request_timeout(), request) => result.map_err(|_| error("A ferramenta do Core excedeu o tempo limite; confira o resultado antes de repetir a ação."))?.map_err(|_| protocol_error())?,
-        };
+        let (response, tool, mut observed) = self.core_request(name, args, signal, usage).await?;
         let value = serde_json::to_value(&response).map_err(|_| protocol_error())?;
         if self.app_connector_ids.is_some() {
             if let Some(message) = crate::plugins::apps::auth_failure(&value, tool.connector_id()) {
@@ -823,6 +802,51 @@ impl Client {
         }
         Ok(text)
     }
+
+    pub(crate) async fn core_response(
+        &self,
+        name: &str,
+        args: &Value,
+        signal: watch::Receiver<bool>,
+    ) -> Result<CallToolResult, McpError> {
+        let (response, _, _) = self.core_request(name, args, signal, None).await?;
+        Ok(response)
+    }
+
+    async fn core_request<'activity>(
+        &self,
+        name: &str,
+        args: &Value,
+        mut signal: watch::Receiver<bool>,
+        usage: Option<(
+            crate::core::activity::Activity,
+            &'activity Mutex<Vec<crate::core::activity::Activity>>,
+        )>,
+    ) -> Result<(CallToolResult, &RegisteredTool, Option<PluginCall<'activity>>), McpError> {
+        let tool = self
+            .tools
+            .iter()
+            .find(|tool| tool.original == name)
+            .ok_or_else(protocol_error)?;
+        if !tool.validator.is_valid(args) || args.to_string().len() > 256 * 1024 {
+            return Err(error("Argumentos inválidos para a ferramenta do Core."));
+        }
+        let arguments = args.as_object().cloned().ok_or_else(protocol_error)?;
+        let mut observed = None;
+        let request = async {
+            observed = usage.map(|(activity, sink)| PluginCall::new(activity, sink));
+            self.service
+                .call_tool(CallToolRequestParams::new(tool.original.clone()).with_arguments(arguments))
+                .await
+        };
+        let response = tokio::select! {
+            biased;
+            _ = cancelled(&mut signal) => { self.service.cancellation_token().cancel(); return Err(error("Ferramenta do Core interrompida; confira o resultado antes de repetir a ação.")); },
+            result = tokio::time::timeout(self.config.request_timeout(), request) => result.map_err(|_| error("A ferramenta do Core excedeu o tempo limite; confira o resultado antes de repetir a ação."))?.map_err(|_| protocol_error())?,
+        };
+        Ok((response, tool, observed))
+    }
+
     async fn refresh(&mut self) -> Result<(), McpError> {
         self.service
             .service()
@@ -956,6 +980,8 @@ pub struct TurnClients {
     last_search_tools: HashSet<String>,
     catalog_ready: bool,
     root: std::path::PathBuf,
+    // A direct chat has a working directory without a project's plugin overrides.
+    project: Option<std::path::PathBuf>,
     exposure: Exposure,
     explicit_names: Vec<String>,
     explicit_attempted: AtomicBool,
@@ -1126,13 +1152,15 @@ impl TurnClients {
         signal: watch::Receiver<bool>,
     ) -> Result<Self, McpError> {
         let configs = active_configs(mcp, state, home).await?;
-        let clients = connect_all(mcp, state, home, root, configs, signal, false, None).await?;
+        let clients = connect_all(mcp, state, home, root, Some(root), configs, signal, false, None)
+            .await?;
         let visible_tools = client_tool_names(&clients);
         Ok(Self {
             clients,
             visible_tools,
             catalog_ready: true,
             root: root.to_path_buf(),
+            project: Some(root.to_path_buf()),
             exposure: Exposure::OnDemand,
             ..Self::default()
         })
@@ -1153,6 +1181,7 @@ impl TurnClients {
         Self::discover_for_intent(mcp, state, home, root, &intent, signal).await
     }
 
+    #[cfg(test)]
     pub async fn discover_for_intent(
         mcp: &McpState,
         state: &AppState,
@@ -1161,8 +1190,20 @@ impl TurnClients {
         intent: &McpIntent,
         signal: watch::Receiver<bool>,
     ) -> Result<Self, McpError> {
-        let servers = list_servers_for_project(mcp, state, home, Some(root)).await?;
-        let (plugin_configs, plugin_owners) = mcp.plugin_configs_with_owners(home, root)?;
+        Self::discover_in_scope(mcp, state, home, root, Some(root), intent, signal).await
+    }
+
+    pub(crate) async fn discover_in_scope(
+        mcp: &McpState,
+        state: &AppState,
+        home: &Path,
+        root: &Path,
+        project: Option<&Path>,
+        intent: &McpIntent,
+        signal: watch::Receiver<bool>,
+    ) -> Result<Self, McpError> {
+        let servers = list_servers_for_project(mcp, state, home, project).await?;
+        let (plugin_configs, plugin_owners) = mcp.plugin_configs_with_owners(home, project)?;
         let mut app_bindings = HashMap::new();
         let mut app_scopes = HashMap::new();
         if let Some(context) = mcp.apps_context() {
@@ -1170,10 +1211,10 @@ impl TurnClients {
                 .iter()
                 .filter(|(id, _)| id.starts_with("plugin-app:"))
             {
-                if let Ok(binding) = crate::plugins::apps::binding(&context, server, Some(root)) {
+                if let Ok(binding) = crate::plugins::apps::binding(&context, server, project) {
                     app_bindings.insert(id.clone(), binding);
                 }
-                if let Ok(ids) = crate::plugins::apps::connector_ids(home, server, Some(root)) {
+                if let Ok(ids) = crate::plugins::apps::connector_ids(home, server, project) {
                     app_scopes.insert(id.clone(), ids);
                 }
             }
@@ -1182,6 +1223,7 @@ impl TurnClients {
             return Ok(Self {
                 catalog_ready: true,
                 root: root.to_path_buf(),
+                project: project.map(Path::to_path_buf),
                 exposure: Exposure::Disabled,
                 ..Self::default()
             });
@@ -1208,6 +1250,7 @@ impl TurnClients {
                 excluded_servers,
                 catalog_ready: true,
                 root: root.to_path_buf(),
+                project: project.map(Path::to_path_buf),
                 exposure: Exposure::OnDemand,
                 ..Self::default()
             };
@@ -1288,6 +1331,7 @@ impl TurnClients {
             state,
             home,
             root,
+            project,
             configs,
             signal,
             true,
@@ -1310,6 +1354,7 @@ impl TurnClients {
             visible_tools,
             catalog_ready: true,
             root: root.to_path_buf(),
+            project: project.map(Path::to_path_buf),
             exposure: Exposure::Explicit,
             explicit_names,
             explicit_attempted: AtomicBool::new(false),
@@ -1416,7 +1461,7 @@ impl TurnClients {
                 .plugin_configs
                 .get(&server.id)
                 .filter(|(server, config)| {
-                    mcp.frozen_config_current(state, home, &self.root, server, config)
+                    mcp.frozen_config_current(state, home, self.project.as_deref(), server, config)
                 })
                 .cloned());
         }
@@ -1753,15 +1798,14 @@ impl TurnClients {
     {
         // Accepted registrations become selectable without starting processes or
         // expanding an explicitly selected/disabled MCP scope.
+        let project = self.project.as_deref();
         if self.exposure == Exposure::OnDemand {
-            if let Ok(servers) = list_servers_for_project(mcp, state, home, Some(&self.root)).await
-            {
+            if let Ok(servers) = list_servers_for_project(mcp, state, home, project).await {
                 if servers.iter().any(|server| {
                     server.id.starts_with("plugin-mcp:")
                         && !self.plugin_configs.contains_key(&server.id)
                 }) {
-                    if let Ok((configs, owners)) = mcp.plugin_configs_with_owners(home, &self.root)
-                    {
+                    if let Ok((configs, owners)) = mcp.plugin_configs_with_owners(home, project) {
                         for (id, config) in configs {
                             if id.starts_with("plugin-mcp:") {
                                 self.plugin_configs.entry(id).or_insert(config);
@@ -1796,9 +1840,9 @@ impl TurnClients {
             }
         }
         self.pending
-            .retain(|server| mcp.current_for_project(state, home, &self.root, server));
+            .retain(|server| mcp.current_for_project(state, home, project, server));
         for client in &mut self.clients {
-            if !mcp.frozen_config_current(state, home, &self.root, &client.server, &client.config) {
+            if !mcp.frozen_config_current(state, home, project, &client.server, &client.config) {
                 client.tools.clear();
                 client.close().await;
                 continue;
@@ -2238,7 +2282,7 @@ impl TurnClients {
                 || self.loaded_tools.iter().any(|loaded| loaded == name));
         let client_index = self.clients.iter().position(|client| {
             visible
-                && mcp.current_for_project(state, home, &self.root, &client.server)
+                && mcp.current_for_project(state, home, self.project.as_deref(), &client.server)
                 && client.tools.iter().any(|tool| {
                     tool.definition["name"] == name
                         && (!read_only || tool.read_only)
@@ -2363,7 +2407,13 @@ impl TurnClients {
         {
             let client = &self.clients[client_index];
             let tool = &client.tools[initial_tool_index];
-            if !mcp.frozen_config_current(state, home, &self.root, &client.server, &client.config) {
+            if !mcp.frozen_config_current(
+                state,
+                home,
+                self.project.as_deref(),
+                &client.server,
+                &client.config,
+            ) {
                 return Err(named_error("mcp_requested_unavailable", &client.server.name, Some(&tool.original), "foi desativado, editado ou removido. Envie uma nova mensagem para atualizar as ferramentas."));
             }
             if read_only && !tool.read_only {
@@ -2807,6 +2857,7 @@ async fn connect_all(
     state: &AppState,
     home: &Path,
     root: &Path,
+    project: Option<&Path>,
     configs: Vec<(Server, Config)>,
     signal: watch::Receiver<bool>,
     strict: bool,
@@ -2815,7 +2866,7 @@ async fn connect_all(
     let mut jobs = tokio::task::JoinSet::new();
     let frozen_apps = apps.is_some();
     for (server, config) in configs {
-        let authorized = mcp.frozen_config_current(state, home, root, &server, &config);
+        let authorized = mcp.frozen_config_current(state, home, project, &server, &config);
         let binding = apps
             .and_then(|(bindings, _)| bindings.get(&server.id))
             .cloned();
@@ -2848,7 +2899,7 @@ async fn connect_all(
                             error: None,
                         },
                     );
-                    if mcp.current_for_project(state, home, root, &server) {
+                    if mcp.current_for_project(state, home, project, &server) {
                         clients.push(client);
                     }
                 }

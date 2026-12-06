@@ -21,7 +21,7 @@ it("shows macOS traffic-light controls before the wordmark", () => {
   render(<TitleBar />);
   const buttons = screen.getAllByRole("button");
   expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual(["Fechar janela", "Minimizar janela", "Entrar em tela cheia"]);
-  const logo = screen.getByRole("img", { name: "Jarvis" });
+  const logo = screen.getByRole("img", { name: "Mutira" });
   expect(buttons[2].compareDocumentPosition(logo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 it("toggles macOS fullscreen and retains the toolbar for sidebar navigation", async () => {
@@ -33,7 +33,7 @@ it("toggles macOS fullscreen and retains the toolbar for sidebar navigation", as
   expect(native.setFullscreen).toHaveBeenLastCalledWith(true);
   await waitFor(() => expect(screen.queryByRole("button", { name: "Entrar em tela cheia" })).not.toBeInTheDocument());
   expect(screen.getByRole("banner")).toBeVisible();
-  expect(screen.getByRole("img", { name: "Jarvis" })).toBeVisible();
+  expect(screen.getByRole("img", { name: "Mutira" })).toBeVisible();
 });
 
 it("routes the close and minimize controls to their native window actions", async () => {

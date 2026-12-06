@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ChatComposer, type ProviderModelGroup } from "./ChatComposer";
@@ -52,6 +52,52 @@ describe("ChatComposer model reasoning", () => {
     expect(send).toHaveBeenCalledWith(expect.stringContaining('@"Revisora"'), expect.any(Object), expect.arrayContaining([{ type: "attachment", attachment }, { type: "text", text: '@"Revisora" ' }]));
   });
 
+  it("suggests group participants as soon as @ is typed and accepts the highlighted match without sending", async () => {
+    const user = userEvent.setup();
+    const lead: BotConversation["recipient"] = { id: "lead", name: "Planejador", description: "", instructions: "", soul: "", memory: "", model: null, appearance: { color: "cyan", shape: "round", eyes: "round" }, isDefault: false, sectionId: null, conversationId: null };
+    const web = { ...lead, id: "web", name: "Revisor Web" };
+    const reviewer = { ...lead, id: "review", name: "Revisóra Técnica" };
+    const outsider = { ...lead, id: "outsider", name: "Revisor externo" };
+    const attachment = { id: "doc", conversationId: "c1", name: "contrato.md", mime: "text/markdown", size: 10, kind: "document" as const };
+    const drafts = new Map<string, ChatDraft>([["c1", { content: "", parts: [{ type: "attachment", attachment }] }]]);
+    const send = vi.fn().mockResolvedValue(true);
+    await renderComposer(<ChatComposer draftKey="c1" drafts={drafts} modelGroups={models} onSendMessage={send} botConversation={{ recipient: lead, members: [lead, web, reviewer], bots: [lead, web, reviewer, outsider] }} />);
+    const field = screen.getByRole("textbox", { name: "Mensagem" });
+    await user.type(field, "Escreva para time@exemplo.");
+    expect(screen.queryByRole("listbox", { name: "Bots para mencionar" })).not.toBeInTheDocument();
+    await user.keyboard(" @");
+    const suggestions = await screen.findByRole("listbox", { name: "Bots para mencionar" });
+    expect(field).toHaveAttribute("aria-controls", suggestions.id);
+    expect(within(suggestions).getAllByRole("option")).toHaveLength(3);
+    expect(within(suggestions).queryByRole("option", { name: "Revisor externo" })).not.toBeInTheDocument();
+    await user.keyboard("reviso");
+    expect(within(suggestions).getAllByRole("option")).toHaveLength(2);
+    await user.keyboard("{ArrowDown}");
+    expect(field).toHaveAttribute("aria-activedescendant", within(suggestions).getByRole("option", { name: "Revisóra Técnica" }).id);
+    await user.keyboard("{Enter}");
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listbox", { name: "Bots para mencionar" })).not.toBeInTheDocument();
+    await user.keyboard("confira o contrato.{Enter}");
+    expect(send).toHaveBeenCalledWith('Escreva para time@exemplo. @"Revisóra Técnica" confira o contrato.', expect.any(Object), expect.arrayContaining([{ type: "attachment", attachment }]));
+  });
+
+  it("replaces only the mention at the caret when an option is clicked", async () => {
+    const user = userEvent.setup();
+    const lead: BotConversation["recipient"] = { id: "lead", name: "Planejador", description: "", instructions: "", soul: "", memory: "", model: null, appearance: { color: "cyan", shape: "round", eyes: "round" }, isDefault: false, sectionId: null, conversationId: null };
+    const reviewer = { ...lead, id: "review", name: 'Revisora "Web"' };
+    const draft = "Fale com @revisora para tratar do relatório.";
+    const drafts = new Map([["c1", { content: draft }]]);
+    await renderComposer(<ChatComposer draftKey="c1" drafts={drafts} modelGroups={models} onSendMessage={vi.fn()} botConversation={{ recipient: lead, members: [lead, reviewer], bots: [lead, reviewer] }} />);
+    const field = screen.getByRole("textbox", { name: "Mensagem" });
+    await user.click(field);
+    const text = field.querySelector("p")?.firstChild;
+    if (!text) throw new Error("Missing editor paragraph");
+    document.getSelection()?.collapse(text, "Fale com @revi".length);
+    fireEvent(document, new Event("selectionchange"));
+    await user.click(await screen.findByRole("option", { name: 'Revisora "Web"' }));
+    expect(field).toHaveTextContent("Fale com @review para tratar do relatório.");
+  });
+
   it("uses the mentioned bot's saved model and reasoning while another bot is running", async () => {
     const user = userEvent.setup();
     const admin: BotConversation["recipient"] = { id: "admin", name: "Planejador", description: "", instructions: "", soul: "", memory: "", model: { account: "pessoal", model: "compact", reasoning: "medium" }, appearance: { color: "cyan", shape: "round", eyes: "round" }, isDefault: false, sectionId: null, conversationId: null };
@@ -77,7 +123,7 @@ describe("ChatComposer model reasoning", () => {
     const send = vi.fn().mockResolvedValue(true);
     await renderComposer(<ChatComposer modelGroups={[]} initialOptions={savedTurn().options} onSendMessage={send}
       botConversation={{ recipient: bot, members: [], bots: [bot] }} />);
-    expect(screen.getByText("Padrão do Jarvis")).toBeVisible();
+    expect(screen.getByText("Padrão do Mutira")).toBeVisible();
     await user.type(screen.getByRole("textbox", { name: "Mensagem" }), "Crie um bot Planejador");
     await user.click(screen.getByRole("button", { name: "Enviar mensagem" }));
     expect(send).toHaveBeenCalledWith("Crie um bot Planejador", expect.objectContaining({ account: "", model: "", reasoning: null }));

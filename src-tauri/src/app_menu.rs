@@ -17,7 +17,7 @@ pub(crate) fn install(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
             _ => None,
         })
         .ok_or("Missing macOS application menu")?;
-    let about = MenuItem::with_id(app, ABOUT_ID, "Sobre o Jarvis", true, None::<&str>)?;
+    let about = MenuItem::with_id(app, ABOUT_ID, "Sobre o Mutira", true, None::<&str>)?;
     // Tauri's first application item is its native About panel.
     application.remove_at(0)?;
     application.insert(&about, 0)?;

@@ -12,6 +12,11 @@ struct BeadCheckpoint {
 fn definition(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"type":"function","name":name,"description":description,"strict":false,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
 }
+pub(super) fn handoff_definition() -> Value {
+    let string = json!({"type":"string","minLength":1,"maxLength":16000});
+    let strings = json!({"type":"array","maxItems":16,"items":string});
+    definition("hub_complete", "Deliver your final structured handoff to the parent and end this agent. Do not use until child work has settled. The runtime re-reads the assigned Beads task and comments before accepting completion; if they changed, incorporate the returned snapshot and call hub_complete again. Reviewer uses approved/rework/blocked; other roles use completed/blocked. Cite actual evidence and validation, and list limitations honestly. taskIds contains exact Beads IDs actually addressed or reviewed (including the epic when reviewed); only approved IDs can be closed in Complete. Use [] for research without a task.", json!({"verdict":{"type":"string","enum":["completed","approved","rework","blocked"]},"summary":string,"outcomes":strings,"evidence":strings,"validation":strings,"limitations":strings,"taskIds":strings}), &["verdict","summary","outcomes","evidence","validation","limitations","taskIds"])
+}
 pub(super) fn definitions(flow: Flow, role: Role) -> Vec<Value> {
     let string = json!({"type":"string","minLength":1,"maxLength":16000});
     let strings = json!({"type":"array","maxItems":16,"items":string});
@@ -19,7 +24,7 @@ pub(super) fn definitions(flow: Flow, role: Role) -> Vec<Value> {
         definition("hub_list", "Read compact execution checkpoints, including previous interrupted agents. Beads remains the source of task state. Do not poll; use hub_wait.", json!({}), &[]),
         definition("hub_wait", "Suspend until a child delivers a message or finishes. No polling or timeout loop is needed; cancellation stops waiting. An empty result means there are no active children.", json!({}), &[]),
         definition("hub_send", "Deliver focused evidence or instructions to your parent or an active child. Does not change permissions or wake a completed agent; use hub_retry for a follow-up round.", json!({"to":string,"message":string}), &["to","message"]),
-        definition("hub_complete", "Deliver your final structured handoff to the parent and end this agent. Do not use until child work has settled. The runtime re-reads the assigned Beads task and comments before accepting completion; if they changed, incorporate the returned snapshot and call hub_complete again. Reviewer uses approved/rework/blocked; other roles use completed/blocked. Cite actual evidence and validation, and list limitations honestly. taskIds contains exact Beads IDs actually addressed or reviewed (including the epic when reviewed); only approved IDs can be closed in Complete. Use [] for research without a task.", json!({"verdict":{"type":"string","enum":["completed","approved","rework","blocked"]},"summary":string,"outcomes":strings,"evidence":strings,"validation":strings,"limitations":strings,"taskIds":strings}), &["verdict","summary","outcomes","evidence","validation","limitations","taskIds"]),
+        handoff_definition(),
     ];
     if role.coordinator() || (flow == Flow::Publication && role == Role::Github) {
         let spawn_roles: Vec<_> = [
@@ -456,6 +461,7 @@ fn prepare_spawn(exec: &Execution, input: Dispatch) -> Result<(Job, bool), Agent
             }
         }
         let job = Job {
+            managed: None,
             bot: None,
             bot_parent_scope: None,
             custom_agent: None,
@@ -1024,18 +1030,32 @@ fn admitted(state: &Manifest, job: &Job) -> Result<bool, AgentError> {
         .filter(|other| {
             other.id != job.id
                 && !(other.id == job.parent_id
-                    && (other.role == Role::Github || job.role == Role::ImageGenerator))
+                    && (other.role == Role::Github || job.role == Role::ImageGenerator || job.managed.is_some()))
                 && matches!(other.status, Status::Running | Status::Waiting)
                 && !other.role.coordinator()
                 && !(other.status == Status::Waiting
                     && state.jobs.values().any(|child| {
                         child.parent_id == other.id
-                            && child.role == Role::ImageGenerator
+                            && (child.role == Role::ImageGenerator || child.managed.is_some())
                             && child.status.active()
                     }))
         })
         .collect();
-    if !job.role.coordinator() && active.len() >= MAX_ACTIVE {
+    let occupied = active
+        .iter()
+        .filter(|other| {
+            other.status != Status::Waiting
+                || other.bot.is_none()
+                || !state.jobs.values().any(|child| {
+                    child.parent_id == other.id
+                        && child.run_id == other.run_id
+                        && child.bot.is_some()
+                        && child.options.mode == Mode::Plan
+                        && child.status.active()
+                })
+        })
+        .count();
+    if !job.role.coordinator() && occupied >= MAX_ACTIVE {
         return Ok(false);
     }
     if active.iter().any(|other| {
@@ -1093,6 +1113,31 @@ async fn check_bead(
     let Some(id) = &job.bead_id else {
         return Ok(None);
     };
+    let value = read_bead(hub, id, signal).await?;
+    let task = bead_task(&value).ok_or_else(|| invalid("Resposta inválida do Beads."))?;
+    if task["assignee"].as_str().is_some_and(|assignee| {
+        !assignee.is_empty() && assignee != format!("jarvis-{}", hub.root.id)
+    }) {
+        return Err(invalid(
+            "A tarefa pertence a outra conversa. Respeite a atribuição existente.",
+        ));
+    }
+    let state = hub.manifest.lock().map_err(|_| AgentError::internal())?;
+    if let Some(handoff) = completion {
+        validate_completion_bead(&state, job, task, handoff)?;
+    } else if job.bot.is_some() {
+        validate_group_task(&value, id, &hub.root.id)?;
+    } else {
+        validate_bead(&value, &review_dependencies(&state, job))?;
+    }
+    Ok(Some(bead_checkpoint(&value)?))
+}
+
+async fn read_bead(
+    hub: &Hub,
+    id: &str,
+    signal: watch::Receiver<bool>,
+) -> Result<Value, AgentError> {
     let beads =
         crate::core::beads::Beads::new(&hub.env.home, hub.root.project_id()?, &hub.root.id, true)?;
     let output = beads
@@ -1108,26 +1153,59 @@ async fn check_bead(
             },
         )
         .await?;
-    let value: Value =
-        serde_json::from_str(&output).map_err(|_| invalid("Resposta inválida do Beads."))?;
-    let task = value
-        .as_array()
-        .and_then(|rows| rows.first())
-        .unwrap_or(&value);
+    serde_json::from_str(&output).map_err(|_| invalid("Resposta inválida do Beads."))
+}
+
+pub(super) async fn check_group_task(
+    hub: &Hub,
+    id: &str,
+    signal: watch::Receiver<bool>,
+) -> Result<(), AgentError> {
+    validate_group_task(&read_bead(hub, id, signal).await?, id, &hub.root.id)
+}
+
+fn validate_group_task(value: &Value, id: &str, conversation: &str) -> Result<(), AgentError> {
+    let task = bead_task(value).ok_or_else(|| invalid("Resposta inválida do Beads."))?;
+    let has_open_epic = task["dependencies"].as_array().is_some_and(|dependencies| {
+        dependencies.iter().any(|dependency| {
+            dependency["dependency_type"] == "parent-child"
+                && dependency["issue_type"] == "epic"
+                && matches!(dependency["status"].as_str(), Some("open" | "in_progress"))
+        })
+    });
+    if task["id"] != id || task["issue_type"] == "epic" || !has_open_epic {
+        return Err(AgentError::new(
+            "group_plan_required",
+            "Vincule a delegação a uma tarefa filha de um épico aberto no Beads deste grupo.",
+        ));
+    }
     if task["assignee"].as_str().is_some_and(|assignee| {
-        !assignee.is_empty() && assignee != format!("jarvis-{}", hub.root.id)
+        !assignee.is_empty() && assignee != format!("jarvis-{conversation}")
     }) {
         return Err(invalid(
             "A tarefa pertence a outra conversa. Respeite a atribuição existente.",
         ));
     }
-    let state = hub.manifest.lock().map_err(|_| AgentError::internal())?;
-    if let Some(handoff) = completion {
-        validate_completion_bead(&state, job, task, handoff)?;
-    } else {
-        validate_bead(&value, &review_dependencies(&state, job))?;
-    }
-    Ok(Some(bead_checkpoint(&value)?))
+    validate_bead(value, &[])
+}
+
+#[test]
+fn group_delegation_accepts_a_ready_child_and_rejects_unrelated_or_blocked_beads() {
+    let mut actual = json!([{"id":"project-child", "issue_type":"task", "status":"open",
+        "dependencies":[{"id":"project-epic", "issue_type":"epic", "status":"open", "dependency_type":"parent-child"}]}]);
+    assert!(validate_group_task(&actual, "project-child", "this-chat").is_ok());
+    assert!(validate_group_task(&actual, "another-id", "this-chat").is_err());
+    let mut unrelated = actual.clone();
+    unrelated[0]["dependencies"][0]["issue_type"] = json!("task");
+    assert!(validate_group_task(&unrelated, "project-child", "this-chat").is_err());
+    let mut claimed = actual.clone();
+    claimed[0]["assignee"] = json!("jarvis-another-chat");
+    assert!(validate_group_task(&claimed, "project-child", "this-chat").is_err());
+    actual[0]["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"unfinished", "status":"open", "dependency_type":"blocks"}));
+    assert!(validate_group_task(&actual, "project-child", "this-chat").is_err());
 }
 
 fn validate_completion_bead(
@@ -1256,12 +1334,23 @@ fn launch_inner(
     recovery: bool,
 ) -> Result<(), AgentError> {
     let recovery_attempt = job.recovery_attempt_pending;
-    let prepared = if recovery {
-        storage::resume_worker(&hub, &job)
-    } else {
-        storage::worker(&hub, &job, prompt)
-    };
-    let (session, signal) = match prepared {
+    let prepared = (|| -> Result<_, AgentError> {
+        let temporary = if job.managed.is_some() {
+            Some(tempfile::Builder::new().prefix(storage::TEMPORARY_WORKER_PREFIX)
+                .tempdir_in(&hub.directory).map_err(|_| AgentError::storage())?)
+        } else {
+            None
+        };
+        let (session, signal) = if let Some(dir) = &temporary {
+            storage::worker_at(&hub, &job, prompt, dir.path().join(format!("{}.jsonl", job.id)))?
+        } else if recovery {
+            storage::resume_worker(&hub, &job)?
+        } else {
+            storage::worker(&hub, &job, prompt)?
+        };
+        Ok((session, signal, temporary))
+    })();
+    let (session, signal, temporary) = match prepared {
         Ok(value) => value,
         Err(error) => {
             settle(&hub, &job, &Err(error.clone()), None)?;
@@ -1312,7 +1401,7 @@ fn launch_inner(
                     &checkpoint,
                 )?;
             }
-            let flow = if task_job.bot.is_some() {
+            let flow = if task_job.bot.is_some() || task_job.managed.is_some() {
                 Flow::Standard
             } else if task_job.role == Role::ImageGenerator {
                 Flow::ImageGenerator
@@ -1373,6 +1462,8 @@ fn launch_inner(
         if let Ok(mut live) = hub.live.lock() {
             live.remove(&job.id);
         }
+        drop(session);
+        drop(temporary);
         let (duration_ms, generation) = timing.map_or((None, None), |(duration, metrics)| {
             (Some(duration), metrics)
         });

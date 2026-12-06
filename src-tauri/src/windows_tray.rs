@@ -109,7 +109,7 @@ fn menu_entries(chats: &Chats) -> Vec<MenuEntry> {
         entries.push(MenuEntry::Separator);
     }
     entries.extend([
-        item("tray.open", "Abrir Jarvis", true),
+        item("tray.open", "Abrir Mutira", true),
         MenuEntry::Separator,
         item("tray.settings", "Configurações", true),
         item("tray.about", "Sobre", true),
@@ -286,18 +286,11 @@ fn open_menu(app: &tauri::AppHandle) {
 }
 
 fn tray_image() -> Result<image::RgbaImage, image::ImageError> {
-    let image =
-        image::load_from_memory(include_bytes!("../../public/v2/png/mark-32.png"))?.into_rgba8();
     #[cfg(target_os = "macos")]
-    {
-        // Keep the native slot size while giving the mark an inset on both axes.
-        let mark = image::imageops::resize(&image, 24, 24, image::imageops::FilterType::Lanczos3);
-        let mut padded = image::RgbaImage::new(32, 32);
-        image::imageops::overlay(&mut padded, &mark, 4, 4);
-        Ok(padded)
-    }
+    let mark = include_bytes!("../icons/mutira-menu-bar.png");
     #[cfg(not(target_os = "macos"))]
-    Ok(image)
+    let mark = include_bytes!("../../public/v2/png/mark-32.png");
+    image::load_from_memory(mark).map(image::DynamicImage::into_rgba8)
 }
 
 pub(crate) fn install(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
@@ -311,7 +304,7 @@ pub(crate) fn install(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::
             height,
         ))
         .icon_as_template(cfg!(target_os = "macos"))
-        .tooltip("Jarvis")
+        .tooltip("Mutira")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
             if let Some(action) = TrayAction::from_id(event.id().as_ref()) {
@@ -371,28 +364,21 @@ pub(crate) fn hide_on_close(window: &tauri::Window) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn tray_icon_keeps_its_canvas_and_adds_transparent_insets_only_on_macos() {
-        let original = image::load_from_memory(include_bytes!("../../public/v2/png/mark-32.png"))
-            .unwrap()
-            .into_rgba8();
+    fn menu_bar_uses_the_monochrome_mutira_mark_with_transparent_insets() {
         let icon = tray_image().unwrap();
-        assert_eq!(icon.dimensions(), original.dimensions());
-        #[cfg(target_os = "macos")]
-        {
-            assert!(icon.pixels().any(|pixel| pixel[3] > 0));
-            for (x, y, pixel) in icon.enumerate_pixels() {
-                if !(4..28).contains(&x) || !(4..28).contains(&y) {
-                    assert_eq!(pixel[3], 0, "nontransparent margin at ({x}, {y})");
-                }
+        assert_eq!(icon.dimensions(), (32, 32));
+        for (x, y, pixel) in icon.enumerate_pixels() {
+            assert_eq!(&pixel.0[..3], &[0, 0, 0]);
+            if !(4..28).contains(&x) || !(4..28).contains(&y) {
+                assert_eq!(pixel[3], 0, "nontransparent margin at ({x}, {y})");
             }
-            assert!(
-                icon.pixels().filter(|pixel| pixel[3] > 0).count()
-                    < original.pixels().filter(|pixel| pixel[3] > 0).count()
-            );
         }
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(icon, original);
+        for (x, y) in [(6, 21), (16, 15), (25, 21)] {
+            assert_eq!(icon.get_pixel(x, y)[3], 255);
+        }
+        assert_eq!(icon.get_pixel(16, 21)[3], 0);
     }
 
     fn database() -> rusqlite::Connection {
@@ -483,7 +469,7 @@ mod tests {
                 "Recentes",
                 "Conversa com um título ba...\tProjeto com nom...",
                 "---",
-                "Abrir Jarvis",
+                "Abrir Mutira",
                 "---",
                 "Configurações",
                 "Sobre",

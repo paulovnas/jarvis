@@ -393,7 +393,7 @@ fn create_at(
         .companion_position();
     let builder = tauri::WebviewWindowBuilder::new(app, LABEL, url)
         .on_navigation(move |url| local_navigation(url, development_origin.as_ref()))
-        .title("Jarvis · Assistente flutuante")
+        .title("Mutira · Dock dos bots")
         .inner_size(COMPACT_WIDTH, COMPACT_HEIGHT)
         .transparent(true)
         .background_color(tauri::utils::config::Color(0, 0, 0, 0))
@@ -1240,7 +1240,7 @@ mod macos {
                     defer: false
                 ]
             };
-            panel.setTitle(ns_string!("Dock do Jarvis"));
+            panel.setTitle(ns_string!("Dock do Mutira"));
             panel.setOpaque(false);
             panel.setBackgroundColor(Some(&NSColor::clearColor()));
             panel.setHasShadow(false);
@@ -2081,10 +2081,7 @@ async fn refresh_usage(app: &tauri::AppHandle) -> Vec<CompanionUsage> {
             for account in accounts.into_iter().filter(|account| {
                 account.enabled
                     && account.show_usage
-                    && matches!(
-                        account.provider_kind.as_str(),
-                        "openai-codex" | "antigravity" | "opencode-go"
-                    )
+                    && crate::openai_codex::usage::supports_usage(&account.provider_kind)
             }) {
                 let app = app.clone();
                 probes.spawn(async move {
@@ -2256,7 +2253,7 @@ mod tests {
 
     #[test]
     fn companion_usage_preserves_provider_identity_and_the_flat_report() {
-        for provider_kind in ["openai-codex", "antigravity", "opencode-go", "claude-code"] {
+        for provider_kind in ["openai-codex", "opencode-go", "claude-code", "xai-oauth"] {
             let mut usage = unavailable("personal".into(), "offline".into());
             usage.fetched_at = Some(1_000);
             usage.email = Some("test@example.com".into());

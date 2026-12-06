@@ -26,6 +26,7 @@ pub(super) enum ApprovalPolicy {
 pub(super) enum Handler {
     Artifact,
     Bot,
+    ManagedSubagent,
     Knowledge,
     Learning,
     Progress,
@@ -43,6 +44,7 @@ pub(super) enum Handler {
     ContextMode,
     AskUser,
     Companion,
+    ComputerDriver,
     Mcp,
     WebSearch,
     Attachment,
@@ -57,6 +59,8 @@ impl Handler {
     fn native(name: &str) -> Self {
         if super::artifact_tool::handles(name) {
             Self::Artifact
+        } else if super::workflow::managed::handles(name) {
+            Self::ManagedSubagent
         } else if super::bot_runtime::handles(name) {
             Self::Bot
         } else if name == "project_knowledge" {
@@ -67,6 +71,8 @@ impl Handler {
             Self::Progress
         } else if name == "jarvis_inspect_publication" {
             Self::PublicationInspection
+        } else if super::computer::driver::handles(name) {
+            Self::ComputerDriver
         } else if name.starts_with("hub_")
             || name.starts_with("process_")
             || name.starts_with("terminal_")
@@ -151,6 +157,8 @@ impl Capabilities {
             name,
             "read"
                 | super::bot_runtime::GROUP_HISTORY
+                | super::bot_runtime::CATALOG
+                | super::bot_runtime::ACTIVITY
                 | super::artifact_tool::LIST
                 | super::artifact_tool::READ
                 | "project_knowledge"
@@ -536,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn projectless_companion_catalog_cannot_dispatch_filesystem_or_mcp_tools() {
+    fn companion_base_catalog_rejects_unadvertised_tools() {
         let mut definitions = super::super::companion_chat::tools();
         definitions.push(super::super::questions::definition());
         let catalog = Catalog::new(&definitions);

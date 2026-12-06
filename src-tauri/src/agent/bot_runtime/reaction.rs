@@ -12,21 +12,25 @@ struct Input {
     finish: bool,
 }
 
+pub(super) fn target_schema() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "properties":{
+            "turnId":{"type":"string","minLength":1,"maxLength":256},
+            "kind":{"type":"string","enum":["user","correction","group","response"]},
+            "messageId":{"type":"string","minLength":1,"maxLength":256}
+        },
+        "required":["turnId","kind","messageId"]
+    })
+}
+
 pub(super) fn definition() -> Value {
     super::definition(
         REACT,
-        "Attach an emoji to a real message in this chat. Prefer finish=true for standalone praise, thanks or an acknowledgment that needs no text or action. With no target, use the current user message or the assignment you received. Use an exact reactionTarget from group history for other messages. Use finish=false to acknowledge while continuing work. After a successful finish, the reaction is the entire reply. remove=true removes only your own reaction.",
+        "Attach an emoji to a real message in this chat. Prefer finish=true for standalone praise, thanks or an acknowledgment that needs no text or action. With no target, use the latest human message addressed to you, your assignment or the current user message. Use an exact reactionTarget from group history for other messages. Use finish=false to acknowledge while continuing work. After a successful finish, the reaction is the entire reply. remove=true removes only your own reaction.",
         json!({
             "emoji":{"type":"string","enum":reactions::EMOJIS},
-            "target":{
-                "type":"object","additionalProperties":false,
-                "properties":{
-                    "turnId":{"type":"string","minLength":1,"maxLength":256},
-                    "kind":{"type":"string","enum":["user","correction","group","response"]},
-                    "messageId":{"type":"string","minLength":1,"maxLength":256}
-                },
-                "required":["turnId","kind","messageId"]
-            },
+            "target":target_schema(),
             "remove":{"type":"boolean"},
             "finish":{"type":"boolean"}
         }),
@@ -59,6 +63,34 @@ pub(in crate::agent) fn keep_only_reaction(turn: &mut Turn) {
     }
 }
 
+fn default_target(turn: &Turn, assignment: Option<&str>, bot_id: &str) -> MessageTarget {
+    let delegated = assignment.and_then(|id| {
+        turn.bot_messages.iter().find(|message| {
+            message.kind == GroupMessageKind::Assignment
+                && message.assignment_id.as_deref() == Some(id)
+        })
+    });
+    let addressed = turn.auxiliary_messages.iter().rev().find(|message| {
+        message
+            .bot_speaker
+            .as_ref()
+            .is_some_and(|speaker| speaker.id == bot_id)
+            && delegated.is_none_or(|source| message.sent_at.unwrap_or(0) >= source.created_at)
+    });
+    let (kind, message) = if let Some(addressed) = addressed {
+        (MessageKind::Correction, addressed.id.as_str())
+    } else if let Some(delegated) = delegated {
+        (MessageKind::Group, delegated.id.as_str())
+    } else {
+        (MessageKind::User, turn.id.as_str())
+    };
+    MessageTarget {
+        turn_id: turn.id.clone(),
+        kind,
+        message_id: message.into(),
+    }
+}
+
 pub(super) async fn call(
     context: &Context,
     runtime: TurnRuntime<'_>,
@@ -85,24 +117,20 @@ pub(super) async fn call(
         return Err(AgentError::cancelled());
     }
     let app = execution.native_app().ok_or_else(AgentError::internal)?;
-    let turn_id = root
-        .data
-        .lock()
-        .map_err(|_| AgentError::internal())?
-        .active
-        .as_ref()
-        .map(|active| active.id.clone())
-        .ok_or_else(AgentError::cancelled)?;
-    let assignment = execution.bot_assignment_id();
-    let target = target.unwrap_or_else(|| MessageTarget {
-        turn_id: turn_id.clone(),
-        kind: if assignment.is_some() {
-            MessageKind::Group
-        } else {
-            MessageKind::User
-        },
-        message_id: assignment.unwrap_or(&turn_id).into(),
-    });
+    let (turn_id, target) = {
+        let data = root.data.lock().map_err(|_| AgentError::internal())?;
+        let active = data.active.as_ref().ok_or_else(AgentError::cancelled)?;
+        let turn = &data
+            .turns
+            .last()
+            .filter(|turn| turn.turn.id == active.id)
+            .ok_or_else(AgentError::cancelled)?
+            .turn;
+        let target = target.unwrap_or_else(|| {
+            default_target(turn, execution.bot_assignment_id(), &context.profile.id)
+        });
+        (active.id.clone(), target)
+    };
     if finish && target.turn_id != turn_id {
         return Err(unavailable(
             "Conclua por reação em uma mensagem do turno atual.",
@@ -131,6 +159,7 @@ pub(super) async fn call(
                 "companion:bot-reaction",
                 json!({
                     "conversationId": context.conversation_id, "emoji": emoji,
+                    "actor": {"id":context.profile.id,"name":context.profile.name},
                 }),
             );
         }
@@ -150,6 +179,56 @@ pub(super) async fn call(
 mod tests {
     use super::*;
     use crate::agent::tests::{options, session, Fixture};
+
+    #[test]
+    fn a_reaction_targets_the_latest_human_message_for_that_bot() {
+        let fixture = Fixture::new();
+        let chat = session(&fixture);
+        let opts = options(ApprovalMode::Yolo);
+        chat.reserve("Pedido inicial.".into(), opts.clone())
+            .unwrap();
+        let speaker = |id: &str| Speaker {
+            id: id.into(),
+            name: id.into(),
+        };
+        chat.update(false, |data| {
+            let turn = &mut data.turns[0].turn;
+            let mut assignment = GroupMessage::new(
+                "request".into(),
+                speaker("admin"),
+                speaker("worker"),
+                "Confira.".into(),
+                GroupMessageKind::Assignment,
+            );
+            assignment.assignment_id = Some("worker-job".into());
+            assignment.created_at = 5;
+            turn.bot_messages.push(assignment);
+            for (time, id, bot) in [
+                (4, "earlier", "worker"),
+                (6, "thanks", "worker"),
+                (7, "other", "admin"),
+            ] {
+                turn.auxiliary_messages.push(queue::QueuedMessage {
+                    id: id.into(),
+                    content: "Obrigada!".into(),
+                    options: opts.clone(),
+                    parts: vec![],
+                    bot_speaker: Some(speaker(bot)),
+                    auxiliary_for: Some(turn.id.clone()),
+                    sent_at: Some(time),
+                    after_step: None,
+                });
+            }
+        })
+        .unwrap();
+        let data = chat.data.lock().unwrap();
+        let turn = &data.turns[0].turn;
+        let target = default_target(turn, Some("worker-job"), "worker");
+        assert!(matches!(target.kind, MessageKind::Correction));
+        assert_eq!(target.message_id, "thanks");
+        let admin = default_target(turn, None, "admin");
+        assert_eq!(admin.message_id, "other");
+    }
 
     #[tokio::test]
     async fn completed_emoji_acknowledgment_hides_filler_and_preserves_newer_work() {

@@ -26,6 +26,7 @@ pub enum Kind {
     MessagePrediction,
     BuiltinAgent,
     CustomAgent,
+    Bot,
     Conversation,
 }
 
@@ -86,7 +87,10 @@ fn reference(
 ) -> Result<Reference, ProviderError> {
     let encoded = model_bindings::encode(&source).map_err(storage)?;
     let id = format!("{:x}", Sha256::digest(format!("{key}\0{encoded}")));
-    let choice = if matches!(kind, Kind::WebSearch | Kind::Vision | Kind::ImageGeneration) {
+    let choice = if matches!(
+        kind,
+        Kind::WebSearch | Kind::Vision | Kind::ImageGeneration | Kind::Bot
+    ) {
         source.clone()
     } else {
         model_bindings::resolve(db, &key, &source).map_err(storage)?
@@ -230,15 +234,26 @@ struct InventorySources {
 impl InventorySources {
     fn read(
         home: &Path,
+        modern: bool,
         mut conversations: Vec<Conversation>,
         mut read_choices: impl FnMut(&Path) -> Result<Vec<(TurnOptions, bool)>, ProviderError>,
     ) -> Result<Self, ProviderError> {
         let preferences = crate::system::backup_preferences(home).map_err(storage)?;
-        let title = preferences.chat_title_model;
+        let title = if modern {
+            None
+        } else {
+            preferences.chat_title_model
+        };
         let refinement = preferences.prompt_refinement_model;
         let prediction = preferences.message_prediction_model;
-        let profiles = workflow::settings::read(home).map_err(storage)?;
-        let catalog = workflow::catalog::read(home).map_err(storage)?;
+        let (profiles, catalog) = if modern {
+            (Default::default(), Default::default())
+        } else {
+            (
+                workflow::settings::read(home).map_err(storage)?,
+                workflow::catalog::read(home).map_err(storage)?,
+            )
+        };
         for conversation in &mut conversations {
             // Deleted local histories have no reusable model choice to migrate.
             if crate::data_dir::root(home)
@@ -264,9 +279,15 @@ impl InventorySources {
 }
 
 pub(crate) fn inventory(db: &Connection, home: &Path) -> Result<Vec<Reference>, ProviderError> {
+    let modern = crate::bots::migration_completed(db).map_err(storage)?;
+    let conversations = if modern {
+        Vec::new()
+    } else {
+        conversations(db)?
+    };
     inventory_from_sources(
         db,
-        InventorySources::read(home, conversations(db)?, chat_choices)?,
+        InventorySources::read(home, modern, conversations, chat_choices)?,
     )
 }
 
@@ -349,6 +370,32 @@ fn inventory_from_sources(
                 },
             )?);
         }
+    }
+    if crate::bots::migration_completed(db).map_err(storage)? {
+        let mut statement = db
+            .prepare("SELECT id, name, model FROM bots WHERE model IS NOT NULL ORDER BY id")
+            .map_err(storage)?;
+        let bots = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(storage)?;
+        for bot in bots {
+            let (id, name, model) = bot.map_err(storage)?;
+            references.push(reference(
+                db,
+                format!("bot:{id}"),
+                Kind::Bot,
+                name,
+                vec!["Bot".into()],
+                serde_json::from_str(&model).map_err(storage)?,
+            )?);
+        }
+        return with_secondary_models(db, references);
     }
     for (key, choice) in &profiles {
         let (flow, role) = key
@@ -489,6 +536,13 @@ fn inventory_from_sources(
             }
         }
     }
+    with_secondary_models(db, references)
+}
+
+fn with_secondary_models(
+    db: &Connection,
+    mut references: Vec<Reference>,
+) -> Result<Vec<Reference>, ProviderError> {
     let secondary = references
         .iter()
         .filter_map(|item| {
@@ -555,6 +609,7 @@ fn apply(
         return Err(stale());
     }
     let mut seen = BTreeSet::new();
+    let mut bots = BTreeMap::<&str, ModelChoice>::new();
     for replacement in replacements {
         if !seen.insert(&replacement.id) {
             return Err(error("Um vínculo foi informado mais de uma vez."));
@@ -626,11 +681,44 @@ fn apply(
                 super::image_generation::store_selection(db, Some(&replacement.choice.account))
                     .map_err(storage)?;
             }
+            Kind::Bot => {
+                let key = item.item_key.strip_prefix("bot:").ok_or_else(stale)?;
+                let (id, secondary) = key
+                    .strip_suffix(":fallback")
+                    .map_or((key, false), |id| (id, true));
+                let choice = match bots.entry(id) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        let encoded: String = db
+                            .query_row("SELECT model FROM bots WHERE id=?1", [id], |row| row.get(0))
+                            .map_err(storage)?;
+                        entry.insert(serde_json::from_str(&encoded).map_err(storage)?)
+                    }
+                };
+                if secondary {
+                    choice.fallback = Some(Box::new(replacement.choice.clone()));
+                } else {
+                    let fallback = choice.fallback.take();
+                    *choice = replacement.choice.clone();
+                    choice.fallback = fallback;
+                }
+            }
             _ => model_bindings::replace(db, &item.item_key, &item.source, &replacement.choice)
                 .map_err(storage)?,
         }
     }
     // Both replacements must still form a valid primary/secondary pair before commit.
+    for (id, choice) in bots {
+        choice.validate_shape().map_err(|cause| ProviderError {
+            code: "provider_dependencies".into(),
+            message: cause.message,
+        })?;
+        db.execute(
+            "UPDATE bots SET model=?1 WHERE id=?2",
+            params![serde_json::to_string(&choice).map_err(storage)?, id],
+        )
+        .map_err(storage)?;
+    }
     inventory(db, home)?;
     db.execute(
         "UPDATE provider_bindings_revision SET revision=revision+1 WHERE id=1",
@@ -774,11 +862,25 @@ fn model_references(
     home: &Path,
     read_choices: impl FnMut(&Path) -> Result<Vec<(TurnOptions, bool)>, ProviderError>,
 ) -> Result<Inventory, ProviderError> {
-    let rows = state.with_connection(home, |db| conversations(db))?;
+    let (modern, rows) = state.with_connection(home, |db| -> Result<_, ProviderError> {
+        let modern = crate::bots::migration_completed(db).map_err(storage)?;
+        let rows = if modern {
+            Vec::new()
+        } else {
+            conversations(db)?
+        };
+        Ok((modern, rows))
+    })?;
     // Journals can contain hundreds of megabytes. Never retain the shared
     // database guard while reading them, preferences or agent catalogs.
-    let mut sources = InventorySources::read(home, rows, read_choices)?;
+    let mut sources = InventorySources::read(home, modern, rows, read_choices)?;
     state.with_connection(home, |db| {
+        if modern {
+            return Ok(Inventory {
+                references: inventory_from_sources(db, sources)?,
+                bindings: model_bindings::list(db).map_err(storage)?,
+            });
+        }
         let mut choices: BTreeMap<_, _> = sources
             .conversations
             .into_iter()
@@ -872,11 +974,11 @@ pub async fn remove(
                         .any(|record| {
                             record.alias == replacement.choice.account
                                 && record.enabled
-                                && record.provider_kind == "antigravity"
+                                && record.provider_kind == "openai-codex"
                         });
                 if !valid {
                     return Err(error(
-                        "Gerar imagens requer uma conta Antigravity e Gemini 3.1 Flash Image.",
+                        "Gerar imagens requer uma conta ChatGPT ativa e GPT Image 2.",
                     ));
                 }
             } else {
@@ -896,10 +998,10 @@ pub async fn remove(
                     code: "provider_dependencies".into(),
                     message: cause.message,
                 })?;
-                let provider_kind = if credential.custom.is_some() {
+                let provider_kind = if credential.is_xai() {
+                    crate::openai_codex::xai::KIND
+                } else if credential.custom.is_some() {
                     "custom"
-                } else if credential.project_id.is_some() {
-                    "antigravity"
                 } else {
                     "openai-codex"
                 };
@@ -911,9 +1013,13 @@ pub async fn remove(
                 if item.kind == Kind::Vision {
                     let valid = credential.custom.as_ref().map_or_else(
                         || {
-                            ["gpt-", "gemini-", "claude", "o3", "o4"]
-                                .iter()
-                                .any(|prefix| replacement.choice.model.starts_with(prefix))
+                            if credential.is_xai() {
+                                crate::openai_codex::xai::supports_images(&model.id)
+                            } else {
+                                ["gpt-", "gemini-", "claude", "o3", "o4"]
+                                    .iter()
+                                    .any(|prefix| replacement.choice.model.starts_with(prefix))
+                            }
                         },
                         |config| {
                             config.models.iter().any(|model| {
@@ -938,11 +1044,7 @@ pub async fn remove(
     })
     .await
     .map_err(storage)??;
-    for event in [
-        "provider-model-bindings:changed",
-        "agent-models:changed",
-        "workflow-catalog:changed",
-    ] {
+    for event in ["provider-model-bindings:changed", "bots:changed"] {
         let _ = app.emit(event, ());
     }
     app.state::<crate::system::SystemState>().changed(&app);

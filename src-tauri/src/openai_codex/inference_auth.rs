@@ -7,8 +7,12 @@ impl CodexCredential {
     }
 
     pub(crate) fn matches_account(&self, record: &ProviderAccountRecord) -> bool {
-        let kind = if self.project_id.is_some() {
-            "antigravity"
+        // An older credential may still deserialize while Keychain cleanup is pending.
+        if self.project_id.is_some() {
+            return false;
+        }
+        let kind = if self.is_xai() {
+            xai::KIND
         } else if self.account_id.starts_with("opencode-go:") {
             "opencode-go"
         } else if self.custom.is_some() {

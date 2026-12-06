@@ -8,10 +8,18 @@ const MAX_ID_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 160;
 
 pub(super) const INSTRUCTIONS: &str = r#"
-Direct task tracking: Standard and direct Designer flows use update_tasks instead of the private Jarvis workflow Beads. Do not call internal beads_* tools in these flows. Read-only project_beads_* tools, when available, refer only to the checkout's independent project history. For implementation work or any request with more than one material action, inspect enough to understand the scope and then call update_tasks before the first mutating tool. Track the user's requested outcomes, not merely investigation steps. Keep exactly one item in_progress while working and mark completed only after the original outcome is verified. Update the full list as progress changes, preserving unmet outcomes unless the user changes scope; never rename or remove an unresolved task merely to mark the list complete. A diagnosis or passing check does not complete a requested repair. Continue actionable pending work; use blocked only for an evidenced external dependency, not an untested hypothesis. Purely informational or trivial responses may finish without creating a task list.
+Direct task tracking: Standard and direct Designer flows use update_tasks instead of the private Jarvis workflow Beads. Do not call internal beads_* tools in these flows. Read-only project_beads_* tools, when available, refer only to the checkout's independent project history. For implementation work or any request with more than one material action, inspect enough to understand the scope and use update_tasks to make the plan visible. In Supervised mode register an active task before the first mutating tool. In global YOLO mode you can use tools as soon as the task calls for them. Track the user's requested outcomes, not merely investigation steps. Keep exactly one item in_progress while working and mark completed only after the original outcome is verified. Update the full list as progress changes, preserving unmet outcomes unless the user changes scope; never rename or remove an unresolved task merely to mark the list complete. A diagnosis or passing check does not complete a requested repair. Continue actionable pending work; use blocked only for an evidenced external dependency, not an untested hypothesis. Purely informational or trivial responses may finish without creating a task list.
 "#;
 
 pub(super) const FINISH_REMINDER: &str = "The native task list still has unfinished outcomes. Compare them with the user's request and continue the next actionable step. Mark only verified outcomes completed; do not rename, remove or weaken unfinished tasks to finish the turn. Use blocked only for a demonstrated external dependency after checking the available context and tools. If the user stopped or changed the scope, report that accurately instead of claiming completion.";
+
+pub(super) fn bot_instructions(group: bool) -> &'static str {
+    if group {
+        "\nUse update_tasks as a brief, user-visible progress checklist for active work in this chat. The group's Beads tracker owns the plan, dependencies, task IDs, assignments and completion. Mirror verified Beads progress when it changes. Plain questions need no checklist.\n"
+    } else {
+        "\nAnswer ordinary direct chat messages naturally and use relevant creative or informational tools when needed. Use update_tasks only when substantial multi-step work benefits from a progress checklist. In Supervised mode the checklist can identify the active step for a project mutation.\n"
+    }
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]

@@ -58,6 +58,8 @@ pub struct AgentCard {
     identity: Option<AgentIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bot_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    managed_task: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     bot_replying: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -209,6 +211,7 @@ pub(super) fn snapshot(state: &Manifest, hub: Option<&Hub>) -> Result<Snapshot, 
         pending_authoring: None,
         active_turn_id: None,
         bot_id: None,
+        managed_task: None,
         bot_replying: false,
         bot_tool: None,
     }];
@@ -250,13 +253,17 @@ pub(super) fn snapshot(state: &Manifest, hub: Option<&Hub>) -> Result<Snapshot, 
         .transpose()?;
     let mut current_jobs: Vec<&Job> = vec![];
     for job in state.jobs.values().filter(|job| job.run_id == state.run_id) {
+        if job.managed.is_some() {
+            current_jobs.push(job);
+            continue;
+        }
         if let Some(index) =
             current_jobs
                 .iter()
                 .position(|current| match (&current.bot, &job.bot) {
                     (Some(first), Some(second)) => first.id == second.id,
                     (None, None) => {
-                        state.flow != Flow::Custom
+                        current.managed.is_none() && state.flow != Flow::Custom
                             && current.role == job.role
                             && job.role != Role::Custom
                     }
@@ -305,13 +312,14 @@ pub(super) fn snapshot(state: &Manifest, hub: Option<&Hub>) -> Result<Snapshot, 
             pending_authoring: None,
             active_turn_id: None,
             bot_id: job.bot.as_ref().map(|bot| bot.id.clone()),
+            managed_task: job.managed.as_ref().map(|_| job.prompt.clone()),
             bot_replying: false,
             bot_tool: None,
         };
         if let Some(session) = live.as_ref().and_then(|live| live.get(&job.id)) {
             let data = session.data.lock().map_err(|_| AgentError::internal())?;
             card.bot_replying = bot_replying(&data);
-            if card.bot_id.is_some() {
+            if card.bot_id.is_some() || job.managed.is_some() {
                 card.bot_tool = current_bot_tool(&data);
             }
             let (started_at, duration_ms, active_since, current_thought) = live_telemetry(&data);
@@ -443,6 +451,21 @@ fn active_hub(agent: &AgentState, id: &str) -> Result<Arc<Hub>, AgentError> {
         .cloned()
         .ok_or_else(AgentError::cancelled)
 }
+
+pub(in crate::agent) fn managed_activity(agent: &AgentState, chats: &[String]) -> Result<Value, AgentError> {
+    let mut workers = vec![];
+    for chat in chats {
+        let Ok(hub) = active_hub(agent, chat) else { continue };
+        let state = hub.manifest.lock().map_err(|_| AgentError::internal())?.clone();
+        let view = snapshot(&state, Some(&hub))?;
+        workers.extend(view.agents.iter().filter(|worker| worker.managed_task.is_some()).rev().take(24).map(|worker| {
+            let parent = view.agents.iter().find(|parent| worker.parent_id.as_deref() == Some(parent.id.as_str()));
+            json!({"conversationId":chat,"id":worker.id,"parentBotId":parent.and_then(|parent| parent.bot_id.as_deref()),
+                "title":worker.title,"status":worker.status,"model":worker.options.model,"currentTool":worker.bot_tool,"handoff":worker.handoff})
+        }));
+    }
+    Ok(json!({"subagents":workers}))
+}
 fn active_worker(
     agent: &AgentState,
     conversation: &str,
@@ -520,6 +543,8 @@ pub async fn get_workflow_transcript(
             if let Some(turn) = live.turns.last() {
                 if let Some(item) = snapshot.turns.iter_mut().find(|item| item.id == turn.id) {
                     *item = turn.clone();
+                } else {
+                    snapshot.turns.push(turn.clone());
                 }
             }
             snapshot.revision = live.revision;

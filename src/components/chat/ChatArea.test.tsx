@@ -383,7 +383,7 @@ describe("Persistent live conversation", () => {
     render(<TestChat />);
     const stage = await screen.findByRole("region", { name: "Nova conversa" });
     const editor = within(stage).getByRole("textbox", { name: "Mensagem" });
-    expect(within(stage).getByRole("img", { name: "Jarvis" })).toHaveAttribute("src", "/v2/png/jarvis-horizontal@2x.png");
+    expect(within(stage).getByRole("img", { name: "Mutira" })).toHaveTextContent("Mutira");
     expect(within(stage).getByRole("heading", { name: "O que vamos construir?" })).toBeVisible();
     expect(editor).toBeVisible();
     expect(stage).toHaveAttribute("data-empty", "true");

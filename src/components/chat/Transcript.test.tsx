@@ -13,6 +13,7 @@ import type { WorkflowAgent } from "@/core/workflow";
 import type { LearningSnapshot } from "@/core/project-learning";
 import { clearChatStore, updateChatSnapshot } from "@/core/chat-store";
 import { defaultAppearance, type BotItem } from "@/components/bots/types";
+import type { GroupWelcome } from "@/core/bots";
 import { Transcript, TurnBody, type LatestVisibility } from "./Transcript";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -91,12 +92,42 @@ describe("group messages and execution details", () => {
   const fromBuilder = { id: builder.id, name: builder.name };
 
   const reviewer: BotItem = { ...builder, id: "reviewer", name: "Revisor" };
-  function GroupHarness({ workers }: { workers?: WorkflowAgent[] } = {}) {
+  function GroupHarness({ workers, welcome }: { workers?: WorkflowAgent[]; welcome?: GroupWelcome } = {}) {
     const chat = useChat("c1");
-    return chat.snapshot && <Transcript snapshot={chat.snapshot} chat={chat} compact={{ fallback: admin, adminId: admin.id, workers }} bots={[admin, builder, reviewer]} />;
+    return chat.snapshot && <Transcript snapshot={chat.snapshot} chat={chat} compact={{ fallback: admin, adminId: admin.id, workers, welcome }} bots={[admin, builder, reviewer]} />;
   }
 
   beforeEach(() => { clearChatStore(); call.mockReset(); vi.mocked(listen).mockResolvedValue(() => {}); });
+
+  it("shows subagents next to the active bot and opens the selected execution", async () => {
+    const user = userEvent.setup();
+    const turn: AgentTurn = { ...savedTurn(), status: "running", botSpeaker: fromBuilder, steps: [] };
+    const agent: WorkflowAgent = {
+      id: "worker-a", parentId: "main", role: "investigator", title: "Verificar integração", managedTask: "Confira a integração",
+      status: "running", options: { ...turn.options, model: "deepseek-flash" }, createdAt: 1, startedAt: 1, updatedAt: 1, durationMs: 0,
+      currentThought: null, attempts: 1, beadId: null, handoff: null, error: null, activeTurnId: "child-turn", pendingApproval: null, pendingQuestion: null,
+    };
+    call.mockImplementation(async command => command === "get_workflow_transcript"
+      ? { ...emptyChat(agent.id), turns: [{ ...savedTurn(), user: "Conferindo os arquivos da tarefa" }] }
+      : { ...emptyChat(), activeTurnId: turn.id, turns: [turn] });
+    render(<GroupHarness workers={[agent, { ...agent, id: "worker-b", title: "Revisar resultado", status: "completed" }, { ...agent, id: "elsewhere", parentId: "other", title: "Tarefa de outro bot" }]} />);
+    const badge = await screen.findByRole("button", { name: "Ver 2 subagentes, 1 em atividade" });
+    await user.click(badge);
+    expect(await screen.findByText("Revisar resultado")).toBeVisible();
+    expect(screen.queryByText("Tarefa de outro bot")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Verificar integração.*deepseek-flash/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Verificar integração" });
+    expect(await within(dialog).findByText("Conferindo os arquivos da tarefa")).toBeVisible();
+    expect(call).toHaveBeenCalledWith("get_workflow_transcript", { conversationId: "c1", agentId: "worker-a" });
+  });
+
+  it("welcomes the user from the group administrator before any turn", async () => {
+    call.mockResolvedValue(emptyChat());
+    render(<GroupHarness welcome={{ botId: admin.id, botName: admin.name, createdAt: 1, recipientName: "Paulo" }} />);
+    const message = await screen.findByRole("article", { name: "Mensagem de Jarvito" });
+    expect(within(message).getByText("@Paulo")).toBeVisible();
+    expect(await within(message).findByText(/Boas-vindas ao grupo/)).toHaveTextContent("repositórios Git");
+  });
 
   it("shows a public assignment, a human correction and the worker reply in order, with private details behind the activity", async () => {
     const user = userEvent.setup();
@@ -115,22 +146,24 @@ describe("group messages and execution details", () => {
     call.mockImplementation(async command => command === "get_workflow_transcript" ? { ...emptyChat("job1"), turns: [privateTurn] } : { ...emptyChat(), turns: [turn] });
 
     render(<GroupHarness />);
-    const assignment = await screen.findByText("Responda aqui quando puder.", {}, { timeout: 8000 });
-    const sent = assignment.closest<HTMLElement>('article[aria-label="Mensagem de Jarvito"]');
-    expect(sent).not.toBeNull();
-    expect(within(sent!).getByText("@Construtor")).toBeVisible();
-    expect(within(sent!).getByText("Admin")).toBeVisible();
+    const mention = await screen.findByText("@Construtor", {}, { timeout: 8000 });
+    const sent = mention.closest<HTMLElement>('article[aria-label="Mensagem de Jarvito"]')!;
+    const assignment = await within(sent).findByText("Responda aqui quando puder.");
+    expect(within(sent).getByText("Admin")).toBeVisible();
     const correction = await screen.findByText("@Construtor Só preciso de um OK.");
     const reply = await screen.findByRole("article", { name: "Mensagem de Construtor" });
     expect(within(reply).getByText("OK")).toBeVisible();
+    expect(within(reply).getByLabelText("Em resposta a Jarvito")).toHaveTextContent("Responda aqui quando puder.");
     expect(assignment.compareDocumentPosition(correction) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(correction.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText("Verificando o projeto.")).not.toBeInTheDocument();
     expect(screen.queryByText("Relatório técnico da execução")).not.toBeInTheDocument();
 
     await user.click(within(reply).getByRole("button", { name: "Abrir detalhes da resposta de Construtor" }));
-    const details = screen.getByRole("dialog", { name: "Execução de Construtor" });
-    expect(await within(details).findByText("Relatório técnico da execução")).toBeVisible();
+    await waitFor(() => {
+      const details = screen.getByRole("dialog", { name: "Execução de Construtor" });
+      expect(within(details).getByText("Relatório técnico da execução")).toBeVisible();
+    });
     expect(call).toHaveBeenCalledWith("get_workflow_transcript", { conversationId: "c1", agentId: "job1" });
   });
 
@@ -190,6 +223,17 @@ describe("group messages and execution details", () => {
     expect(await screen.findByText("Código pronto.")).toBeVisible();
     expect(within(last).getByText("Escrevendo… · 1 resposta pendente")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Abrir detalhes da execução de Construtor" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Abrir detalhes da execução de Revisor" })).toBeVisible();
+    act(() => updateChatSnapshot("c1", () => ({ ...initial, revision: 3, turns: [{ ...turn,
+      botMessages: [build, review, {
+        ...review, id: "post:main:answer", kind: "message",
+        recipient: { id: "human", name: "Você" },
+        content: "Registrei o plano na lista de tarefas.", createdAt: start + 40,
+      }],
+    }] })));
+    const answer = (await screen.findByText("Registrei o plano na lista de tarefas.")).closest<HTMLElement>("article")!;
+    expect(answer).toHaveAccessibleName("Mensagem de Jarvito");
+    expect(within(answer).queryByText("@Você")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Abrir detalhes da execução de Revisor" })).toBeVisible();
   });
 

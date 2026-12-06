@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { JarvisLogo } from "@/components/JarvisLogo";
+import { MutiraLogo } from "@/components/MutiraLogo";
 import { LazyChatMarkdown } from "@/components/chat/LazyChatMarkdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,9 +26,9 @@ export function InstalledReleaseDialog() {
     <DialogContent showCloseButton={false} className="dark flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-lg p-0 sm:max-w-2xl">
       <DialogHeader className="shrink-0 p-5 pr-10 sm:p-6 sm:pr-10">
         <div className="flex items-center gap-4">
-          <JarvisLogo className="size-12 shrink-0" />
+          <MutiraLogo className="size-12 shrink-0" />
           <div className="flex min-w-0 flex-col gap-2">
-            <DialogTitle>Novidades do Jarvis</DialogTitle>
+            <DialogTitle>Novidades do Mutira</DialogTitle>
             <DialogDescription>Veja o que mudou nesta versão.</DialogDescription>
             <div className="flex flex-wrap items-center gap-2">
               <span className="micro-label text-muted-foreground">Versão instalada</span>

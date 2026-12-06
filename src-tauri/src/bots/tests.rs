@@ -17,6 +17,34 @@ fn fixture() -> (TempDir, Connection) {
     (home, db)
 }
 
+#[test]
+fn mutira_upgrade_renames_the_primary_bot_once_and_keeps_its_conversation() {
+    let (home, mut db) = fixture();
+    migration::migrate(&mut db, home.path(), None).unwrap();
+    let conversation = open_conversation(&mut db, home.path(), BotChatTarget::Bot(PRIMARY_BOT_ID.into())).unwrap();
+    let other = create_bot(&mut db, "Especialista");
+    db.execute_batch("UPDATE bots SET name='Jarvinho', color='blue', instructions='Instruções do usuário', memory='Preferência' WHERE id='jarvito'; PRAGMA user_version=37;").unwrap();
+    db.execute("UPDATE conversations SET title='Jarvinho' WHERE id=?1", [&conversation]).unwrap();
+
+    crate::persistence::initialize_database(&mut db).unwrap();
+    let bots = snapshot(&db).unwrap().bots;
+    let primary = bots.iter().find(|bot| bot.is_default).unwrap();
+    assert_eq!(primary.id, PRIMARY_BOT_ID);
+    assert_eq!(primary.name, "Muti");
+    assert_eq!(primary.appearance.color, "accent");
+    assert_eq!(primary.instructions, "Instruções do usuário");
+    assert_eq!(primary.memory, "Preferência");
+    assert_eq!(primary.conversation_id.as_deref(), Some(conversation.as_str()));
+    assert_eq!(bots.iter().find(|bot| bot.id == other).unwrap().name, "Especialista");
+    assert_eq!(db.query_row("SELECT title FROM conversations WHERE id=?1", [&conversation], |row| row.get::<_, String>(0)).unwrap(), "Muti");
+
+    db.execute_batch("UPDATE bots SET name='Jarvinho', color='purple' WHERE id='jarvito';").unwrap();
+    crate::persistence::initialize_database(&mut db).unwrap();
+    let primary = &snapshot(&db).unwrap().bots[0];
+    assert_eq!(primary.name, "Jarvinho");
+    assert_eq!(primary.appearance.color, "purple");
+}
+
 fn count(db: &Connection, table: &str) -> i64 {
     db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
         row.get(0)
@@ -41,17 +69,74 @@ fn input(name: &str) -> SaveBotInput {
         model: None,
         appearance: BotAppearance::default(),
         section_id: None,
+        computer_use_enabled: None,
+        subagents: None,
+        scope: None,
     }
 }
 
+#[test]
+fn computer_use_is_opt_in_for_existing_and_new_bots() {
+    let (home, mut db) = fixture();
+    migration::migrate(&mut db, home.path(), None).unwrap();
+    db.execute_batch("ALTER TABLE bots DROP COLUMN computer_use_enabled").unwrap();
+    crate::persistence::initialize_database(&mut db).unwrap();
+    assert!(!snapshot(&db).unwrap().bots[0].computer_use_enabled);
+
+    let created = save_profile(&mut db, home.path(), input("Desktop")).unwrap();
+    let bot = created.bots.iter().find(|bot| bot.name == "Desktop").unwrap();
+    assert!(!bot.computer_use_enabled);
+    let id = bot.id.clone();
+    let save = |db: &mut Connection, setting| {
+        let mut draft = input("Desktop");
+        draft.id = Some(id.clone());
+        draft.computer_use_enabled = setting;
+        save_profile(db, home.path(), draft).unwrap();
+        computer_use_enabled(db, &id).unwrap()
+    };
+    assert!(save(&mut db, Some(true)));
+    assert!(save(&mut db, None));
+    assert!(!computer_use_enabled(&db, PRIMARY_BOT_ID).unwrap());
+    assert!(!save(&mut db, Some(false)));
+}
+
 fn create_bot(db: &mut Connection, name: &str) -> String {
-    save_profile(db, input(name))
+    let home = tempfile::tempdir().unwrap();
+    save_profile(db, home.path(), input(name))
         .unwrap()
         .bots
         .into_iter()
         .find(|bot| bot.name == name)
         .unwrap()
         .id
+}
+
+#[test]
+fn subagent_preferences_default_off_and_survive_other_profile_edits() {
+    let (home, mut db) = fixture();
+    migration::migrate(&mut db, home.path(), None).unwrap();
+    db.execute_batch("ALTER TABLE bots DROP COLUMN subagents").unwrap();
+    crate::persistence::initialize_database(&mut db).unwrap();
+    assert_eq!(snapshot(&db).unwrap().bots[0].subagents, SubagentSettings::default());
+
+    let mut draft = input("Com subagentes");
+    draft.subagents = Some(SubagentSettings {
+        enabled: true,
+        max_parallel: 3,
+        models: vec![creation_model(), serde_json::from_value(json!({"account":"outro-provedor","model":"outro-modelo","reasoning":"low"})).unwrap()],
+    });
+    let saved = draft.subagents.clone().unwrap();
+    let result = save_profile(&mut db, home.path(), draft).unwrap();
+    let bot = result.bots.iter().find(|bot| !bot.is_default).unwrap();
+    assert_eq!(bot.subagents, saved);
+    let mut edit = input("Bot renomeado");
+    edit.id = Some(bot.id.clone());
+    let result = save_profile(&mut db, home.path(), edit).unwrap();
+    assert_eq!(result.bots.iter().find(|bot| bot.name == "Bot renomeado").unwrap().subagents, saved);
+
+    let mut invalid = input("Sem modelos");
+    invalid.subagents = Some(SubagentSettings { enabled: true, ..Default::default() });
+    assert!(save_profile(&mut db, home.path(), invalid).is_err());
 }
 
 fn requested_bot(name: &str) -> creation::Request {
@@ -64,6 +149,214 @@ fn requested_bot(name: &str) -> creation::Request {
 fn creation_model() -> ModelChoice {
     serde_json::from_value(json!({"account":"provider","model":"catalog-model","reasoning":"high"}))
         .unwrap()
+}
+
+#[test]
+fn principal_catalog_edits_profiles_and_organizes_bots_and_groups_in_its_direct_chat() {
+    let (home, mut db) = fixture();
+    migration::migrate(&mut db, home.path(), None).unwrap();
+    let bot = create_bot(&mut db, "Especialista");
+    let direct = open_conversation(
+        &mut db,
+        home.path(),
+        BotChatTarget::Bot(PRIMARY_BOT_ID.into()),
+    )
+    .unwrap();
+    let other_direct =
+        open_conversation(&mut db, home.path(), BotChatTarget::Bot(bot.clone())).unwrap();
+    let group = save_group(
+        &mut db,
+        home.path(),
+        SaveBotGroupInput {
+            id: None,
+            workspace_id: None,
+            path: Some(group_folder(home.path(), "Projeto")),
+            name: "Projeto".into(),
+            admin_bot_id: PRIMARY_BOT_ID.into(),
+            member_bot_ids: vec![PRIMARY_BOT_ID.into(), bot.clone()],
+            section_id: None,
+            import_bot_ids: vec![],
+        },
+    )
+    .unwrap()
+    .groups
+    .remove(0);
+    let group_chat =
+        open_conversation(&mut db, home.path(), BotChatTarget::Group(group.id.clone())).unwrap();
+
+    let catalog = management::catalog(
+        &db,
+        &direct,
+        PRIMARY_BOT_ID,
+        serde_json::from_value(json!({})).unwrap(),
+    )
+    .unwrap();
+    let rows = catalog["items"].as_array().unwrap();
+    assert_eq!(rows.len(), count(&db, "bots") as usize);
+    let listed = rows.iter().find(|row| row["id"] == bot).unwrap();
+    assert!(listed.get("instructions").is_none());
+    assert!(listed.get("memory").is_none());
+    for (chat, actor) in [(&group_chat, PRIMARY_BOT_ID), (&other_direct, bot.as_str())] {
+        assert!(
+            management::catalog(&db, chat, actor, serde_json::from_value(json!({})).unwrap())
+                .is_err()
+        );
+        assert!(management::ensure_section(&mut db, chat, actor, "Recusada").is_err());
+    }
+    let edit = |name| serde_json::from_value(json!({"botId":bot,"name":name})).unwrap();
+    assert!(management::edit(&mut db, home.path(), &group_chat, PRIMARY_BOT_ID, edit("Recusado")).is_err());
+    assert_eq!(
+        management::edit(&mut db, home.path(), &direct, PRIMARY_BOT_ID, edit("Especialista de catálogo"))
+            .unwrap()["name"],
+        "Especialista de catálogo"
+    );
+    let section = management::ensure_section(&mut db, &direct, PRIMARY_BOT_ID, "Trabalho").unwrap();
+    let same = management::ensure_section(&mut db, &direct, PRIMARY_BOT_ID, "trabalho").unwrap();
+    assert_eq!(section["id"], same["id"]);
+    assert_eq!(same["created"], false);
+    let section_id = section["id"].as_str().unwrap();
+    let movement = |kind, id: &str, section| {
+        serde_json::from_value(json!({"target":{"kind":kind,"id":id},"sectionId":section})).unwrap()
+    };
+    management::move_entry(
+        &mut db,
+        &direct,
+        PRIMARY_BOT_ID,
+        movement("bot", &bot, Some(section_id)),
+    )
+    .unwrap();
+    management::move_entry(
+        &mut db,
+        &direct,
+        PRIMARY_BOT_ID,
+        movement("group", &group.id, Some(section_id)),
+    )
+    .unwrap();
+    let placed = snapshot(&db).unwrap();
+    let profile = placed
+        .bots
+        .iter()
+        .find(|profile| profile.id == bot)
+        .unwrap();
+    assert_eq!(profile.instructions, "Instrução do usuário");
+    assert_eq!(
+        profile.conversation_id.as_deref(),
+        Some(other_direct.as_str())
+    );
+    assert_eq!(profile.section_id.as_deref(), Some(section_id));
+    assert_eq!(placed.groups[0].section_id.as_deref(), Some(section_id));
+    assert_eq!(placed.groups[0].member_bot_ids, group.member_bot_ids);
+    management::move_entry(
+        &mut db,
+        &direct,
+        PRIMARY_BOT_ID,
+        movement("bot", &bot, None),
+    )
+    .unwrap();
+    assert!(snapshot(&db)
+        .unwrap()
+        .bots
+        .iter()
+        .find(|profile| profile.id == bot)
+        .unwrap()
+        .section_id
+        .is_none());
+}
+
+#[test]
+fn removing_a_group_member_rechecks_the_admin_and_preserves_other_groups_and_direct_chats() {
+    let (home, mut db) = fixture();
+    migration::migrate(&mut db, home.path(), None).unwrap();
+    let member = create_bot(&mut db, "Revisor de grupo");
+    let bot_count = count(&db, "bots") as usize;
+    let direct = open_conversation(
+        &mut db,
+        home.path(),
+        BotChatTarget::Bot(PRIMARY_BOT_ID.into()),
+    )
+    .unwrap();
+    let member_direct =
+        open_conversation(&mut db, home.path(), BotChatTarget::Bot(member.clone())).unwrap();
+    let group_input = |name: &str| SaveBotGroupInput {
+        id: None,
+        workspace_id: None,
+        path: Some(group_folder(home.path(), name)),
+        name: name.into(),
+        admin_bot_id: PRIMARY_BOT_ID.into(),
+        member_bot_ids: vec![PRIMARY_BOT_ID.into(), member.clone()],
+        section_id: None,
+        import_bot_ids: vec![],
+    };
+    let first = save_group(&mut db, home.path(), group_input("Alfa"))
+        .unwrap()
+        .groups
+        .remove(0);
+    let other = save_group(&mut db, home.path(), group_input("Beta"))
+        .unwrap()
+        .groups
+        .remove(1);
+    let group_chat =
+        open_conversation(&mut db, home.path(), BotChatTarget::Group(first.id.clone())).unwrap();
+    let other_chat =
+        open_conversation(&mut db, home.path(), BotChatTarget::Group(other.id)).unwrap();
+    assert!(management::remove_member(&mut db, &direct, PRIMARY_BOT_ID, &member).is_err());
+    assert!(management::remove_member(&mut db, &group_chat, &member, PRIMARY_BOT_ID).is_err());
+    assert!(
+        management::remove_member(&mut db, &group_chat, PRIMARY_BOT_ID, PRIMARY_BOT_ID).is_err()
+    );
+    db.execute(
+        "UPDATE bot_groups SET admin_bot_id=?1 WHERE project_id=?2",
+        params![member, first.id],
+    )
+    .unwrap();
+    assert!(management::remove_member(&mut db, &group_chat, PRIMARY_BOT_ID, &member).is_err());
+    db.execute(
+        "UPDATE bot_groups SET admin_bot_id=?1 WHERE project_id=?2",
+        params![PRIMARY_BOT_ID, first.id],
+    )
+    .unwrap();
+    assert_eq!(
+        management::remove_member(&mut db, &group_chat, PRIMARY_BOT_ID, &member).unwrap()
+            ["removed"],
+        true
+    );
+    assert_eq!(
+        management::remove_member(&mut db, &group_chat, PRIMARY_BOT_ID, &member).unwrap()
+            ["removed"],
+        false
+    );
+    let Some(ConversationRoute::Group { members, .. }) =
+        conversation_route(&db, &group_chat).unwrap()
+    else {
+        panic!("expected group")
+    };
+    assert_eq!(members.len(), 1);
+    let Some(ConversationRoute::Group { members, .. }) =
+        conversation_route(&db, &other_chat).unwrap()
+    else {
+        panic!("expected other group")
+    };
+    assert!(members.iter().any(|profile| profile.id == member));
+    assert!(
+        matches!(conversation_route(&db, &member_direct).unwrap(), Some(ConversationRoute::Direct(profile)) if profile.id == member)
+    );
+    assert!(management::add_member(&mut db, &direct, PRIMARY_BOT_ID, "Revisor de grupo").is_err());
+    assert_eq!(
+        management::add_member(&mut db, &group_chat, PRIMARY_BOT_ID, "revisor de grupo")
+            .unwrap()["added"],
+        true
+    );
+    assert_eq!(
+        management::add_member(&mut db, &group_chat, PRIMARY_BOT_ID, "Revisor de grupo")
+            .unwrap()["added"],
+        false
+    );
+    let added = snapshot(&db).unwrap();
+    assert_eq!(added.bots.len(), bot_count);
+    assert!(added
+        .groups
+        .iter()
+        .all(|group| group.member_bot_ids.contains(&member)));
 }
 
 #[test]
@@ -128,24 +421,24 @@ fn jarvito_creates_once_even_when_the_tool_call_changes_on_retry() {
     };
     let request = requested_bot("Revisora");
     let choice = creation_model();
-    assert!(creation::create(&mut db, &origin, &request, &choice).is_err());
+    assert!(creation::create(&mut db, home.path(), &origin, &request, &choice).is_err());
     origin.actor_id = PRIMARY_BOT_ID;
-    assert!(creation::create(&mut db, &origin, &request, &choice).is_err());
+    assert!(creation::create(&mut db, home.path(), &origin, &request, &choice).is_err());
     origin.conversation_id = &jarvito_chat;
     assert!(creation::replay(&db, &origin, &request).unwrap().is_none());
-    let first = creation::create(&mut db, &origin, &request, &choice).unwrap();
+    let first = creation::create(&mut db, home.path(), &origin, &request, &choice).unwrap();
     assert!(first.created);
     assert!(!first.added_to_group);
-    assert!(creation::create(&mut db, &origin, &requested_bot("Outro pedido"), &choice).is_err());
+    assert!(creation::create(&mut db, home.path(), &origin, &requested_bot("Outro pedido"), &choice).is_err());
     origin.tool_id = "different-call";
-    let replay = creation::create(&mut db, &origin, &request, &choice).unwrap();
+    let replay = creation::create(&mut db, home.path(), &origin, &request, &choice).unwrap();
     assert_eq!(first.bot_id, replay.bot_id);
     assert!(!replay.created);
     assert_eq!(count(&db, "bot_creations"), 1);
     assert!(creation::replay(&db, &origin, &request).unwrap().is_some());
     db.execute("DELETE FROM bots WHERE id=?1", [&first.bot_id])
         .unwrap();
-    assert!(creation::create(&mut db, &origin, &request, &choice).is_err());
+    assert!(creation::create(&mut db, home.path(), &origin, &request, &choice).is_err());
 }
 
 #[test]
@@ -169,11 +462,12 @@ fn group_creation_checks_the_current_admin_and_rolls_back_if_membership_fails() 
         SaveBotGroupInput {
             id: None,
             workspace_id: None,
-            path: None,
+            path: Some(group_folder(home.path(), "Equipe criação")),
             name: "Equipe criação".into(),
             admin_bot_id: admin.clone(),
             member_bot_ids: vec![admin.clone(), PRIMARY_BOT_ID.into()],
             section_id: None,
+            import_bot_ids: vec![],
         },
     )
     .unwrap()
@@ -190,13 +484,13 @@ fn group_creation_checks_the_current_admin_and_rolls_back_if_membership_fails() 
     let request = requested_bot("Revisora");
     let model = creation_model();
     let before = count(&db, "bots");
-    assert!(creation::create(&mut db, &origin, &request, &model).is_err());
+    assert!(creation::create(&mut db, home.path(), &origin, &request, &model).is_err());
     origin.actor_id = &admin;
     db.execute_batch("CREATE TEMP TRIGGER fail_join BEFORE INSERT ON bot_group_members BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
-    assert!(creation::create(&mut db, &origin, &request, &model).is_err());
+    assert!(creation::create(&mut db, home.path(), &origin, &request, &model).is_err());
     assert_eq!(count(&db, "bots"), before);
     db.execute_batch("DROP TRIGGER fail_join;").unwrap();
-    let result = creation::create(&mut db, &origin, &request, &model).unwrap();
+    let result = creation::create(&mut db, home.path(), &origin, &request, &model).unwrap();
     assert!(result.added_to_group);
     let Some(ConversationRoute::Group { members, .. }) = conversation_route(&db, &chat).unwrap()
     else {
@@ -213,7 +507,7 @@ fn group_creation_checks_the_current_admin_and_rolls_back_if_membership_fails() 
     )
     .unwrap();
     origin.tool_id = "another";
-    assert!(creation::create(&mut db, &origin, &requested_bot("Depois da troca"), &model).is_err());
+    assert!(creation::create(&mut db, home.path(), &origin, &requested_bot("Depois da troca"), &model).is_err());
 }
 
 #[test]
@@ -329,7 +623,8 @@ fn migrates_legacy_records_and_app_history_without_losing_project_configuration(
     let result = snapshot(&db).unwrap();
     assert_eq!(result.migration, MigrationStatus::Completed);
     assert!(result.bots[0].is_default);
-    assert_eq!(result.bots[0].name, "Jarvito");
+    assert_eq!(result.bots[0].name, "Muti");
+    assert_eq!(result.bots[0].appearance.color, "accent");
     assert_eq!(result.groups.len(), 1);
     assert_eq!(result.groups[0].id, PROJECT);
     assert_eq!(result.groups[0].workspace_id, WORKSPACE);
@@ -486,7 +781,7 @@ fn profile_edits_and_self_state_preserve_each_others_fields_and_sections() {
     edited.instructions = "Nova instrução do usuário".into();
     edited.appearance.shape = "triangle".into();
     edited.appearance.color = "#1B9F83".into();
-    let result = save_profile(&mut db, edited).unwrap();
+    let result = save_profile(&mut db, home.path(), edited).unwrap();
     let bot = result.bots.iter().find(|bot| bot.id == id).unwrap();
     assert_eq!(bot.section_id.as_ref(), Some(section));
     assert_eq!(bot.soul, "Sou metódico.");
@@ -499,13 +794,13 @@ fn profile_edits_and_self_state_preserve_each_others_fields_and_sections() {
         "instructions":"Nova instrução do usuário",
         "appearance":{"shape":"hexagon","color":"green","eyes":"sleepy"},"memory":""
     });
-    let result = save_profile(&mut db, serde_json::from_value(selected.clone()).unwrap()).unwrap();
+    let result = save_profile(&mut db, home.path(), serde_json::from_value(selected.clone()).unwrap()).unwrap();
     let bot = result.bots.iter().find(|bot| bot.id == id).unwrap();
     assert_eq!(bot.soul, "Sou metódico.");
     assert!(bot.memory.is_empty());
     assert_eq!(bot.section_id.as_ref(), Some(section));
     selected["appearance"]["color"] = json!("url(https://unsafe.example)");
-    assert!(save_profile(&mut db, serde_json::from_value(selected).unwrap()).is_err());
+    assert!(save_profile(&mut db, home.path(), serde_json::from_value(selected).unwrap()).is_err());
     assert!(update_self(
         &db,
         &id,
@@ -558,11 +853,12 @@ fn navigation_upgrades_existing_roster_then_preserves_moves_across_reload_and_cr
         SaveBotGroupInput {
             id: None,
             workspace_id: None,
-            path: None,
+            path: Some(group_folder(home.path(), "Equipe")),
             name: "Equipe".into(),
             admin_bot_id: PRIMARY_BOT_ID.into(),
             member_bot_ids: vec![PRIMARY_BOT_ID.into()],
             section_id: None,
+            import_bot_ids: vec![],
         },
     )
     .unwrap()
@@ -624,6 +920,7 @@ fn navigation_upgrades_existing_roster_then_preserves_moves_across_reload_and_cr
             admin_bot_id: PRIMARY_BOT_ID.into(),
             member_bot_ids: vec![PRIMARY_BOT_ID.into()],
             section_id: Some(first),
+            import_bot_ids: vec![],
         },
     )
     .unwrap();
@@ -712,7 +1009,7 @@ fn expanded_avatar_shapes_round_trip_with_custom_color_and_eyes() {
             eyes: eyes.into(),
         };
         let appearance = edit.appearance.clone();
-        save_profile(&mut db, edit).unwrap();
+        save_profile(&mut db, home.path(), edit).unwrap();
 
         let reopened = Connection::open(crate::persistence::database_path(home.path())).unwrap();
         let bot = snapshot(&reopened)
@@ -726,6 +1023,71 @@ fn expanded_avatar_shapes_round_trip_with_custom_color_and_eyes() {
 }
 
 #[test]
+fn closing_an_individual_project_chat_deletes_its_history_and_returns_to_its_group() {
+    let (home, mut db) = fixture();
+    migration::migrate(&mut db, home.path(), None).unwrap();
+    db.execute_batch("DROP TABLE bot_project_chats").unwrap();
+    crate::persistence::initialize_database(&mut db).unwrap();
+    let bot = create_bot(&mut db, "Especialista");
+    let direct = open_conversation(&mut db, home.path(), BotChatTarget::Bot(bot.clone())).unwrap();
+    let mut group_ids = vec![];
+    let mut private_chats = vec![];
+    for name in ["Primeiro projeto", "Segundo projeto"] {
+        let groups = save_group(
+            &mut db,
+            home.path(),
+            SaveBotGroupInput {
+                id: None,
+                workspace_id: None,
+                path: Some(group_folder(home.path(), name)),
+                name: name.into(),
+                admin_bot_id: PRIMARY_BOT_ID.into(),
+                member_bot_ids: vec![PRIMARY_BOT_ID.into()],
+                section_id: None,
+                import_bot_ids: vec![],
+            },
+        )
+        .unwrap();
+        let project = groups.groups.iter().find(|group| group.name == name).unwrap();
+        assert!(open_project_chat(&mut db, home.path(), &project.id, &bot).is_err());
+        let group_chat = open_conversation(&mut db, home.path(), BotChatTarget::Group(project.id.clone())).unwrap();
+        assert!(open_project_chat(&mut db, home.path(), &project.id, "missing").is_err());
+        let chat = open_project_chat(&mut db, home.path(), &project.id, &bot).unwrap();
+        assert_ne!(chat, group_chat);
+        assert_ne!(chat, direct);
+        library::companion::validate_conversation_scope(&db, home.path(), &chat, &project.id).unwrap();
+        assert!(matches!(conversation_route(&db, &chat).unwrap(), Some(ConversationRoute::Direct(profile)) if profile.id == bot));
+        let group = snapshot(&db).unwrap().groups.into_iter().find(|group| group.id == project.id).unwrap();
+        assert_eq!(group.member_bot_ids, [PRIMARY_BOT_ID]);
+        assert_eq!(group.bot_chats, [ProjectBotChat { bot_id: bot.clone(), conversation_id: chat.clone(), open: true }]);
+        group_ids.push(project.id.clone());
+        private_chats.push(chat);
+    }
+    assert_ne!(private_chats[0], private_chats[1]);
+    let chat = &private_chats[0];
+    let path = library::conversation_journal_path(&db, home.path(), chat).unwrap();
+    let group = snapshot(&db).unwrap().groups.into_iter().find(|group| group.id == group_ids[0]).unwrap();
+    db.execute(
+        "INSERT INTO navigation_selection (id, workspace_id, project_id, conversation_id) VALUES (1, ?1, ?2, ?3)
+         ON CONFLICT (id) DO UPDATE SET workspace_id=excluded.workspace_id, project_id=excluded.project_id, conversation_id=excluded.conversation_id",
+        params![group.workspace_id, group.id, chat],
+    ).unwrap();
+    library::deletion::delete(&mut db, home.path(), &library::deletion::DeleteTarget::Conversation(chat.clone())).unwrap();
+    assert!(!path.exists());
+    assert!(conversation_route(&db, chat).unwrap().is_none());
+    let selected: String = db.query_row("SELECT conversation_id FROM navigation_selection", [], |row| row.get(0)).unwrap();
+    assert_eq!(Some(selected), group.conversation_id);
+    let reopened = open_project_chat(&mut db, home.path(), &group_ids[0], &bot).unwrap();
+    assert_ne!(&reopened, chat);
+    assert!(conversation_route(&db, &private_chats[1]).unwrap().is_some());
+
+    library::deletion::delete(&mut db, home.path(), &library::deletion::DeleteTarget::Bot(bot)).unwrap();
+    assert!(!path.exists());
+    assert!(private_chats.iter().chain([&direct, &reopened]).all(|chat| conversation_route(&db, chat).unwrap().is_none()));
+    assert!(snapshot(&db).unwrap().groups.iter().all(|group| group.bot_chats.is_empty() && group.conversation_id.is_some()));
+}
+
+#[test]
 fn group_admin_must_stay_a_member_and_project_chat_only_routes_current_members() {
     let (home, mut db) = fixture();
     migration::migrate(&mut db, home.path(), None).unwrap();
@@ -736,11 +1098,12 @@ fn group_admin_must_stay_a_member_and_project_chat_only_routes_current_members()
         SaveBotGroupInput {
             id: None,
             workspace_id: None,
-            path: None,
+            path: Some(group_folder(home.path(), "Equipe")),
             name: "Equipe".into(),
             admin_bot_id: id.clone(),
             member_bot_ids: vec![id.clone()],
             section_id: None,
+            import_bot_ids: vec![],
         },
     )
     .unwrap();
@@ -757,6 +1120,7 @@ fn group_admin_must_stay_a_member_and_project_chat_only_routes_current_members()
         admin_bot_id: id.clone(),
         member_bot_ids: members,
         section_id: None,
+        import_bot_ids: vec![],
     };
     assert!(save_group(
         &mut db,
@@ -823,4 +1187,193 @@ fn group_admin_must_stay_a_member_and_project_chat_only_routes_current_members()
         &library::deletion::DeleteTarget::Bot(PRIMARY_BOT_ID.into())
     )
     .is_err());
+}
+
+fn group_folder(home: &Path, name: &str) -> String {
+    let root = home.join(name);
+    fs::create_dir_all(&root).unwrap();
+    fs::canonicalize(&root).unwrap().to_str().unwrap().into()
+}
+
+#[test]
+fn groups_have_owned_profiles_and_import_configuration_without_sharing_conversations() {
+    let (home, mut db) = fixture();
+    let home = home.path();
+    migration::migrate(&mut db, home, None).unwrap();
+    fs::write(crate::data_dir::root(home).join("system.json"), r#"{"userDisplayName":"Paulo"}"#).unwrap();
+    let direct = open_conversation(&mut db, home, BotChatTarget::Bot(PRIMARY_BOT_ID.into())).unwrap();
+    let create_group = |db: &mut Connection, name: &str, path: Option<String>| {
+        management::save_group_profile(db, home, &direct, PRIMARY_BOT_ID, serde_json::from_value(
+            json!({"name":name,"path":path})
+        ).unwrap())
+    };
+    assert!(create_group(&mut db, "Sem raiz", None).is_err());
+    let create = |db: &mut Connection, name: &str| {
+        create_group(db, name, Some(group_folder(home, name))).unwrap()["groupId"].as_str().unwrap().to_owned()
+    };
+    let source = create(&mut db, "Pesquisa");
+    let target = create(&mut db, "Produto");
+    let root = |db: &mut Connection, id: &str| open_conversation(db, home, BotChatTarget::Group(id.into())).unwrap();
+    let source_chat = root(&mut db, &source);
+    let target_chat = root(&mut db, &target);
+    let welcome = snapshot(&db).unwrap().groups.into_iter().find(|group| group.id == source).unwrap().welcome.unwrap();
+    assert_eq!(welcome.bot_id, PRIMARY_BOT_ID);
+    assert_eq!(welcome.recipient_name, "Paulo");
+
+    let global = save_profile(&mut db, home, input("Construtor global")).unwrap().bots.into_iter().find(|bot| bot.name == "Construtor global").unwrap();
+    let group_bot = |db: &mut Connection, project: &str, name: &str| {
+        let mut draft = input(name);
+        draft.scope = Some(ScopeInput::Group { project_id: project.into() });
+        save_profile(db, home, draft).unwrap().bots.into_iter().find(|bot| bot.name == name && bot.scope_project_id.as_deref() == Some(project)).unwrap()
+    };
+    let local = group_bot(&mut db, &source, "Construtor");
+    let distinct = group_bot(&mut db, &target, "Construtor");
+    let original = group_bot(&mut db, &source, "Revisor fiscal");
+    update_self(&db, &original.id, SelfDocument::Memory, "Conhecimento que fica no grupo de origem").unwrap();
+    assert_ne!(local.id, distinct.id);
+    assert!(!workspace::directory(home).join(workspace::key(&local.id)).exists());
+    assert!(workspace::directory(home).join(workspace::key(&global.id)).join("artifacts").is_dir());
+    assert!(open_conversation(&mut db, home, BotChatTarget::Bot(local.id.clone())).is_err());
+    assert!(open_project_chat(&mut db, home, &target, &local.id).is_err());
+    assert!(open_project_chat(&mut db, home, &target, &global.id).is_ok());
+    assert!(open_project_chat(&mut db, home, &source, &local.id).is_ok());
+    assert!(management::add_member(&mut db, &target_chat, PRIMARY_BOT_ID, "Revisor fiscal").is_err());
+
+    let request = || serde_json::from_value(json!({"sourceGroup":"Pesquisa","botName":"Revisor fiscal","groupId":target})).unwrap();
+    assert!(management::import_bot(&mut db, &source_chat, PRIMARY_BOT_ID, request()).is_err());
+    let copied = management::import_bot(&mut db, &target_chat, PRIMARY_BOT_ID, request()).unwrap();
+    let copied_id = copied["botId"].as_str().unwrap();
+    assert_ne!(copied_id, original.id);
+    let roster = snapshot(&db).unwrap();
+    let profile = roster.bots.into_iter().find(|bot| bot.id == copied_id).unwrap();
+    assert_eq!(profile.instructions, original.instructions);
+    assert!(profile.memory.is_empty());
+    assert!(profile.conversation_id.is_none());
+    assert!(roster.groups.iter().find(|group| group.id == target).unwrap().member_bot_ids.contains(&profile.id));
+    library::deletion::delete(&mut db, home, &library::deletion::DeleteTarget::Project(source.clone())).unwrap();
+    let saved = snapshot(&db).unwrap();
+    assert!(saved.bots.iter().any(|bot| bot.id == copied_id));
+    assert!(!saved.bots.iter().any(|bot| bot.id == original.id));
+    assert!(home.join("Pesquisa").is_dir());
+}
+
+#[test]
+fn moving_a_global_profile_preserves_other_groups_and_their_conversations() {
+    let (home, mut db) = fixture();
+    let home = home.path();
+    migration::migrate(&mut db, home, None).unwrap();
+
+    let name = "Planejador de entregas";
+    let mut planner = input(name);
+    planner.memory = Some("Memória do chat direto".into());
+    planner.computer_use_enabled = Some(true);
+    let original = save_profile(&mut db, home, planner)
+        .unwrap()
+        .bots
+        .into_iter()
+        .find(|bot| bot.name == name)
+        .unwrap();
+    let direct_chat =
+        open_conversation(&mut db, home, BotChatTarget::Bot(original.id.clone())).unwrap();
+    let create_group = |db: &mut Connection, name: &str, admin: &str| {
+        save_group(db, home, SaveBotGroupInput {
+            id: None,
+            workspace_id: None,
+            path: Some(group_folder(home, name)),
+            name: name.into(),
+            admin_bot_id: admin.into(),
+            member_bot_ids: vec![admin.into()],
+            section_id: None,
+            import_bot_ids: vec![],
+        }).unwrap().groups.into_iter().find(|group| group.name == name).unwrap()
+    };
+    let source = create_group(&mut db, "Bug Report", &original.id);
+    let destination = create_group(&mut db, "Movarte", PRIMARY_BOT_ID);
+    let tab_only = create_group(&mut db, "Pesquisa", PRIMARY_BOT_ID);
+    for group in [&source, &destination, &tab_only] {
+        open_conversation(&mut db, home, BotChatTarget::Group(group.id.clone())).unwrap();
+    }
+    let mut same_name = input(name);
+    same_name.scope = Some(ScopeInput::Group { project_id: source.id.clone() });
+    save_profile(&mut db, home, same_name).unwrap();
+
+    let prior_chat = open_project_chat(&mut db, home, &source.id, &original.id).unwrap();
+    let separate_chat = open_project_chat(&mut db, home, &tab_only.id, &original.id).unwrap();
+    let journal = library::session_path(home, &source.id, &prior_chat, false).unwrap();
+    let prior_history = fs::read(&journal).unwrap();
+    let move_to_destination = |db: &mut Connection| {
+        let mut edit = input(name);
+        edit.id = Some(original.id.clone());
+        edit.description = "Planeja o projeto Movarte".into();
+        edit.scope = Some(ScopeInput::Group { project_id: destination.id.clone() });
+        save_profile(db, home, edit).unwrap()
+    };
+    let moved = move_to_destination(&mut db);
+
+    let group = |id: &str| moved.groups.iter().find(|group| group.id == id).unwrap();
+    let profile = |id: &str| moved.bots.iter().find(|bot| bot.id == id).unwrap();
+    let destination_group = group(&destination.id);
+    assert!(destination_group.member_bot_ids.contains(&original.id));
+    assert_eq!(profile(&original.id).scope_project_id.as_deref(), Some(destination.id.as_str()));
+    assert_eq!(profile(&original.id).memory, "Memória do chat direto");
+    assert_eq!(profile(&original.id).conversation_id.as_deref(), Some(direct_chat.as_str()));
+    assert!(open_conversation(&mut db, home, BotChatTarget::Bot(original.id.clone())).is_err());
+
+    let source_group = group(&source.id);
+    let replacement = profile(&source_group.admin_bot_id);
+    assert_eq!(source_group.member_bot_ids[1], replacement.id);
+    assert_eq!(source_group.welcome.as_ref().unwrap().bot_id, replacement.id);
+    assert_eq!(replacement.name, format!("{name} (2)"));
+    assert_eq!(replacement.scope_project_id.as_deref(), Some(source.id.as_str()));
+    assert_eq!(replacement.description, original.description);
+    assert!(replacement.computer_use_enabled);
+    assert!(replacement.memory.is_empty());
+    assert_eq!(source_group.bot_chats, [ProjectBotChat { bot_id: replacement.id.clone(), conversation_id: prior_chat.clone(), open: true }]);
+    assert!(matches!(conversation_route(&db, &prior_chat).unwrap(), Some(ConversationRoute::Direct(bot)) if bot.id == replacement.id));
+    assert_eq!(fs::read(journal).unwrap(), prior_history);
+
+    let tab_only_group = group(&tab_only.id);
+    let private_tab = &tab_only_group.bot_chats[0];
+    assert_eq!(private_tab.conversation_id, separate_chat);
+    assert_eq!(profile(&private_tab.bot_id).scope_project_id.as_deref(), Some(tab_only.id.as_str()));
+    assert!(!tab_only_group.member_bot_ids.contains(&private_tab.bot_id));
+    assert!(open_project_chat(&mut db, home, &source.id, &original.id).is_err());
+    assert_eq!(move_to_destination(&mut db).bots.len(), moved.bots.len());
+}
+
+#[test]
+fn direct_bot_directories_are_isolated_and_deleted_with_their_artifacts() {
+    let (home, mut db) = fixture();
+    let home = home.path();
+    migration::migrate(&mut db, home, None).unwrap();
+    let state = AppState::default();
+    let direct = open_conversation(&mut db, home, BotChatTarget::Bot(PRIMARY_BOT_ID.into())).unwrap();
+    let other = save_profile(&mut db, home, input("Direto")).unwrap().bots.into_iter().find(|bot| bot.name == "Direto").unwrap();
+    let chat = open_conversation(&mut db, home, BotChatTarget::Bot(other.id.clone())).unwrap();
+    let (_, main_root) = library::agent_location(&state, home, &direct).unwrap();
+    let (_, other_root) = library::agent_location(&state, home, &chat).unwrap();
+    assert_ne!(main_root, other_root);
+    fs::write(other_root.join("mcp-output.txt"), "output").unwrap();
+    let artifact = library::new_id().unwrap();
+    workspace::mirror_artifact(home, &other.id, &artifact, 1, "entrega.txt", b"entrega").unwrap();
+    let file = other_root.join("artifacts").join(artifact).join("1").join("entrega.txt");
+    assert_eq!(fs::read(file).unwrap(), b"entrega");
+    library::deletion::delete(&mut db, home, &library::deletion::DeleteTarget::Bot(other.id)).unwrap();
+    assert!(!other_root.exists());
+    assert!(main_root.join("artifacts").is_dir());
+}
+
+#[test]
+fn a_section_keeps_its_folded_state_across_database_connections() {
+    let (home, mut db) = fixture();
+    migration::migrate(&mut db, home.path(), None).unwrap();
+    let roster = save_section(&mut db, SaveBotSectionInput { id: None, name: "Trabalho".into() }).unwrap();
+    let section = &roster.sections[0].id;
+    let chat = open_conversation(&mut db, home.path(), BotChatTarget::Bot(PRIMARY_BOT_ID.into())).unwrap();
+    management::change_section(&mut db, &chat, PRIMARY_BOT_ID, section, Some("Entregas".into()), Some(true)).unwrap();
+    drop(db);
+    let db = Connection::open(crate::persistence::database_path(home.path())).unwrap();
+    let roster = snapshot(&db).unwrap();
+    assert!(roster.sections[0].collapsed);
+    assert_eq!(roster.sections[0].name, "Entregas");
 }

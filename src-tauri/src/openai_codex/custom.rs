@@ -378,7 +378,7 @@ fn save(
     Ok(())
 }
 
-#[cfg(all(feature = "browser-probe", target_os = "linux"))]
+#[cfg(any(test, all(feature = "browser-probe", target_os = "linux")))]
 pub(super) fn save_probe(
     connection: &mut Connection,
     store: &dyn SecretStore,

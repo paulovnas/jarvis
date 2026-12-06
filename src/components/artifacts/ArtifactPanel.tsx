@@ -30,12 +30,14 @@ function FilePreview({ artifact, preview, source }: ArtifactDetails & { source: 
   if (preview.kind === "image") {
     return <div className="flex h-full items-center justify-center overflow-auto p-5"><img alt={artifact.title} src={`data:${artifact.mime};base64,${preview.value}`} className="max-h-full max-w-full object-contain" /></div>;
   }
+  if (preview.kind === "html" && !source) return <HtmlPreview title={artifact.title} content={preview.value.rendered} />;
   if (preview.kind === "text" && artifact.mime === "text/html" && !source) return <HtmlPreview title={artifact.title} content={preview.value} />;
   if (preview.kind === "text" && artifact.mime === "text/markdown" && !source) {
     return <article className="assistant-prose mx-auto min-w-0 max-w-3xl overflow-x-auto px-6 py-5 text-sm leading-7 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_h1]:text-xl [&_h2]:text-lg [&_h3]:font-semibold [&_h1]:font-semibold [&_h2]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-border [&_pre]:bg-card [&_pre]:p-3 [&_pre]:text-xs [&_table]:block [&_table]:overflow-x-auto [&_td]:border [&_td]:p-2 [&_th]:border [&_th]:p-2 [&_ul]:list-disc [&_ul]:pl-5"><LazyChatMarkdown content={preview.value} /></article>;
   }
-  if (preview.kind === "text" || preview.kind === "pdfText") {
-    return <div className="p-4">{preview.kind === "pdfText" && <p className="mb-3 text-xs text-muted-foreground">Texto extraído do PDF</p>}<pre aria-label="Conteúdo do artefato" className="overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-4 font-mono text-xs leading-6">{preview.value}</pre></div>;
+  if (preview.kind === "text" || preview.kind === "pdfText" || preview.kind === "html") {
+    const code = preview.kind === "html" ? preview.value.source : preview.value;
+    return <div className="p-4">{preview.kind === "pdfText" && <p className="mb-3 text-xs text-muted-foreground">Texto extraído do PDF</p>}<pre aria-label="Conteúdo do artefato" className="overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-4 font-mono text-xs leading-6">{code}</pre></div>;
   }
   return <Empty className="h-full"><EmptyHeader><EmptyMedia variant="icon"><FileText /></EmptyMedia><EmptyTitle>Prévia indisponível</EmptyTitle><EmptyDescription>Use Salvar para abrir o arquivo original em um aplicativo compatível.</EmptyDescription></EmptyHeader></Empty>;
 }
@@ -66,7 +68,7 @@ export function ArtifactPanel({ conversationId, tab, onRevise }: { conversationI
   const artifact = data?.artifact ?? tab.artifact;
   const versions = data?.versions ?? [];
   const latest = versions[0]?.revision;
-  const canViewSource = data?.preview.kind === "text" && (artifact.mime === "text/html" || artifact.mime === "text/markdown");
+  const canViewSource = data?.preview.kind === "html" || (data?.preview.kind === "text" && (artifact.mime === "text/html" || artifact.mime === "text/markdown"));
   const save = async () => {
     setSaving(true);
     try {

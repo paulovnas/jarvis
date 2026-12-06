@@ -19,6 +19,7 @@ export const agentCardSchema = z.object({
   error: z.string().nullable(), activeTurnId: z.string().nullable(),
   generation: generationSchema.nullable().optional(),
   botId: z.string().optional(),
+  managedTask: z.string().optional(),
   botReplying: z.boolean().optional(),
   botTool: z.string().optional(),
   pendingApproval: pendingApprovalSchema.nullable(),

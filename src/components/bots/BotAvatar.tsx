@@ -3,9 +3,10 @@ import feltTexture from "@/assets/bot-felt.webp";
 import type { BotAppearance } from "./types";
 import "./bot-avatar.css";
 
-export type BotMotion = "idle" | "thinking" | "replying" | "celebrating";
+export type BotMotion = "idle" | "thinking" | "replying" | "waiting" | "celebrating";
 
 const colors: Record<string, string> = {
+  accent: "var(--bot-color-accent)",
   blue: "var(--bot-color-blue)", green: "var(--bot-color-green)", cyan: "var(--bot-color-cyan)",
   yellow: "var(--bot-color-yellow)", purple: "var(--bot-color-purple)", red: "var(--bot-color-red)", neutral: "var(--bot-color-neutral)",
 };
@@ -50,9 +51,14 @@ export function BotAvatar({ appearance, size = "normal", motion }: { appearance:
   const [x, y] = silhouette.face;
   const eye = eyes[appearance.eyes];
   const darkEyes = customColor && veryLightFelt(customColor);
+  const eyeColor = appearance.color === "accent" ? "var(--primary-foreground)" : darkEyes ? "var(--background)" : "var(--bot-eye-ivory)";
   const fuzzyEdge = size === "large";
   const restDelay = [...id].reduce((phase, character) => (phase * 33 + character.charCodeAt(0)) % 1_000, 0);
-  const style = { color: customColor ?? colors[appearance.color] ?? colors.cyan, "--bot-rest-delay": `-${restDelay * 6}ms` } as CSSProperties;
+  const style = {
+    color: customColor ?? colors[appearance.color] ?? colors.cyan,
+    "--bot-rest-delay": `-${restDelay * 6}ms`,
+    "--bot-thinking-delay": `-${restDelay * 2}ms`,
+  } as CSSProperties;
   return <span aria-hidden="true" data-motion={motion} data-shape={appearance.shape} data-color={appearance.color} data-eyes={appearance.eyes} className={`bot-avatar relative inline-flex shrink-0 items-center justify-center transition-colors motion-reduce:transition-none ${size === "large" ? "size-24" : size === "small" ? "size-6" : "size-8"}`} style={style}>
     <svg className="bot-avatar-figure size-full overflow-visible" viewBox="0 0 100 100" focusable="false">
       <defs>
@@ -71,8 +77,8 @@ export function BotAvatar({ appearance, size = "normal", motion }: { appearance:
           <stop offset="1" stopColor="white" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={`${id}-eyes`} x1="0" y1="0" x2="0.3" y2="1">
-          <stop stopColor={darkEyes ? "var(--muted-foreground)" : "var(--primary-foreground)"} />
-          <stop offset="1" stopColor={darkEyes ? "var(--background)" : "color-mix(in srgb, var(--primary-foreground) 80%, var(--tone-yellow))"} />
+          <stop stopColor={eyeColor} />
+          <stop offset="1" stopColor={`color-mix(in srgb, ${eyeColor} 86%, var(--tone-yellow))`} />
         </linearGradient>
         {fuzzyEdge && <filter id={`${id}-fibers`} x="-8%" y="-8%" width="116%" height="116%" colorInterpolationFilters="sRGB">
           <feTurbulence type="fractalNoise" baseFrequency="0.69" numOctaves={2} seed={21} result="nap" />

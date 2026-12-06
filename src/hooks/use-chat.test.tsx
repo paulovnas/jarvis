@@ -39,6 +39,30 @@ async function emit(name: string, payload: unknown = null) {
   });
 }
 
+it("applies the clear response immediately and invalidates history already in flight", async () => {
+  const previous = completed();
+  let finishHistory: (value: unknown) => void = () => undefined;
+  call.mockImplementation(command => command === "get_chat_history"
+    ? new Promise(resolve => { finishHistory = resolve; })
+    : Promise.resolve(previous));
+  const { result } = renderHook(() => useChat("c1"));
+  await waitFor(() => expect(result.current.snapshot?.turns).toHaveLength(1));
+
+  let history: Promise<boolean>;
+  act(() => { history = result.current.loadHistory("latest"); });
+  await waitFor(() => expect(result.current.historyLoading).toBe(true));
+  const cleared = { ...emptyChat(), revision: 13, history: { start: 0, total: 0 }, navigation: [] };
+  act(() => result.current.acceptClearedHistory(cleared));
+  expect(result.current.snapshot?.turns).toEqual([]);
+  expect(result.current.historyLoading).toBe(false);
+  await act(async () => {
+    finishHistory({ ...previous, compactions: [], navigation: [] });
+    expect(await history).toBe(false);
+  });
+  expect(result.current.snapshot?.turns).toEqual([]);
+  expect(call.mock.calls.filter(([command]) => command === "subscribe_chat")).toHaveLength(1);
+});
+
 it("acknowledges a paused question and keeps its snapshot reactive", async () => {
   const question = { turnId:"turn1", toolId:"ask-1", deadlineAt:Date.now()+30_000, questions:[{id:"q",question:"Qual opção?",options:[{label:"Uma",recommended:true}]}] };
   call.mockResolvedValue({ ...running(), pendingQuestion:question });

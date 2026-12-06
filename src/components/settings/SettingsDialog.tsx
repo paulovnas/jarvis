@@ -14,17 +14,19 @@ import { CoreSettings } from "./CoreSettings";
 import { ComputerUseSettings } from "./ComputerUseSettings";
 import { ChatCleanupSettings } from "./ChatCleanupSettings";
 import { SystemSettings } from "./SystemSettings";
+import { AppearanceSettings } from "./AppearanceSettings";
 import { TerminalSettings } from "./TerminalSettings";
 import { BrowserSettings } from "./BrowserSettings";
 import { BackupSettings } from "./BackupSettings";
-import { WorkspaceSettings } from "./WorkspaceSettings";
+import { SettingsSearch, type SettingsDestination } from "./SettingsSearch";
 import { skillsSnapshotSchema } from "@/core/skills";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   AlertTriangle,
   Anchor,
-  Layers,
   BookOpen,
+  Copy,
   ExternalLink,
   Globe,
   Plus,
@@ -71,13 +73,12 @@ const SETTINGS_SECTIONS = [
               { value: "general", label: "Geral", Icon: Settings, iconClassName: "bg-muted-foreground/55", description: "Preferências do aplicativo e organização das conversas." },
               { value: "terminal", label: "Terminal", Icon: TerminalIcon, iconClassName: "bg-secondary", description: "Shell interativo, argumentos e aparência do terminal integrado." },
               { value: "browser", label: "Navegador", Icon: Globe, iconClassName: "bg-primary", description: "Navegação integrada ou controle do seu navegador pela extensão." },
-              { value: "workspaces", label: "Espaços", Icon: Layers, iconClassName: "bg-onedark-cyan/55", description: "Projetos, conversas e armazenamento local." },
               { value: "tools", label: "Ferramentas", Icon: Plug, iconClassName: "bg-onedark-yellow/55", description: "Prepare e acompanhe as ferramentas do ambiente." },
               { value: "providers", label: "Provedores", Icon: Sparkles, iconClassName: "bg-primary", description: "Contas, modelos e recursos de inteligência artificial." },
               { value: "skills", label: "Skills", Icon: BookOpen, iconClassName: "bg-onedark-purple/55", description: "Instruções especializadas disponíveis para os agentes." },
-              { value: "mcps", label: "MCPs", Icon: Plug, iconClassName: "bg-onedark-cyan/55", description: "Conecte ferramentas e serviços aos seus agentes." },
+              { value: "mcps", label: "MCPs", Icon: Plug, iconClassName: "bg-onedark-cyan/55", description: "Conecte ferramentas e serviços aos seus bots." },
               { value: "hooks", label: "Hooks", Icon: Anchor, iconClassName: "bg-onedark-yellow/55", description: "Comandos automáticos nos eventos das conversas." },
-              { value: "plugins", label: "Plugins", Icon: Package, iconClassName: "bg-onedark-purple/55", description: "Pacotes de skills, MCPs, hooks e apps para os agentes." },
+              { value: "plugins", label: "Plugins", Icon: Package, iconClassName: "bg-onedark-purple/55", description: "Pacotes de skills, MCPs, hooks e apps para os bots." },
             ];
 
 const ALIAS_SUFFIX_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -107,6 +108,7 @@ export type ProviderError = {
 type ConnectionStart = {
   flowId: string;
   authorizationUrl: string;
+  userCode?: string;
 };
 
 type ActiveConnection = ConnectionStart & {
@@ -160,6 +162,20 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
   const compactSettingsNavigation = useCompactSettingsNavigation();
   const bootstrap = useBootstrapResources();
   const [activeTab, setTab] = useState(initialSection === "computer" || window.location.hash === "#computer" ? "tools" : "general");
+  const [searchNavigation, setSearchNavigation] = useState<{ destination: SettingsDestination } | null>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const focusedSearch = useRef<typeof searchNavigation>(null);
+  useEffect(() => {
+    const searchDestination = searchNavigation?.destination;
+    if (!searchDestination || activeTab !== searchDestination.section) return;
+    if (focusedSearch.current === searchNavigation) return;
+    focusedSearch.current = searchNavigation;
+    const anchor = searchDestination.anchor && document.getElementById(searchDestination.anchor);
+    const target = anchor instanceof HTMLElement && content.current?.contains(anchor)
+      ? anchor : content.current?.querySelector<HTMLElement>("#settings-page-title");
+    target?.scrollIntoView?.({ block: "start" });
+    target?.focus({ preventScroll: true });
+  }, [activeTab, searchNavigation]);
   const [computerNavigation, setComputerNavigation] = useState(initialSection === "computer" || window.location.hash === "#computer" ? 1 : 0);
   useEffect(() => {
     const subscription = listen("settings:navigate", event => {
@@ -174,7 +190,7 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
     section?.focus({ preventScroll: true });
   }, [activeTab, computerNavigation]);
   const setActiveTab = (value: string) => {
-    if (value !== "general" && value !== "terminal" && value !== "browser" && value !== "tools" && value !== "providers" && value !== "skills" && value !== "mcps" && value !== "hooks" && value !== "plugins" && value !== "workspaces") return;
+    if (value !== "general" && value !== "terminal" && value !== "browser" && value !== "tools" && value !== "providers" && value !== "skills" && value !== "mcps" && value !== "hooks" && value !== "plugins") return;
     setTab(value);
   };
   const [mcpCount, setMcpCount] = useState<number | null>(null);
@@ -198,7 +214,8 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
   const [reauthorizing, setReauthorizing] = useState<ProviderAccount | null>(null);
   const [savingCustom, setSavingCustom] = useState(false);
   const aliasPrefix = `${provider}-`;
-  const connectionLabel = provider === "antigravity" ? "Antigravity" : "ChatGPT";
+  const connectionLabel = provider === "xai-oauth" ? "xAI" : "ChatGPT";
+  const [deviceCode, setDeviceCode] = useState<string | null>(null);
   const [suffixError, setSuffixError] = useState<string | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -317,9 +334,10 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
     setSuffixError(value.length === 0 ? null : validateAliasSuffix(value));
   };
 
-  const clearActiveConnection = () => {
+  const clearActiveConnection = useCallback(() => {
     activeConnectionRef.current = null;
-  };
+    setDeviceCode(null);
+  }, []);
 
   const connectAccount = async (alias: string, reauthorize = false) => {
     if (startingRef.current || activeConnectionRef.current) return;
@@ -329,7 +347,8 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
 
     let started: ActiveConnection | null = null;
     try {
-      const result = await invoke<ConnectionStart>(reauthorize ? "reauthorize_provider_account" : "begin_openai_codex_connection", { alias, ...(!reauthorize ? { displayName: (displayName ?? alias).trim() } : {}) });
+      const startCommand = alias.startsWith("xai-oauth-") ? "begin_xai_oauth_connection" : "begin_openai_codex_connection";
+      const result = await invoke<ConnectionStart>(reauthorize ? "reauthorize_provider_account" : startCommand, { alias, ...(!reauthorize ? { displayName: (displayName ?? alias).trim() } : {}) });
       if (
         !result ||
         typeof result.flowId !== "string" ||
@@ -356,6 +375,7 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
         return;
       }
 
+      setDeviceCode(started.userCode ?? null);
       setView("waiting");
       try {
         await openUrl(started.authorizationUrl);
@@ -456,7 +476,7 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
         if (closeAfter) close();
       }
     },
-    [onOpenChange],
+    [clearActiveConnection, onOpenChange],
   );
 
   const handleDialogOpenChange = useCallback((nextOpen: boolean, closeSettings = true) => {
@@ -563,9 +583,13 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
         return;
       }
       const previous = accounts.find(account => account.alias === alias);
-      const removed = previous?.models.filter(model => !refreshed.models.some(next => next.id === model.id)) ?? [];
       updateAccounts(accounts.map(account => account.alias === alias ? refreshed : account));
-      toast.success("Modelos atualizados", { description: removed.length ? `${removed.length} modelo(s) saíram do catálogo. Revise os agentes vinculados abaixo.` : `${refreshed.models.length} modelo(s) encontrados.` });
+      if (refreshed.modelsReference) {
+        toast.success("Lista de referência do Grok disponível", { description: "A xAI confirma o acesso quando você usa cada modelo." });
+        return;
+      }
+      const removed = previous?.models.filter(model => !refreshed.models.some(next => next.id === model.id)) ?? [];
+      toast.success("Modelos atualizados", { description: removed.length ? `${removed.length} modelo(s) saíram do catálogo. Revise os bots vinculados nas configurações.` : `${refreshed.models.length} modelo(s) encontrados.` });
     } catch (error) {
       toast.error("Não foi possível atualizar os modelos", { description: safeErrorMessage(error, "O catálogo anterior foi mantido.") });
     } finally { setRefreshingAlias(null); }
@@ -669,7 +693,7 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
               />
             ))}
           </div>
-        {(!embeddedProviders || accounts.some(account => account.enabled && account.modelsAvailable && enabledModels(account).length > 0)) && <section className="space-y-3" aria-label="Ferramentas"><h3 className="settings-section-title text-muted-foreground">Ferramentas</h3><div className="settings-card-grid"><WebSearchSettings accounts={accounts} onBusyChange={embeddedProviders ? setSearchBusy : undefined} /><WebSearchSettings accounts={accounts} kind="vision" onBusyChange={embeddedProviders ? setVisionBusy : undefined} /><WebSearchSettings accounts={accounts} kind="image_generation" /></div></section>}
+        {(!embeddedProviders || accounts.some(account => account.enabled && (account.providerKind === "openai-codex" || (account.modelsAvailable && enabledModels(account).length > 0)))) && <section className="space-y-3" aria-label="Ferramentas"><h3 className="settings-section-title text-muted-foreground">Ferramentas</h3><div className="settings-card-grid"><WebSearchSettings accounts={accounts} onBusyChange={embeddedProviders ? setSearchBusy : undefined} /><WebSearchSettings accounts={accounts} kind="vision" onBusyChange={embeddedProviders ? setVisionBusy : undefined} /><WebSearchSettings accounts={accounts} kind="image_generation" /></div></section>}
       </div>
     );
   };
@@ -682,7 +706,7 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
 
   const renderAdd = () => {
     const computedAlias = `${aliasPrefix}${suffix}`;
-    const providerSelect = <FieldGroup><Field><FieldLabel htmlFor="account-provider">Provedor</FieldLabel><Select value={provider} onValueChange={value => { if (value) { setProvider(value); setConnectionError(null); } }} disabled={starting || savingCustom}><SelectTrigger id="account-provider" className="w-full cursor-pointer"><SelectValue>{providerKindLabels[provider] ?? provider}</SelectValue></SelectTrigger><SelectContent><SelectGroup>{["openai-codex", "antigravity", "opencode-go", "custom"].map(kind => <SelectItem key={kind} value={kind} className="cursor-pointer">{providerKindLabels[kind]}</SelectItem>)}</SelectGroup></SelectContent></Select></Field></FieldGroup>;
+    const providerSelect = <FieldGroup><Field><FieldLabel htmlFor="account-provider">Provedor</FieldLabel><Select value={provider} onValueChange={value => { if (value) { setProvider(value); setConnectionError(null); } }} disabled={starting || savingCustom}><SelectTrigger id="account-provider" className="w-full cursor-pointer"><SelectValue>{providerKindLabels[provider] ?? provider}</SelectValue></SelectTrigger><SelectContent><SelectGroup>{["openai-codex", "opencode-go", "xai-oauth", "custom"].map(kind => <SelectItem key={kind} value={kind} className="cursor-pointer">{providerKindLabels[kind]}</SelectItem>)}</SelectGroup></SelectContent></Select></Field></FieldGroup>;
     if (provider === "opencode-go") return <><DialogHeader><DialogTitle>Adicionar {providerKindLabels[provider]}</DialogTitle><DialogDescription>Conecte sua conta usando uma chave de API.</DialogDescription></DialogHeader>{providerSelect}<ApiKeyProviderForm key={provider} providerKind={provider} onBusyChange={setSavingCustom} onCancel={() => setView("list")} onSaved={customSaved} /></>;
     if (provider === "custom") return <><DialogHeader><DialogTitle>Adicionar conta</DialogTitle><DialogDescription>Configure seu endpoint e os limites informados pelo provedor.</DialogDescription></DialogHeader>{providerSelect}<CustomProviderForm onBusyChange={setSavingCustom} onCancel={() => setView("list")} onSaved={customSaved} /></>;
     return (
@@ -785,10 +809,16 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
       <DialogHeader>
         <DialogTitle>{reauthorizing ? "Re-autorizar" : "Conectar com"} {connectionLabel}</DialogTitle>
         <DialogDescription>
-          A janela de autenticação foi aberta no navegador padrão.{reauthorizing && " O alias e as configurações serão mantidos."}
+          {deviceCode ? "Confirme este código na página da xAI para conectar o Mutira." : "A janela de autenticação foi aberta no navegador padrão."}{reauthorizing && " O alias e as configurações serão mantidos."}
         </DialogDescription>
       </DialogHeader>
       <CardContent className="space-y-4">
+        {deviceCode && <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">
+          <code className="font-mono text-sm font-semibold tracking-wide text-foreground">{deviceCode}</code>
+          <Button type="button" size="sm" variant="outline" className="cursor-pointer" onClick={() => {
+            void writeText(deviceCode).then(() => toast.success("Código copiado"), () => toast.error("Não foi possível copiar o código."));
+          }}><Copy aria-hidden="true" />Copiar código</Button>
+        </div>}
         <div className="flex items-center gap-3 rounded-lg border border-primary/25 bg-primary/5 p-4" aria-live="polite">
           <Spinner aria-label="Aguardando autenticação no navegador" className="size-5 text-primary" />
           <div>
@@ -830,9 +860,10 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
       <SettingsSurface embedded={embeddedProviders} standalone={standalone} open={open} onOpenChange={(nextOpen) => handleDialogOpenChange(nextOpen)}>
           {embeddedProviders ? renderList() : <>{!standalone && <DialogHeader className="shrink-0 border-b border-border bg-sidebar px-5 py-4">
             <DialogTitle className="flex items-center gap-3 text-base font-heading font-medium text-foreground"><Settings aria-hidden="true" className="size-4 text-muted-foreground" />Configurações</DialogTitle>
-            <DialogDescription className="sr-only">Painel de configurações do Jarvis</DialogDescription>
+            <DialogDescription className="sr-only">Painel de configurações do Mutira</DialogDescription>
           </DialogHeader>}
 
+          <SettingsSearch disabled={hooksBusy || pluginsBusy} onNavigate={destination => { setActiveTab(destination.section); setSearchNavigation({ destination }); }} />
           <SettingsTabs.Root orientation="vertical" value={activeTab} onValueChange={value => { if (typeof value === "string") setActiveTab(value); }} className="group/tabs flex min-h-0 min-w-0 flex-1 gap-0 overflow-hidden">
               <div className="settings-navigation w-14 shrink-0 overflow-y-auto border-r border-border bg-sidebar p-2 sm:w-60 sm:p-3">
               <TabsList aria-label="Configurações" className="h-auto w-full flex-col items-stretch justify-start gap-1 rounded-none bg-transparent p-0">
@@ -843,18 +874,17 @@ function SettingsSession({ open, onOpenChange, onAccountsChange, embeddedProvide
                 </TabsTrigger></Hint>)}
               </TabsList>
             </div>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div ref={content} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <div className="shrink-0 border-b border-border px-4 py-5 sm:px-6">
-                  <h2 className="text-lg font-semibold">{SETTINGS_SECTIONS.find(section => section.value === activeTab)?.label}</h2>
+                  <h2 id="settings-page-title" tabIndex={-1} className="text-lg font-semibold">{SETTINGS_SECTIONS.find(section => section.value === activeTab)?.label}</h2>
                 <p className="mt-1 text-xs text-muted-foreground">{SETTINGS_SECTIONS.find(section => section.value === activeTab)?.description}</p>
               </div>
-                <SettingsPage value="general">{activeTab === "general" && <div className="w-full space-y-6"><SystemSettings accounts={accounts} accountsReady={listState === "ready"} /><GlobalDirectorySettings /><ChatCleanupSettings /><BackupSettings accounts={accounts} onRestored={summary => { updateSkillCount(summary.skills); updateMcpCount(summary.mcps); }} /></div>}</SettingsPage>
+                <SettingsPage value="general">{activeTab === "general" && <div className="w-full space-y-6"><AppearanceSettings /><SystemSettings accounts={accounts} accountsReady={listState === "ready"} /><div id="settings-global-directory" tabIndex={-1}><GlobalDirectorySettings /></div><div id="settings-cleanup" tabIndex={-1}><ChatCleanupSettings /></div><div id="settings-backup" tabIndex={-1}><BackupSettings accounts={accounts} onRestored={summary => { updateSkillCount(summary.skills); updateMcpCount(summary.mcps); }} /></div></div>}</SettingsPage>
                 <SettingsPage value="terminal">{activeTab === "terminal" && <TerminalSettings />}</SettingsPage>
                 <SettingsPage value="browser">{activeTab === "browser" && <BrowserSettings />}</SettingsPage>
-                <SettingsPage value="workspaces">{activeTab === "workspaces" && <WorkspaceSettings />}</SettingsPage>
-                <SettingsPage value="tools">{activeTab === "tools" && <div className="space-y-6"><ComputerUseSettings /><CoreSettings /></div>}</SettingsPage>
+                <SettingsPage value="tools">{activeTab === "tools" && <div className="space-y-6"><div id="settings-computer" tabIndex={-1}><ComputerUseSettings /></div><div id="settings-core" tabIndex={-1}><CoreSettings /></div></div>}</SettingsPage>
                 <SettingsPage value="skills">{activeTab === "skills" && <SkillsSettings onCountChange={updateSkillCount} />}</SettingsPage>
-                <SettingsPage value="providers">{renderList()}</SettingsPage>
+                <SettingsPage value="providers"><div id="settings-provider-accounts" tabIndex={-1}>{renderList()}</div></SettingsPage>
                 <SettingsPage value="mcps">{activeTab === "mcps" && <div className="w-full"><McpSettings onCountChange={updateMcpCount} /></div>}</SettingsPage>
                 <SettingsPage value="hooks">{activeTab === "hooks" && <HooksSettings onBusyChange={setHooksBusy} />}</SettingsPage>
                 <SettingsPage value="plugins">{activeTab === "plugins" && <PluginsSettings accounts={accounts} onBusyChange={setPluginsBusy} />}</SettingsPage>

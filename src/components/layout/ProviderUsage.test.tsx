@@ -69,6 +69,25 @@ it("keeps Go five-hour and weekly quotas in the statusbar and its monthly quota 
   expect(within(details).getByText("6% em reserva")).toBeVisible();
 });
 
+it.each([true, false])("shows the reported Grok quota and renewal in the status bar (weekly %s)", async weekly => {
+  const user = userEvent.setup();
+  const now = Date.now();
+  const grok = { ...account, alias: "xai-oauth-pessoal", displayName: "Grok", providerKind: "xai-oauth" };
+  const monthly = { id: "monthly", group: "Grok", thirdParty: false, label: "Mensal", durationSeconds: 2_592_000, remainingPercent: 48, resetsAt: now + 864_000_000 };
+  const week = { ...monthly, id: "weekly", label: "Semanal", durationSeconds: 604_800, remainingPercent: 82, resetsAt: now + 172_800_000 };
+  call.mockResolvedValue({ ...report(grok.alias), plan: null, resetCredits: null, windows: weekly ? [week, monthly] : [monthly] });
+  render(<ProviderUsage account={grok} now={now} />);
+  const button = screen.getByRole("button", { name: "Limites de Grok" });
+  await waitFor(() => expect(button).toHaveTextContent(weekly ? "Semanal82%" : "Mensal48%"));
+  expect(call).toHaveBeenCalledWith("get_provider_usage", { alias: grok.alias });
+  if (weekly) expect(button).not.toHaveTextContent("Mensal");
+  await user.click(button);
+  const details = await screen.findByRole("dialog", { name: "Limites de Grok" });
+  expect(within(details).getByRole("progressbar", { name: "Grok Mensal restante" })).toHaveAttribute("aria-valuenow", "48");
+  expect(within(details).getByText(weekly ? "Renova em 2d" : "Renova em 10d")).toBeVisible();
+  expect(within(details).queryByText("5h")).not.toBeInTheDocument();
+});
+
 it.each([
   { remaining: 33, resetsAt: 15 * 86400_000, stale: false, expected: "17% em déficit" },
   { remaining: 50, resetsAt: 15 * 86400_000, stale: false, expected: "No ritmo da janela" },
@@ -190,20 +209,17 @@ it.each([
   }
 });
 
-it("hides disabled accounts and third-party limits by default, then reflects the preference", async () => {
-  const google = { ...account, alias: "antigravity-pessoal", providerKind: "antigravity" };
-  call.mockResolvedValue({ ...report(google.alias), resetCredits: null, windows: [
-    { ...report(google.alias).windows[0], group: "Gemini" },
-    { ...report(google.alias).windows[0], id: "other", group: "Outros", thirdParty: true, remainingPercent: 91 },
+it("only loads limits for enabled and visible subscription accounts", async () => {
+  const subscription = { ...account, alias: "openai-codex-usage-test" };
+  call.mockResolvedValue({ ...report(subscription.alias), resetCredits: null, windows: [
+    { ...report(subscription.alias).windows[0], group: "Codex" },
+    { ...report(subscription.alias).windows[0], id: "other", group: "Outros", thirdParty: true, remainingPercent: 91 },
   ] });
-  const { rerender } = render(<StatusBar accounts={[{ ...account, showUsage: false }, { ...account, alias: "openai-codex-off", enabled: false }, google]} />);
-  const button = await screen.findByRole("button", { name: `Limites de ${google.alias}` });
+  render(<StatusBar accounts={[{ ...account, showUsage: false }, { ...account, alias: "openai-codex-off", enabled: false }, subscription]} />);
+  const button = await screen.findByRole("button", { name: `Limites de ${subscription.alias}` });
   await waitFor(() => expect(button).toHaveTextContent("36%"));
   expect(button).not.toHaveTextContent("91%");
   expect(call).toHaveBeenCalledTimes(1);
-  rerender(<StatusBar accounts={[{ ...google, showThirdPartyUsage: true }]} />);
-  expect(button).toHaveTextContent("91%");
-  expect(button).toHaveTextContent("3P");
 });
 
 it("ignores a late response after hiding an account and isolates failed accounts", async () => {

@@ -23,7 +23,8 @@ import type { BotIdentity } from "@/components/bots/types";
 import type { BotMotion } from "@/components/bots/BotAvatar";
 import { botMotionForTurn, type BotMotions } from "@/hooks/use-bot-motions";
 import { useWorkflowTranscript } from "@/hooks/use-workflow";
-import { BotConversationTurn, type BotTranscriptMode, type ExecutionSelection } from "./BotConversationTurn";
+import { BotConversationTurn, GroupWelcomeMessage, type BotTranscriptMode, type ExecutionSelection } from "./BotConversationTurn";
+import { activeAgent, STATUS_LABELS, type WorkflowAgent } from "@/core/workflow";
 
 function retryableTurn(turn: AgentTurn): boolean {
   if (!turn.error || (turn.status !== "error" && turn.status !== "interrupted")) return false;
@@ -92,7 +93,7 @@ function HistoryRail({ entries, total, active, disabled, jump }: { entries: Hist
 
 export type LatestVisibility = (conversationId: string, visible: boolean) => void;
 
-function WorkerExecutionTranscript({ conversationId, agentId, bot, onOpenArtifact }: { conversationId: string; agentId: string; bot?: BotIdentity; onOpenArtifact?: (artifact: Artifact) => void }) {
+function WorkerExecutionTranscript({ conversationId, agentId, bot, onOpenArtifact, subagent, ended }: { conversationId: string; agentId: string; bot?: BotIdentity; onOpenArtifact?: (artifact: Artifact) => void; subagent?: WorkflowAgent; ended?: boolean }) {
   const worker = useWorkflowTranscript(conversationId, agentId);
   const root = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -101,7 +102,11 @@ function WorkerExecutionTranscript({ conversationId, agentId, bot, onOpenArtifac
     if (viewport && follow.current) viewport.scrollTop = viewport.scrollHeight;
   }, [worker.data]);
   return <div ref={root} className="flex min-h-0 flex-1 flex-col">
-    {worker.error ? <div className="space-y-3 p-5"><p role="alert" className="text-sm text-destructive">{worker.error}</p><Button variant="outline" size="sm" className="cursor-pointer" onClick={worker.retry}>Tentar novamente</Button></div>
+    {subagent && !worker.data && (ended || subagent.status === "queued") ? <div className="space-y-4 overflow-auto px-5 py-4 text-sm">
+      <div><p className="mb-1 text-xs font-medium text-muted-foreground">Tarefa delegada</p><p className="whitespace-pre-wrap break-words">{subagent.managedTask}</p></div>
+      {subagent.handoff && <div><p className="mb-1 text-xs font-medium text-muted-foreground">Entrega</p><p className="whitespace-pre-wrap break-words">{subagent.handoff.summary}</p></div>}
+      {subagent.error && <p className="text-xs text-destructive">{subagent.error}</p>}
+    </div> : worker.error && !(subagent && worker.data) ? <div className="space-y-3 p-5"><p role="alert" className="text-sm text-destructive">{worker.error}</p><Button variant="outline" size="sm" className="cursor-pointer" onClick={worker.retry}>Tentar novamente</Button></div>
       : !worker.data ? <div role="status" aria-label="Carregando execução" className="space-y-3 p-6"><Skeleton className="ml-auto h-16 w-2/3" /><Skeleton className="h-6 w-1/3" /><Skeleton className="h-24 w-3/4" /></div>
       : <ScrollArea className="min-h-0 flex-1" onScrollCapture={event => { const view = event.target; if (view instanceof HTMLElement && view.dataset.slot === "scroll-area-viewport") follow.current = view.scrollHeight - view.scrollTop - view.clientHeight < 100; }}>
         <div className="px-5" aria-label="Histórico de execução do bot">{worker.data.turns.map(turn => <div key={turn.id}>
@@ -113,6 +118,7 @@ function WorkerExecutionTranscript({ conversationId, agentId, bot, onOpenArtifac
 }
 
 export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVisibility, bots, botMotions, onOpenArtifact, compact, initialTurnId, questionDrafts }: { snapshot: ChatSnapshot; chat: ChatController; retryChoice?: ExecutionChoice | null; projectId?: string; onLatestVisibility?: LatestVisibility; bots?: BotIdentity[]; botMotions?: BotMotions; onOpenArtifact?: (artifact: Artifact) => void; compact?: BotTranscriptMode; initialTurnId?: string; questionDrafts?: Map<string, QuestionDraft> }) {
+  const dock = compact?.presentation === "dock";
   const lessons = useChatLearning(projectId, snapshot);
   const root = useRef<HTMLDivElement>(null);
   const initiallyFollowing = !initialTurnId || initialTurnId === snapshot.activeTurnId;
@@ -181,8 +187,10 @@ export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVis
     reportLatest();
   }, [snapshot.turns, chat.pendingTurn, hasNewer, restoreVersion, window.start, window.total, reportLatest, jump, updateWindow]);
 
+  const subagent = execution?.subagent && (compact?.workers?.find(agent => agent.id === execution.agentId) ?? execution.subagent);
+  const workerEnded = subagent && (!activeAgent(subagent) || snapshot.activeTurnId !== execution?.turnId);
   return <div ref={root} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-    <HistoryRail entries={snapshot.navigation ?? []} total={window.total} active={visible ?? window.total - 1} disabled={chat.historyLoading} jump={index => { void navigate(index); }} />
+    {!dock && <HistoryRail entries={snapshot.navigation ?? []} total={window.total} active={visible ?? window.total - 1} disabled={chat.historyLoading} jump={index => { void navigate(index); }} />}
     <ScrollArea className="transcript-scroll h-0 min-h-0 flex-1 overflow-hidden" onScrollCapture={event => {
       const target = event.target;
       if (!(target instanceof HTMLElement) || target.dataset.slot !== "scroll-area-viewport" || restoring.current) return;
@@ -195,12 +203,13 @@ export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVis
       const index = updateWindow();
       if (index !== undefined) setVisible(index < snapshot.turns.length ? window.start + index : window.total);
       reportLatest();
-      if (chat.historyLoading || chat.historyError) return;
+      if (dock || chat.historyLoading || chat.historyError) return;
       if (hasOlder && target.scrollTop < 160 && target.scrollTop < previous) void navigate("older");
       else if (hasNewer && remaining < 160 && target.scrollTop > previous) void navigate("newer");
     }}>
-      <div className="mx-auto w-full max-w-4xl min-w-0 px-5" aria-label="Histórico de mensagens">
-        {hasOlder && <div data-history-older className="flex justify-center py-3"><Button variant="ghost" size="sm" className="cursor-pointer text-xs text-muted-foreground" disabled={chat.historyLoading} onClick={() => { void navigate("older"); }}>Mensagens anteriores</Button></div>}
+      <div className={`mx-auto w-full max-w-4xl min-w-0 ${dock ? "px-3" : "px-5"}`} aria-label="Histórico de mensagens">
+        {compact?.welcome && window.start === 0 && <GroupWelcomeMessage welcome={compact.welcome} dock={dock} bots={bots} />}
+        {!dock && hasOlder && <div data-history-older className="flex justify-center py-3"><Button variant="ghost" size="sm" className="cursor-pointer text-xs text-muted-foreground" disabled={chat.historyLoading} onClick={() => { void navigate("older"); }}>Mensagens anteriores</Button></div>}
         {chat.historyLoading && <div role="status" aria-label="Carregando trecho" className="space-y-2 py-3 pl-4"><Skeleton className="h-3 w-1/3" /><Skeleton className="h-3 w-2/3" /></div>}
         {chat.historyError && <p role="alert" className="px-4 py-2 text-xs text-destructive">{chat.historyError}</p>}
         <div ref={list} data-virtual-turns role="list" aria-label="Interações" className="relative [overflow-anchor:none]" style={{ height }}>
@@ -210,7 +219,7 @@ export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVis
           const absoluteIndex = row.index < snapshot.turns.length ? window.start + row.index : window.total;
           const retry = retryChoice && !hasNewer && !snapshot.activeTurnId && !chat.pending && !chat.pendingTurn && absoluteIndex === window.total - 1 && retryableTurn(turn) ? () => { void chat.retryTurn(turn.id, retryChoice); } : undefined;
           return <div key={turn.id} role="listitem" aria-posinset={absoluteIndex + 1} aria-setsize={window.total + turns.length - snapshot.turns.length} data-turn-id={turn.id} data-turn-index={absoluteIndex} className="absolute inset-x-0 flow-root [overflow-anchor:none]" style={{ top: row.top }}>
-          {compact ? <BotConversationTurn turn={turn} mode={compact} bots={bots} motions={botMotions} reactions={row.index < snapshot.turns.length ? reactions : undefined} questioning={{ conversationId: snapshot.conversationId, pending: snapshot.pendingQuestion, chat, drafts: questionDrafts ?? localQuestionDrafts }} onOpenDetails={setExecution} onOpenArtifact={onOpenArtifact} retrying={chat.retryingTurnIds.has(turn.id)} onRetry={retry} /> : <>
+          {compact ? <BotConversationTurn turn={turn} mode={compact} bots={bots} motions={botMotions} reactions={row.index < snapshot.turns.length ? reactions : undefined} questioning={{ conversationId: snapshot.conversationId, pending: snapshot.pendingQuestion, chat, drafts: questionDrafts ?? localQuestionDrafts }} onOpenDetails={dock ? undefined : setExecution} onOpenArtifact={onOpenArtifact} retrying={chat.retryingTurnIds.has(turn.id)} onRetry={dock ? undefined : retry} /> : <>
             <UserMessageBubble message={{ id: turn.id, role: "user", content: turn.user, parts: turn.parts, timestamp: new Date(turn.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) }} />
             {snapshot.compactions?.filter(event => event.turnId === turn.id && !event.afterTurn).map(event => <CompactionMarker key={event.id} event={event} />)}
             <TurnBody turn={turn} onOpenArtifact={onOpenArtifact} conversationId={snapshot.conversationId} lessons={lessons} bot={bots?.find(bot => bot.id === turn.botSpeaker?.id)} motion={activity?.turnId === turn.id ? activity.motion : undefined} retrying={chat.retryingTurnIds.has(turn.id)} expandWork={initialTurnId === turn.id} onRetry={retry} />
@@ -218,15 +227,18 @@ export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVis
           </>}
         </div>; })}
         </div>
-        {hasNewer && <div data-history-newer className="flex justify-center py-3"><Button variant="ghost" size="sm" className="cursor-pointer text-xs text-muted-foreground" disabled={chat.historyLoading} onClick={() => { void navigate("newer"); }}>Mensagens seguintes</Button></div>}
+        {!dock && hasNewer && <div data-history-newer className="flex justify-center py-3"><Button variant="ghost" size="sm" className="cursor-pointer text-xs text-muted-foreground" disabled={chat.historyLoading} onClick={() => { void navigate("newer"); }}>Mensagens seguintes</Button></div>}
       </div>
     </ScrollArea>
-    {hasNewer && <Button variant="outline" size="sm" disabled={chat.historyLoading} className="absolute bottom-3 left-1/2 -translate-x-1/2 cursor-pointer gap-2 bg-card shadow-lg" onClick={() => { void navigate("latest"); }}><ArrowDown className="size-3.5" />Voltar ao presente</Button>}
-    {execution && <Dialog open onOpenChange={open => { if (!open) setExecution(null); }}>
+    {!dock && hasNewer && <Button variant="outline" size="sm" disabled={chat.historyLoading} className="absolute bottom-3 left-1/2 -translate-x-1/2 cursor-pointer gap-2 bg-card shadow-lg" onClick={() => { void navigate("latest"); }}><ArrowDown className="size-3.5" />Voltar ao presente</Button>}
+    {!dock && execution && <Dialog open onOpenChange={open => { if (!open) setExecution(null); }}>
       <DialogContent showCloseButton={false} className="dark scheme-dark flex h-[min(85dvh,720px)] min-h-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-        <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12"><DialogTitle>Execução de {execution.name}</DialogTitle><DialogDescription>Histórico detalhado da conversa e das ferramentas que o bot usou.</DialogDescription></DialogHeader>
+        <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
+          <DialogTitle>{subagent ? execution.name : `Execução de ${execution.name}`}</DialogTitle>
+          <DialogDescription>{subagent ? <><span className="font-mono">{subagent.options.model}</span> · {workerEnded && activeAgent(subagent) ? "Sessão encerrada" : STATUS_LABELS[subagent.status]}</> : "Histórico detalhado da conversa e das ferramentas que o bot usou."}</DialogDescription>
+        </DialogHeader>
         <DialogClose render={<Button type="button" variant="ghost" size="icon-sm" />} className="absolute right-3 top-3 cursor-pointer" aria-label="Fechar execução"><X aria-hidden="true" /></DialogClose>
-        {execution.agentId ? <WorkerExecutionTranscript conversationId={snapshot.conversationId} agentId={execution.agentId} bot={bots?.find(bot => bot.id === execution.botId)} onOpenArtifact={onOpenArtifact ? artifact => { setExecution(null); onOpenArtifact(artifact); } : undefined} />
+        {execution.agentId ? <WorkerExecutionTranscript key={execution.agentId} conversationId={snapshot.conversationId} agentId={execution.agentId} subagent={subagent} ended={workerEnded} bot={subagent ? undefined : bots?.find(bot => bot.id === execution.botId)} onOpenArtifact={onOpenArtifact ? artifact => { setExecution(null); onOpenArtifact(artifact); } : undefined} />
           : <Transcript snapshot={snapshot} chat={chat} retryChoice={retryChoice} projectId={projectId} bots={bots} botMotions={botMotions} initialTurnId={execution.turnId} onOpenArtifact={onOpenArtifact ? artifact => { setExecution(null); onOpenArtifact(artifact); } : undefined} />}
       </DialogContent>
     </Dialog>}

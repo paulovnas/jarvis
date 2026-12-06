@@ -1,10 +1,11 @@
 import type { ModelChoice } from "@/core/provider-references";
-import type { BotAppearance } from "@/core/bots";
+import type { BotAppearance, BotsSnapshot, SubagentSettings } from "@/core/bots";
 export type { BotAppearance };
-export type BotItem = { id: string; name: string; description: string; instructions: string; soul: string; memory: string; model: ModelChoice | null; appearance: BotAppearance; sectionId: string | null; conversationId: string | null; isDefault: boolean };
+export type BotItem = { id: string; name: string; description: string; instructions: string; soul: string; memory: string; model: ModelChoice | null; appearance: BotAppearance; sectionId: string | null; conversationId: string | null; isDefault: boolean; computerUseEnabled?: boolean; subagents?: SubagentSettings; scopeProjectId?: string | null };
 export type BotIdentity = Pick<BotItem, "id" | "name" | "appearance">;
-export type GroupItem = { id: string; workspaceId: string; name: string; path: string; icon: string; color: string; sectionId: string | null; adminBotId: string; memberBotIds: string[]; conversationId: string | null };
-export type SectionItem = { id: string; name: string };
-export type BotDraft = Pick<BotItem, "name" | "description" | "instructions" | "model" | "appearance" | "sectionId"> & Partial<Pick<BotItem, "soul" | "memory">>;
-export type GroupDraft = Pick<GroupItem, "name" | "adminBotId" | "memberBotIds"> & { path?: string };
+export type GroupItem = BotsSnapshot["groups"][number];
+export type SectionItem = { id: string; name: string; collapsed?: boolean };
+export type BotScope = { kind: "global" } | { kind: "group"; projectId: string };
+export type BotDraft = Pick<BotItem, "name" | "description" | "instructions" | "model" | "appearance" | "sectionId" | "computerUseEnabled" | "subagents"> & Partial<Pick<BotItem, "soul" | "memory">> & { scope?: BotScope };
+export type GroupDraft = Pick<GroupItem, "name" | "adminBotId" | "memberBotIds"> & { path?: string; importBotIds?: string[] };
 export const defaultAppearance: BotAppearance = { shape: "round", color: "cyan", eyes: "round" };

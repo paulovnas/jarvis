@@ -17,11 +17,11 @@ it("bloqueia o chat com skeleton até confirmar o Core, inclusive em falhas", as
   let reject!: (cause: unknown) => void;
   invokeMock.mockReturnValue(new Promise((_, fail) => { reject = fail; }));
   render(<CoreGate><div>Chat liberado</div></CoreGate>);
-  expect(screen.getByRole("status", { name: "Carregando Jarvis" })).toBeInTheDocument();
+  expect(screen.getByRole("status", { name: "Carregando Mutira" })).toBeInTheDocument();
   expect(screen.queryByText("Chat liberado")).not.toBeInTheDocument();
   await act(async () => reject(new Error("offline")));
   expect(await screen.findByRole("button", { name: "Solucionar" })).toBeEnabled();
-  expect(screen.getByRole("alert")).toHaveTextContent("Uso do Jarvis pausado");
+  expect(screen.getByRole("alert")).toHaveTextContent("Uso do Mutira pausado");
   expect(screen.queryByText("Chat liberado")).not.toBeInTheDocument();
 });
 

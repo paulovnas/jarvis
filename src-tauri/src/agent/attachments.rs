@@ -7,6 +7,7 @@ use std::{
     fs,
     io::{Cursor, Read},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 use tauri::Manager;
 #[cfg(test)]
@@ -102,6 +103,63 @@ pub(super) fn metadata(
         return Err(invalid("O anexo não pertence à conversa."));
     }
     Ok(item)
+}
+
+pub(crate) fn image_source(
+    home: &Path,
+    conversation: &str,
+    id: &str,
+) -> Result<Vec<u8>, AgentError> {
+    if metadata(home, conversation, id)?.kind != "image" {
+        return Err(invalid("Este anexo não é uma imagem."));
+    }
+    bounded_read(&location(home, conversation, id)?.join("source"), MAX_BYTES)
+}
+
+pub(crate) fn list_images(home: &Path, conversation: &str, page: u32) -> Result<Value, AgentError> {
+    const PAGE: usize = 20;
+    let files = match fs::read_dir(directory(home, conversation)?) {
+        Ok(files) => files,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(json!({"images":[],"nextPage":null}));
+        }
+        Err(_) => return Err(AgentError::storage()),
+    };
+    let mut images: Vec<_> = files
+        .flatten()
+        .filter_map(|entry| {
+            let id = entry.file_name();
+            let attachment = metadata(home, conversation, id.to_str()?).ok()?;
+            let source = fs::symlink_metadata(entry.path().join("source")).ok()?;
+            (attachment.kind == "image" && source.is_file()).then(|| {
+                (
+                    source.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                    attachment,
+                )
+            })
+        })
+        .collect();
+    images.sort_unstable_by(|(left_time, left), (right_time, right)| {
+        left_time
+            .cmp(right_time)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let start = (page as usize).saturating_mul(PAGE);
+    let has_more = images.len() > start.saturating_add(PAGE);
+    let entries: Vec<_> = images
+        .into_iter()
+        .enumerate()
+        .skip(start)
+        .take(PAGE)
+        .map(|(index, (created, attachment))| {
+            let created_at = created
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_secs());
+            json!({"id":attachment.id,"name":attachment.name,"size":attachment.size,
+                "position":index+1,"createdAt":created_at})
+        })
+        .collect();
+    Ok(json!({"images":entries,"nextPage":has_more.then(|| page.saturating_add(1))}))
 }
 pub(super) fn image_bytes(bytes: &[u8], size: u32) -> Result<Vec<u8>, AgentError> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
@@ -205,7 +263,7 @@ fn document(bytes: &[u8], extension: &str) -> Result<(String, &'static str), Age
         }
     }
 }
-pub(super) fn store(
+pub(crate) fn store(
     home: &Path,
     conversation: &str,
     name: &str,

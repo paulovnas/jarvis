@@ -1,6 +1,7 @@
 //! Bot profiles own inference selection. Chat options only carry the accepted snapshot.
 use super::*;
 use crate::bots::{BotProfile, ConversationRoute};
+use rusqlite::OptionalExtension;
 use workflow::settings::{self, ModelChoice};
 
 pub(crate) async fn default_choice(app: &tauri::AppHandle) -> Result<ModelChoice, AgentError> {
@@ -8,10 +9,18 @@ pub(crate) async fn default_choice(app: &tauri::AppHandle) -> Result<ModelChoice
     let oauth = app.state::<OpenAiCodexState>().inner().clone();
     let home = app.path().home_dir().map_err(|_| AgentError::storage())?;
     let configured = tauri::async_runtime::spawn_blocking(move || {
-        let choice = settings::load(&state, &home)?.remove(&settings::key(
-            workflow::Flow::Standard,
-            workflow::Role::Builder,
-        ));
+        let model =
+            state.with_connection::<_, crate::persistence::PersistenceError>(&home, |db| {
+                Ok(db
+                    .query_row(
+                        "SELECT model FROM bots WHERE id=?1",
+                        [crate::bots::PRIMARY_BOT_ID],
+                        |row| row.get::<_, Option<String>>(0),
+                    )
+                    .optional()?
+                    .flatten())
+            })?;
+        let choice = model.and_then(|value| serde_json::from_str(&value).ok());
         Ok::<_, AgentError>(
             choice.filter(|choice| validate_for_turn(&state, &oauth, &home, choice).is_ok()),
         )

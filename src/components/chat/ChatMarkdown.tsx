@@ -44,6 +44,10 @@ const markdownComponents: Components = {
   },
   img: ({ alt }) => <span className="text-muted-foreground">[Imagem: {alt || "sem descrição"}]</span>,
 };
+const passiveMarkdownComponents: Components = {
+  a: ({ children }) => <span>{children}</span>,
+  img: markdownComponents.img,
+};
 
 function inlinePartsPlugin(parts: ReadonlyMap<string, ReactNode>): Plugin<[], Root> {
   return () => tree => {
@@ -62,14 +66,15 @@ function inlinePartsPlugin(parts: ReadonlyMap<string, ReactNode>): Plugin<[], Ro
   };
 }
 
-export type ChatMarkdownProps = { content: string; isStreaming?: boolean; streamId?: string; inlineParts?: ReadonlyMap<string, ReactNode> };
+export type ChatMarkdownProps = { content: string; isStreaming?: boolean; streamId?: string; inlineParts?: ReadonlyMap<string, ReactNode>; interactive?: boolean };
 
-export default function ChatMarkdown({ content, isStreaming = false, streamId = "", inlineParts }: ChatMarkdownProps) {
+export default function ChatMarkdown({ content, isStreaming = false, streamId = "", inlineParts, interactive = true }: ChatMarkdownProps) {
   const [cache] = useState(() => new MarkdownPrefixCache());
   const displayed = useStreamedText(content, isStreaming, streamId);
   return useMemo(() => {
     const projection = cache.prepare(displayed, isStreaming, streamId);
-    const components: Components = inlineParts ? { ...markdownComponents, span: ({ node, children }) => inlineParts.get(String(node?.properties["data-jarvis-part"])) ?? <span>{children}</span> } : markdownComponents;
+    const base = interactive ? markdownComponents : passiveMarkdownComponents;
+    const components: Components = inlineParts ? { ...base, span: ({ node, children }) => inlineParts.get(String(node?.properties["data-jarvis-part"])) ?? <span>{children}</span> } : base;
     return <ReactMarkdown remarkPlugins={[remarkGfm, projection.plugin]} rehypePlugins={inlineParts ? [inlinePartsPlugin(inlineParts)] : []} urlTransform={(url, key) => key === "href" && localFilePath(url) ? url : defaultUrlTransform(url)} components={components}>{projection.content}</ReactMarkdown>;
-  }, [cache, displayed, isStreaming, streamId, inlineParts]);
+  }, [cache, displayed, isStreaming, streamId, inlineParts, interactive]);
 }

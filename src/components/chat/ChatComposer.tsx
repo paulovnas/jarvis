@@ -38,7 +38,7 @@ import { ChatBehaviorSettings } from "./ChatBehaviorSettings";
 import { Hint } from "@/components/ui/hint";
 import type { ModelCatalogRefresh } from "@/core/provider-accounts";
 import { defaultReasoning, reasoningLabel } from "@/core/reasoning";
-import { previewBotRecipient, type BotConversation } from "@/core/bots";
+import { botMentionToken, previewBotRecipient, type BotConversation } from "@/core/bots";
 import { BotAvatar } from "@/components/bots/BotAvatar";
 
 const SkillInput = lazy(() => import("./SkillInput").then(module => ({ default: module.SkillInput })));
@@ -269,6 +269,11 @@ export function ChatComposer({
   const savedChoice = chatModels?.data?.[modelKey] ?? localChoices[modelKey];
   const historicalChoice = flowSelection(initialOptions) === workflow ? executionSelection(initialOptions) : null;
   const recipient = botConversation ? previewBotRecipient(botConversation, text) : undefined;
+  const mentions = botConversation?.members.map(bot => {
+    const duplicate = botConversation.members.some(member => member.id !== bot.id && member.name.toLowerCase() === bot.name.toLowerCase());
+    return { id: bot.id, name: bot.name, description: bot.description || (duplicate ? bot.id : ""), appearance: bot.appearance,
+      token: botMentionToken(bot, botConversation.members) };
+  });
   const botSelection = executionSelection(recipient?.model);
   const baseSelection = executionSelection(savedChoice) ?? historicalChoice ?? executionSelection(selectedCustomAgent?.model) ?? executionSelection(profile) ?? selection;
   const boundChoice = !botConversation && !chatModels?.data?.[modelKey] && baseSelection && manualBindings !== modelBindings ? resolveChatModel(modelBindings, draftKey, executionChoice(baseSelection), modelKey) : null;
@@ -315,7 +320,7 @@ export function ChatComposer({
   const effectiveExecutor = executorOf(effectiveSelection);
   const effectiveModel = botConversation ? botSelection?.model : currentModelDef?.value;
   const effectiveTier = effectiveSelection?.serviceTier;
-  const botModelLabel = [currentModelDef?.label ?? recipient?.model?.model ?? "Padrão do Jarvis", reasoning && reasoningLabel(reasoning)].filter(Boolean).join(" · ");
+  const botModelLabel = [currentModelDef?.label ?? recipient?.model?.model ?? "Padrão do Mutira", reasoning && reasoningLabel(reasoning)].filter(Boolean).join(" · ");
   const choiceReady = selectionReady && !modelError && !customUnavailable && !chatModels?.saving && !botModelControl?.saving && !choosingModel && !compacting;
   const usesBotModel = Boolean(botConversation);
   useEffect(() => {
@@ -387,10 +392,10 @@ export function ChatComposer({
         onReorder={onReorderQueued}
         onResume={onResumeQueue}
       />}
-      <Suspense fallback={<ComposerSkeleton />}><SkillInput ref={input} draft={draft} onChange={setDraft} prediction={prediction.text} onDismissPrediction={prediction.dismiss} onAcceptPrediction={() => { if (prediction.text) { const parts = draftRef.current.parts?.filter(part => part.type === "attachment"); setDraft(parts?.length ? { content: prediction.text, parts: [{ type: "text", text: prediction.text }, ...parts] } : { content: prediction.text }); prediction.dismiss(); requestAnimationFrame(() => input.current?.focus()); } }} actions={<Hint content={refining ? "Cancelar refinamento" : "Refinar prompt"}><Button type="button" variant="ghost" size="icon" aria-label={refining ? "Cancelar refinamento" : "Refinar prompt"} aria-busy={refining} disabled={!refining && (!text.trim() || disabled || compacting || sending || uploading)} className="size-7 cursor-pointer rounded-lg text-muted-foreground hover:text-primary" onClick={() => { if (refining) refinement.cancel(); else void handleRefine(); }}>{refining ? <Square aria-hidden="true" className="size-3.5 fill-current" /> : <Sparkles aria-hidden="true" className="size-4" />}</Button></Hint>} loading={refining ? <PromptRefinementStatus /> : undefined} loadHistory={draftKey ? before => readComposerHistory(draftKey, historySnapshot, before) : undefined} onFiles={files => { void addFiles(files); }} attachments={(attachments.length > 0 || uploading) && <div className="flex flex-wrap gap-1 px-5 pt-4" aria-label="Anexos da mensagem">{attachments.map(part => <AttachmentPreview key={part.attachment.id} attachment={part.attachment} disabled={disabled || compacting || sending || refining} onRemove={() => { const current = draftRef.current; setDraft({ ...current, parts: current.parts?.filter(item => item.type !== "attachment" || item.attachment.id !== part.attachment.id) }); }} />)}{uploading && <Skeleton className="mb-2 size-20 rounded-lg" role="status" aria-label="Preparando anexos" />}</div>} onSend={() => { void handleSend(); }} disabled={disabled || compacting || refining} compacting={compacting} working={running || compacting}>
+      <Suspense fallback={<ComposerSkeleton />}><SkillInput ref={input} draft={draft} mentions={mentions} onChange={setDraft} prediction={prediction.text} onDismissPrediction={prediction.dismiss} onAcceptPrediction={() => { if (prediction.text) { const parts = draftRef.current.parts?.filter(part => part.type === "attachment"); setDraft(parts?.length ? { content: prediction.text, parts: [{ type: "text", text: prediction.text }, ...parts] } : { content: prediction.text }); prediction.dismiss(); requestAnimationFrame(() => input.current?.focus()); } }} actions={<Hint content={refining ? "Cancelar refinamento" : "Refinar prompt"}><Button type="button" variant="ghost" size="icon" aria-label={refining ? "Cancelar refinamento" : "Refinar prompt"} aria-busy={refining} disabled={!refining && (!text.trim() || disabled || compacting || sending || uploading)} className="size-7 cursor-pointer rounded-lg text-muted-foreground hover:text-primary" onClick={() => { if (refining) refinement.cancel(); else void handleRefine(); }}>{refining ? <Square aria-hidden="true" className="size-3.5 fill-current" /> : <Sparkles aria-hidden="true" className="size-4" />}</Button></Hint>} loading={refining ? <PromptRefinementStatus /> : undefined} loadHistory={draftKey ? before => readComposerHistory(draftKey, historySnapshot, before) : undefined} onFiles={files => { void addFiles(files); }} attachments={(attachments.length > 0 || uploading) && <div className="flex flex-wrap gap-1 px-5 pt-4" aria-label="Anexos da mensagem">{attachments.map(part => <AttachmentPreview key={part.attachment.id} attachment={part.attachment} disabled={disabled || compacting || sending || refining} onRemove={() => { const current = draftRef.current; setDraft({ ...current, parts: current.parts?.filter(item => item.type !== "attachment" || item.attachment.id !== part.attachment.id) }); }} />)}{uploading && <Skeleton className="mb-2 size-20 rounded-lg" role="status" aria-label="Preparando anexos" />}</div>} onSend={() => { void handleSend(); }} disabled={disabled || compacting || refining} compacting={compacting} working={running || compacting}>
 
         <div className="flex w-full min-w-0 flex-col">
-        {compacting && <p role="status" aria-label="Estado da execução" className="flex items-center gap-2 px-4 pb-2 text-xs text-muted-foreground"><span aria-hidden="true" className="size-1.5 rounded-full bg-onedark-blue" />Organizando contexto</p>}
+        {compacting && <p role="status" aria-label="Estado da execução" className="flex items-center gap-2 px-4 pb-2 text-xs text-muted-foreground"><span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />Organizando contexto</p>}
         <div className="composer-controls flex w-full items-center justify-between gap-1 px-3 pb-3 pt-1">
           <DropdownMenu>
             <Hint content="Mais ações"><DropdownMenuTrigger render={<Button
@@ -412,13 +417,11 @@ export function ChatComposer({
 
           {/* Canto inferior direito: seletor de modo/agente, seletor de modelo e botão redondo de envio */}
           {computerControl}
-          {botConversation && botConversation.members.length > 1 && <DropdownMenu>
+          {mentions && mentions.length > 1 && <DropdownMenu>
             <Hint content="Mencionar bot"><DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Mencionar bot" className="cursor-pointer" disabled={disabled || compacting} />}><AtSign /></DropdownMenuTrigger></Hint>
-            <DropdownMenuContent side="top" align="start">{botConversation.members.map(bot => <DropdownMenuItem key={bot.id} className="cursor-pointer" onClick={() => {
+            <DropdownMenuContent side="top" align="start">{mentions.map(bot => <DropdownMenuItem key={bot.id} className="cursor-pointer" onClick={() => {
               const current = draftRef.current;
-              const duplicate = botConversation.members.some(member => member.id !== bot.id && member.name.toLowerCase() === bot.name.toLowerCase());
-              const mention = bot.name.includes('"') || duplicate ? `@${bot.id}` : `@"${bot.name}"`;
-              setDraft(mergeDrafts(current, { content: `${mention} ` }));
+              setDraft(mergeDrafts(current, { content: `${bot.token} ` }));
               requestAnimationFrame(() => input.current?.focus());
             }}><BotAvatar appearance={bot.appearance} />{bot.name}</DropdownMenuItem>)}</DropdownMenuContent>
           </DropdownMenu>}
@@ -429,7 +432,7 @@ export function ChatComposer({
 
             {recipient && botModelControl ? <ExecutorModelPicker modelGroups={modelGroups} selection={botSelection} ariaLabel="Selecionar modelo do bot"
               disabled={disabled || botModelControl.saving} showProviderIdentity allowModelDefault allowFastMode
-              clearLabel="Padrão do Jarvis" onClear={() => void botModelControl.onSave(null)}
+              clearLabel="Padrão do Mutira" onClear={() => void botModelControl.onSave(null)}
               onSelect={next => void botModelControl.onSave(selectModelChoice(recipient.model, executionChoice(next), "primary"))}
               onRefresh={onRefreshModels ? () => setRefreshDialogOpen(true) : undefined} refreshing={refreshingModels}
             /> : recipient ? onEditBot
@@ -473,7 +476,7 @@ export function ChatComposer({
         <AlertDialogContent className="dark">
           <AlertDialogHeader>
             <AlertDialogTitle>Atualizar modelos disponíveis?</AlertDialogTitle>
-            <AlertDialogDescription>O Jarvis consultará os catálogos das contas OpenAI/Codex e Antigravity conectadas. Esse processo pode demorar alguns minutos. Não será necessário entrar nas contas novamente; se uma consulta falhar, os modelos atuais serão mantidos.</AlertDialogDescription>
+            <AlertDialogDescription>O Jarvis consultará os catálogos das contas OpenAI/Codex conectadas. Esse processo pode demorar alguns minutos. Não será necessário entrar nas contas novamente; se uma consulta falhar, os modelos atuais serão mantidos.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="cursor-pointer">Cancelar</AlertDialogCancel>

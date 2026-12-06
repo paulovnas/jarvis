@@ -1,6 +1,6 @@
 //! Account-scoped, read-only quota probes. Secrets and wire responses stay in Rust.
 use super::{
-    antigravity, current_time_millis, CodexCredential, OpenAiCodexState, ProviderError, UsageAlert,
+    current_time_millis, CodexCredential, OpenAiCodexState, ProviderError, UsageAlert,
     UsageAlertWindow,
 };
 use crate::persistence::{AppState, ProviderAccountRecord};
@@ -18,6 +18,11 @@ pub(crate) mod go;
 mod parse;
 #[cfg(test)]
 mod tests;
+mod xai;
+
+pub(crate) fn supports_usage(provider_kind: &str) -> bool {
+    matches!(provider_kind, "openai-codex" | "opencode-go" | super::xai::KIND)
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,7 +88,6 @@ fn alert_notices(
         UsageAlertWindow::Weekly => 604_800.0,
     };
     let provider = match record.provider_kind.as_str() {
-        "antigravity" => "Antigravity",
         "opencode-go" => "OpenCode Go",
         _ => "OpenAI Codex",
     };
@@ -266,55 +270,6 @@ fn codex(
     Ok(())
 }
 
-fn google_request(
-    client: &reqwest::blocking::Client,
-    endpoints: &[&str],
-    path: &str,
-    credential: &CodexCredential,
-) -> Result<Value, ProviderError> {
-    for endpoint in endpoints {
-        let response = client
-            .post(format!("{endpoint}/v1internal:{path}"))
-            .bearer_auth(&credential.access)
-            .header("User-Agent", antigravity::user_agent())
-            .json(&if path == "loadCodeAssist" {
-                serde_json::json!({"cloudaicompanionProject":credential.project_id,"metadata":{"ideType":"ANTIGRAVITY"}})
-            } else { serde_json::json!({"project":credential.project_id}) })
-            .send();
-        if let Ok(response) = response {
-            let transient =
-                response.status().is_server_error() || response.status().as_u16() == 429;
-            match response_json(response) {
-                Ok(data) => return Ok(data),
-                Err(error) if !transient => return Err(error),
-                _ => {}
-            }
-        }
-    }
-    Err(unavailable())
-}
-fn google(
-    client: &reqwest::blocking::Client,
-    endpoints: &[&str],
-    credential: &CodexCredential,
-    usage: &mut AccountUsage,
-) -> Result<(), ProviderError> {
-    if let Ok(data) = google_request(client, endpoints, "retrieveUserQuotaSummary", credential) {
-        usage.windows = parse::google_summary(&data);
-    }
-    if usage.windows.is_empty() {
-        let data = google_request(client, endpoints, "fetchAvailableModels", credential)?;
-        usage.windows = parse::google_models(&data);
-    }
-    if usage.windows.is_empty() {
-        return Err(unavailable());
-    }
-    if let Ok(profile) = google_request(client, endpoints, "loadCodeAssist", credential) {
-        usage.plan = parse::google_plan(&profile).or(usage.plan.take());
-    }
-    Ok(())
-}
-
 impl OpenAiCodexState {
     fn usage_credential(
         &self,
@@ -351,7 +306,7 @@ impl OpenAiCodexState {
             )
         })?;
         if credential.account_id != record.account_id
-            || (record.provider_kind == "antigravity") != credential.project_id.is_some()
+            || credential.project_id.is_some()
         {
             return Err(unavailable());
         }
@@ -377,12 +332,7 @@ impl OpenAiCodexState {
             .map_err(|_| ProviderError::database())?
             .into_iter()
             .find(|record| {
-                record.alias == alias
-                    && record.enabled
-                    && matches!(
-                        record.provider_kind.as_str(),
-                        "openai-codex" | "antigravity" | "opencode-go"
-                    )
+                record.alias == alias && record.enabled && supports_usage(&record.provider_kind)
             })
             .ok_or_else(unavailable)?;
         let entry = self.manager.usage_cache.entry(&record)?;
@@ -415,23 +365,23 @@ impl OpenAiCodexState {
                 .build()
                 .map_err(|_| unavailable())?;
             let now = current_time_millis()?;
-            if record.provider_kind == "antigravity" {
-                google(&client, &antigravity::ENDPOINTS, &credential, &mut usage)?;
-            } else if record.provider_kind == "opencode-go" {
-                usage.windows = go::fetch_windows(
-                    &client,
-                    super::opencode_go::BASE_URL,
-                    &credential.access,
-                    &format!("jarvis-go-{}", credential.account_id),
-                )?;
-            } else {
-                codex(
+            match record.provider_kind.as_str() {
+                "opencode-go" => {
+                    usage.windows = go::fetch_windows(
+                        &client,
+                        super::opencode_go::BASE_URL,
+                        &credential.access,
+                        &format!("jarvis-go-{}", credential.account_id),
+                    )?;
+                }
+                super::xai::KIND => usage.windows = xai::fetch_windows(&client, &credential, now)?,
+                _ => codex(
                     &client,
                     super::OPENAI_CODEX_BASE_URL,
                     &credential,
                     &mut usage,
                     now,
-                )?;
+                )?,
             }
             usage.fetched_at = Some(now);
             Ok::<_, ProviderError>(())
@@ -544,7 +494,7 @@ pub(super) fn save_alert(
         .map_err(|_| ProviderError::database())?;
     let changed = transaction
         .execute(
-            "UPDATE provider_accounts SET usage_alert_window=?2, usage_alert_threshold=?3 WHERE alias=?1 AND provider_kind IN ('openai-codex', 'antigravity', 'opencode-go')",
+            "UPDATE provider_accounts SET usage_alert_window=?2, usage_alert_threshold=?3 WHERE alias=?1 AND provider_kind IN ('openai-codex', 'opencode-go')",
             rusqlite::params![alias, window, threshold],
         )
         .map_err(|_| ProviderError::database())?;

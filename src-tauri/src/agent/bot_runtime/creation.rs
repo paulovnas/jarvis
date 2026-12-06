@@ -1,21 +1,26 @@
 use super::*;
 use crate::bots::creation as store;
 
+pub(super) fn model_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["model"],"properties":{
+        "executor":{"type":"string","enum":["jarvis","claude","muse"]},
+        "account":{"type":"string","maxLength":200,"description":"Exact provider alias for Jarvis; omit for Claude or Muse."},
+        "model":{"type":"string","minLength":1,"maxLength":200},
+        "reasoning":{"type":["string","null"],"maxLength":40}
+    }})
+}
+
 pub(super) fn definitions() -> [Value; 2] {
     [
         definition(
             CREATE,
-            "Create a durable Bot at the person's explicit request. A group administrator adds it to this group automatically. Supply owner instructions only as a verbatim excerpt from this user turn; omit when the user gave none. Use bot_models to bind a model only when the person named it. This does not start an assignment.",
+            "Create a Bot at the person's explicit request. In a group it belongs to and joins that group. In Muti's direct chat it defaults to global; use scope with the exact project ID for a group-owned Bot. Supply owner instructions only as a verbatim excerpt from this user turn; omit when the user gave none. Use bot_models for a named model. This does not start an assignment.",
             json!({
                 "name":{"type":"string","minLength":1,"maxLength":120},
                 "description":{"type":"string","maxLength":2048},
                 "instructions":{"type":"string","maxLength":crate::bots::MAX_DOCUMENT},
-                "model":{"type":"object","additionalProperties":false,"required":["model"],"properties":{
-                    "executor":{"type":"string","enum":["jarvis","claude","muse"]},
-                    "account":{"type":"string","maxLength":200,"description":"Exact provider alias for Jarvis; omit for Claude or Muse."},
-                    "model":{"type":"string","minLength":1,"maxLength":200},
-                    "reasoning":{"type":["string","null"],"maxLength":40}
-                }}
+                "model":model_schema(),
+                "scope":super::management::scope_schema()
             }),
             &["name"],
         ),
@@ -105,7 +110,7 @@ pub(super) async fn call(
         runtime
             .state
             .with_connection(runtime.home, |db| {
-                store::create(db, &origin, &request, &model)
+                store::create(db, runtime.home, &origin, &request, &model)
             })
             .map_err(creation_error)?
     };
@@ -122,6 +127,20 @@ pub(super) fn current_turn(
     conversation_id: &str,
     actor_id: &str,
     instructions: Option<&str>,
+) -> Result<String, AgentError> {
+    current_turn_with_excerpt(session, conversation_id, actor_id, instructions.map(|text| {
+        (text, AgentError::new(
+            "bot_owner_instructions",
+            "Copie as instruções exatamente como aparecem no pedido do usuário ou deixe-as em branco.",
+        ))
+    }))
+}
+
+pub(super) fn current_turn_with_excerpt(
+    session: &Session,
+    conversation_id: &str,
+    actor_id: &str,
+    excerpt: Option<(&str, AgentError)>,
 ) -> Result<String, AgentError> {
     let data = session.data.lock().map_err(|_| AgentError::internal())?;
     let current = data
@@ -154,15 +173,11 @@ pub(super) fn current_turn(
             })
             .map(|message| message.content.as_str()),
     );
-    if instructions
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .is_some_and(|instructions| !owner_content.any(|content| content.contains(instructions)))
-    {
-        return Err(AgentError::new(
-            "bot_owner_instructions",
-            "Copie as instruções exatamente como aparecem no pedido do usuário ou deixe-as em branco.",
-        ));
+    if let Some((text, error)) = excerpt {
+        let text = text.trim();
+        if !text.is_empty() && !owner_content.any(|content| content.contains(text)) {
+            return Err(error);
+        }
     }
     Ok(current.turn.id.clone())
 }

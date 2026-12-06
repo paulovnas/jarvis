@@ -31,7 +31,7 @@ it("restores layout before showing controls and keeps sequential changes across 
   });
   const user = userEvent.setup();
   const first = render(<DesktopLayoutProvider><Controls /></DesktopLayoutProvider>);
-  expect(screen.getByRole("status", { name: "Carregando Jarvis" })).toBeVisible();
+  expect(screen.getByRole("status", { name: "Carregando Mutira" })).toBeVisible();
   await screen.findByText("activities / general / 23");
   await user.click(screen.getByRole("button", { name: "Li as novidades" }));
   await user.click(screen.getByRole("button", { name: "Detalhes" }));

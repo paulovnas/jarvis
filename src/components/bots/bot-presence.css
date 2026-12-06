@@ -1,5 +1,5 @@
 .bot-presence {
-  --presence-color: var(--tone-blue);
+  --presence-color: var(--primary);
   gap: 2px;
 }
 

@@ -17,6 +17,11 @@ export function hasValidHistoryWindow(snapshot: ChatSnapshot): boolean {
     && new Set(snapshot.turns.map(turn => turn.id)).size === snapshot.turns.length;
 }
 
+export function replacesChatHistory(current: ChatSnapshot | null, next: ChatSnapshot | null): boolean {
+  return !!current && !!next?.history && current.conversationId === next.conversationId
+    && next.revision >= current.revision && next.history.total < historyWindow(current).total;
+}
+
 function bound(turns: AgentTurn[], start: number, keep: "start" | "end") {
   let result = turns.slice();
   if (result.length > MAX_TURNS) {
@@ -50,9 +55,10 @@ function navigation(current: HistoryExcerpt[] | undefined, next: ChatSnapshot) {
 
 export function mergeChat(current: ChatSnapshot | null, next: ChatSnapshot): ChatSnapshot {
   if (!current || current.conversationId !== next.conversationId || !hasValidHistoryWindow(current)) return { ...next, latestOptions: next.turns[next.turns.length - 1]?.options };
+  if (replacesChatHistory(current, next)) return { ...next, latestOptions: next.turns[next.turns.length - 1]?.options };
   const newer = next.revision > current.revision || (next.revision === current.revision && current.turns.length === 0);
   if (!next.history) return !newer ? current : next;
-  if (next.revision < current.revision && !next.navigation) return current;
+  if (next.revision < current.revision && (!next.navigation || next.history.total > historyWindow(current).total)) return current;
   // Only a new revision may replace known state. Reopened pages can add history
   // at the same revision, but cannot undo a completion or current user intent.
   const known = new Map(current.turns.map(turn => [turn.id, turn]));

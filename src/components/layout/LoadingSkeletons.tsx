@@ -47,7 +47,7 @@ export function PromptRefinementSkeleton({ count = 3 }: { count?: number }) {
 }
 
 export function HomeSkeleton() {
-  return <div role="status" aria-label="Carregando Jarvis" className="flex h-full min-h-0 w-full flex-1 bg-background">
+  return <div role="status" aria-label="Carregando Mutira" className="flex h-full min-h-0 w-full flex-1 bg-background">
     <aside aria-hidden="true" className="flex w-[20%] min-w-[220px] flex-col border-r bg-sidebar"><div className="flex h-16 items-center gap-3 border-b p-4"><Skeleton className="h-8 flex-1" /><Skeleton className="size-7" /></div><SidebarSkeleton /><div className="mt-auto flex gap-3 border-t p-4"><Skeleton className="size-6" /><Skeleton className="h-5 w-1/2" /></div></aside>
     <div aria-hidden="true" className="min-w-0 flex-1"><ConversationSkeleton /></div>
     <aside aria-hidden="true" className="flex w-[24%] min-w-[280px] flex-col gap-6 border-l bg-sidebar p-4"><div className="flex gap-3 border-b pb-4"><Skeleton className="h-5 w-16" /><Skeleton className="h-5 w-20" /></div><Lines count={3} /><Skeleton className="h-4 w-1/2" /><Lines count={4} /><div className="mt-auto flex flex-col gap-3 border-t pt-4"><Skeleton className="h-3 w-1/3" /><Skeleton className="h-2 w-full rounded-full" /></div></aside>
@@ -61,7 +61,7 @@ export function HomeSkeleton() {
  * onboarding card appears.
  */
 export function BootSkeleton() {
-  return <div role="status" aria-label="Iniciando o Jarvis" className="flex h-full min-h-0 w-full flex-1 flex-col items-center justify-center gap-5 bg-background">
+  return <div role="status" aria-label="Iniciando o Mutira" className="flex h-full min-h-0 w-full flex-1 flex-col items-center justify-center gap-5 bg-background">
     <Skeleton className="h-9 w-44 rounded-md" />
     <div aria-hidden="true" className="flex flex-col items-center gap-2.5"><Skeleton className="h-3 w-56" /><Skeleton className="h-3 w-36" /></div>
     <Skeleton className="mt-2 h-8 w-28 rounded-full" />

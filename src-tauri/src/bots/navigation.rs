@@ -89,10 +89,10 @@ pub(super) fn move_entry(
     };
     let edited = match &request.target {
         BotChatTarget::Bot(id) if id == PRIMARY_BOT_ID => {
-            return Err(error("Jarvito fica fixado no início da barra lateral."));
+            return Err(error("O bot principal fica fixado no início da barra lateral."));
         }
         BotChatTarget::Bot(id) => tx.execute(
-            "UPDATE bots SET section_id=?2 WHERE id=?1",
+            "UPDATE bots SET section_id=?2 WHERE id=?1 AND scope_project_id IS NULL",
             params![id, section_id],
         )?,
         BotChatTarget::Group(id) => tx.execute(
@@ -161,6 +161,29 @@ pub(super) fn move_section(
     }
     let result = snapshot(&tx)?;
     tx.commit()?;
+    Ok(result)
+}
+
+pub(super) fn collapse_section(db: &Connection, section_id: &str, collapsed: bool) -> Result<(), PersistenceError> {
+    migration::require_completed(db)?;
+    if db.execute("UPDATE bot_sections SET collapsed=?2 WHERE id=?1", params![section_id, collapsed])? != 1 {
+        return Err(missing());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn collapse_bot_section(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    section_id: String,
+    collapsed: bool,
+) -> Result<BotsSnapshot, PersistenceError> {
+    let result = run(&app, state.inner().clone(), move |db, _| {
+        collapse_section(db, &section_id, collapsed)?;
+        snapshot(db)
+    }).await?;
+    let _ = app.emit("bots:changed", ());
     Ok(result)
 }
 

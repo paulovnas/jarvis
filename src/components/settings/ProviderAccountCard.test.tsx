@@ -28,6 +28,29 @@ const account: ProviderAccount = {
 };
 
 describe("ProviderAccountCard", () => {
+  it("offers Grok's reference models while explaining how availability is confirmed", async () => {
+    const user = userEvent.setup();
+    const grok = { ...account, alias: "xai-oauth-pessoal", providerKind: "xai-oauth", modelsReference: true,
+      models: [{ id: "grok-4.7", name: "Grok 4.7", reasoningLevels: [], defaultReasoningLevel: null }] };
+    render(<ProviderAccountCard account={grok} onDisconnect={vi.fn()} onEnabledChange={vi.fn()} onRefreshModels={vi.fn()} onModelEnabledChange={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: `Detalhes de ${grok.alias}` }));
+    expect(screen.getByText(/Lista de referência do Grok/)).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Disponibilizar Grok 4.7" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Atualizar modelos" })).toBeEnabled();
+  });
+
+  it("lets the user show or hide the Grok limit in the status bar", async () => {
+    const user = userEvent.setup();
+    const onUsageChange = vi.fn();
+    const grok = { ...account, alias: "xai-oauth-pessoal", displayName: "Grok", providerKind: "xai-oauth" };
+    render(<ProviderAccountCard account={grok} onDisconnect={vi.fn()} onEnabledChange={vi.fn()} onUsageChange={onUsageChange} />);
+    await user.click(screen.getByRole("button", { name: "Detalhes de Grok" }));
+    const visibility = screen.getByRole("switch", { name: "Limites de Grok na statusbar" });
+    expect(visibility).toBeChecked();
+    await user.click(visibility);
+    expect(onUsageChange).toHaveBeenCalledWith(grok.alias, false, false);
+  });
+
   it("shows and edits the public name while preserving aliases for operations", async () => {
     const user = userEvent.setup(), onEnabledChange = vi.fn(), onDisplayNameChange = vi.fn();
     render(<ProviderAccountCard account={{ ...account, displayName: "Minha conta" }} onDisconnect={vi.fn()} onEnabledChange={onEnabledChange} onDisplayNameChange={onDisplayNameChange} />);
@@ -63,14 +86,6 @@ describe("ProviderAccountCard", () => {
     view.rerender(<ProviderAccountCard account={provider} {...props} saving />);
     expect(fiveHour).toHaveAttribute("aria-disabled", "true");
     expect(weekly).toHaveAttribute("aria-disabled", "true");
-  });
-
-  it("does not offer fixed time-window choices for Antigravity group quotas", async () => {
-    const user = userEvent.setup();
-    render(<ProviderAccountCard account={{ ...account, providerKind: "antigravity" }} onDisconnect={vi.fn()} onEnabledChange={vi.fn()} onUsageChange={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: `Detalhes de ${account.alias}` }));
-    expect(screen.queryByRole("checkbox", { name: /5 horas|Semanal/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: `Incluir modelos de terceiros de ${account.alias}` })).toBeVisible();
   });
 
   it("usa conexão incremental automaticamente sem apresentar opção experimental", async () => {
@@ -157,43 +172,41 @@ describe("ProviderAccountCard", () => {
     expect(screen.getByRole("switch", { name: `Disponibilizar ${longName}` })).toBeVisible();
   });
 
-  it("configura a seleção, confirma a recarga e aponta agentes com modelo retirado", async () => {
+  it("configura a seleção, confirma a recarga e aponta bots com modelo retirado", async () => {
     const user = userEvent.setup();
     const onModelEnabledChange = vi.fn();
     const onRefreshModels = vi.fn();
-    const onReviewAgents = vi.fn();
-    invokeMock.mockResolvedValue({ references: [{ id: "agent:1", itemKey: "agent:1", kind: "custom_agent", label: "Agente de dados", details: [], choice: { account: account.alias, model: "retired", reasoning: null } }], bindings: [] });
-    render(<ProviderAccountCard account={account} onDisconnect={vi.fn()} onEnabledChange={vi.fn()} onModelEnabledChange={onModelEnabledChange} onRefreshModels={onRefreshModels} onReviewAgents={onReviewAgents} />);
+    invokeMock.mockResolvedValue({ references: [{ id: "bot:1", itemKey: "bot:1", kind: "bot", label: "Bot de dados", details: [], choice: { account: account.alias, model: "retired", reasoning: null } }], bindings: [] });
+    render(<ProviderAccountCard account={account} onDisconnect={vi.fn()} onEnabledChange={vi.fn()} onModelEnabledChange={onModelEnabledChange} onRefreshModels={onRefreshModels} />);
     await user.click(screen.getByRole("button", { name: `Detalhes de ${account.alias}` }));
-    expect(await screen.findByText("Agente de dados")).toBeVisible();
+    expect(await screen.findByText("Bot de dados")).toBeVisible();
     expect(screen.getByText(/retirado do catálogo/)).toBeVisible();
     await user.click(screen.getByRole("switch", { name: "Disponibilizar Modelo de teste" }));
     expect(onModelEnabledChange).toHaveBeenCalledWith(account.alias, "test-model", false);
     await user.click(screen.getByRole("button", { name: "Atualizar modelos" }));
     expect(onRefreshModels).toHaveBeenCalledWith(account.alias);
-    await user.click(screen.getByRole("button", { name: "Revisar nos Fluxos" }));
-    expect(onReviewAgents).toHaveBeenCalledExactlyOnceWith("agents");
+    expect(screen.queryByRole("button", { name: "Revisar nos Fluxos" })).not.toBeInTheDocument();
   });
 
   it("só declara um modelo retirado depois de consultar o catálogo atual", async () => {
     const user = userEvent.setup();
     const props = { onDisconnect: vi.fn(), onEnabledChange: vi.fn() };
     const modelRef = (itemKey: string, label: string, model: string) => ({
-      id: itemKey, itemKey, kind: "custom_agent", label, details: [],
+      id: itemKey, itemKey, kind: "bot", label, details: [],
       choice: { account: account.alias, model, reasoning: null },
     });
     invokeMock.mockResolvedValue({ references: [
-      modelRef("agent:1", "Agente desativado", "test-model"),
-      modelRef("agent:2", "Agente de dados", "retired"),
+      modelRef("bot:1", "Bot desativado", "test-model"),
+      modelRef("bot:2", "Bot de dados", "retired"),
     ], bindings: [] });
     const cached = { ...account, modelsStale: true, disabledModels: ["test-model"] };
     const view = render(<ProviderAccountCard account={cached} {...props} />);
     await user.click(screen.getByRole("button", { name: `Detalhes de ${account.alias}` }));
-    expect(await screen.findByText("Agente desativado")).toBeVisible();
-    expect(screen.queryByText("Agente de dados")).not.toBeInTheDocument();
+    expect(await screen.findByText("Bot desativado")).toBeVisible();
+    expect(screen.queryByText("Bot de dados")).not.toBeInTheDocument();
 
     view.rerender(<ProviderAccountCard account={{ ...cached, modelsStale: false }} {...props} />);
-    expect(screen.getByText("Agente de dados")).toBeVisible();
+    expect(screen.getByText("Bot de dados")).toBeVisible();
     expect(screen.getByText(/retirado do catálogo/)).toBeVisible();
   });
 });

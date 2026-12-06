@@ -48,7 +48,7 @@ describe("Persistent sidebar", () => {
     render(<Harness runningIds={new Set(["running"])} />);
     expect((await screen.findByText("Global ativo")).closest("button")).toHaveAttribute("draggable", "false");
   });
-  it("shows three global chats above spaces and reveals the remaining chats", async () => {
+  it("shows three global chats above projects and reveals the remaining chats", async () => {
     const user = userEvent.setup();
     const stored = populatedLibrary();
     call.mockResolvedValue({
@@ -60,7 +60,7 @@ describe("Persistent sidebar", () => {
     render(<Harness />);
     const globals = await screen.findByRole("region", { name: "Global" });
     expect(within(globals).getAllByRole("button", { name: /^(Jarvito|Global \d)$/ })).toHaveLength(3);
-    expect(globals.compareDocumentPosition(screen.getByText("Espaço")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(globals.compareDocumentPosition(screen.getByText("Projetos")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(within(globals).getByRole("button", { name: /Ver mais/ }));
     expect(within(globals).getAllByRole("button", { name: /^(Jarvito|Global \d)$/ })).toHaveLength(5);
     await user.click(within(globals).getByRole("button", { name: "Jarvito" }));
@@ -75,8 +75,8 @@ describe("Persistent sidebar", () => {
     call.mockImplementation(async command => command === "get_desktop_layout" ? { ...DEFAULT_DESKTOP_LAYOUT, itemOrder: { "projects:w1": ["p3", "p1"], "chats:p1": ["c1", "c3"] } } : stored);
     render(<DesktopLayoutProvider><Harness /></DesktopLayoutProvider>);
     await screen.findByRole("button", { name: "Primeira conversa" });
-    const projects = screen.getByRole("list", { name: "Projetos do espaço" });
-    expect(within(projects).getAllByRole("group").map(group => group.getAttribute("aria-label"))).toEqual(["Projeto Website", "Projeto Jarvis"]);
+    const projects = screen.getByRole("list", { name: "Projetos" });
+    expect(within(projects).getAllByRole("group").map(group => group.getAttribute("aria-label"))).toEqual(["Projeto Website", "Projeto Jarvis", "Projeto Outro projeto"]);
     const chats = screen.getByRole("list", { name: "Conversas do projeto" });
     expect(within(chats).getAllByRole("button", { name: /^(Primeira|Terceira)/ }).map(button => button.textContent)).toEqual(["Primeira conversa", "Terceira conversa"]);
   });
@@ -118,19 +118,15 @@ describe("Persistent sidebar", () => {
     expect(await screen.findByRole("button", { name: "Nova Conversa" })).toHaveAttribute("aria-current", "page");
     expect(titles()).toEqual(["Nova Conversa", "Conversa recente", "Conversa anterior"]);
   });
-  it("offers direct chat deletion on hover and moves a project with its history", async () => {
+  it("offers direct chat deletion on hover and removes workspace transfers", async () => {
     const user = userEvent.setup(); const stored = populatedLibrary();
     call.mockResolvedValue(stored); render(<Harness />);
     await user.click(await screen.findByRole("button", { name: "Excluir conversa Primeira conversa" }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Primeira conversa");
     await user.click(screen.getByRole("button", { name: "Cancelar" }));
     fireEvent.contextMenu(screen.getByRole("button", { name: "Jarvis" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Mover para outro espaço" }));
-    const target = stored.workspaces.find(item => item.id !== "w1")!;
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("combobox", { name: "Espaço de destino" })).toHaveTextContent(target.name);
-    await user.click(within(dialog).getByRole("button", { name: "Mover projeto" }));
-    await waitFor(() => expect(call).toHaveBeenCalledWith("move_project_workspace", { id: "p1", workspaceId: target.id }));
+    expect(await screen.findByRole("menuitem", { name: "Excluir" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Mover para outro espaço" })).not.toBeInTheDocument();
   });
   it("keeps the project group current on chat and dashboard, then moves it to the selected project", async () => {
     const user = userEvent.setup();
@@ -241,7 +237,7 @@ describe("Persistent sidebar", () => {
     call.mockResolvedValueOnce(initial);
     render(<Harness />);
     await screen.findByText("Primeira conversa");
-    const panel = screen.getByRole("complementary", { name: "Espaço" });
+    const panel = screen.getByRole("complementary", { name: "Biblioteca" });
     fireEvent.contextMenu(within(panel).getByRole("button", { name: "Primeira conversa" }));
     await user.click(await screen.findByRole("menuitem", { name: "Excluir" }));
     let dialog = screen.getByRole("alertdialog", { name: "Excluir conversa?" });
@@ -305,41 +301,11 @@ describe("Persistent sidebar", () => {
     expect(call).toHaveBeenLastCalledWith("delete_library_item", { target: { kind: "project", id: "p3" }, confirmed: true });
   });
 
-  it("loads an empty library in StrictMode and creates a named workspace", async () => {
-    const user = userEvent.setup();
-    render(
-      <StrictMode>
-        <Harness />
-      </StrictMode>,
-    );
-    expect(
-      await screen.findByText("Organize seus projetos"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Jarvis")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Adicionar projeto ou espaço" }));
-    expect(await screen.findByRole("menuitem", { name: "Adicionar projeto" })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.queryByRole("menuitem", { name: "Nova conversa" })).not.toBeInTheDocument();
-    await user.click(await screen.findByRole("menuitem", { name: "Novo espaço" }));
-    const dialog = screen.getByRole("dialog", { name: "Novo espaço" });
-    await user.type(
-      within(dialog).getByLabelText("Nome do espaço"),
-      "  Pessoal  ",
-    );
-    const created = emptyLibrary();
-    created.workspaces = populatedLibrary().workspaces.slice(0, 1);
-    created.selection.workspaceId = "w1";
-    call.mockResolvedValueOnce(created);
-    await user.click(
-      within(dialog).getByRole("button", { name: "Criar espaço" }),
-    );
-    expect(call).toHaveBeenCalledWith("create_workspace", { name: "Pessoal" });
-    expect(await screen.findByText("Nenhum projeto")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-    expect(
-      screen.getByRole("combobox", { name: "Selecionar espaço" }),
-    ).toHaveTextContent("Pessoal");
+  it("loads the single library in StrictMode with direct project creation", async () => {
+    render(<StrictMode><Harness /></StrictMode>);
+    expect(await screen.findByText("Nenhum projeto")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Adicionar projeto" })).toBeEnabled();
+    expect(screen.queryByRole("combobox", { name: "Selecionar espaço" })).not.toBeInTheDocument();
   });
 
   it("uses the native picker, preserves selection on cancellation, and displays the returned project", async () => {
@@ -350,19 +316,16 @@ describe("Persistent sidebar", () => {
     call.mockResolvedValueOnce(initial);
     render(<Harness />);
     await screen.findByText("Nenhum projeto");
-    await user.click(screen.getByRole("button", { name: "Adicionar projeto ou espaço" }));
-    const add = await screen.findByRole("menuitem", { name: "Adicionar projeto" });
     call.mockResolvedValueOnce(null);
-    await user.click(add);
-    expect(call).toHaveBeenCalledWith("add_project", { workspaceId: "w1" });
+    await user.click(screen.getByRole("button", { name: "Adicionar projeto" }));
+    expect(call).toHaveBeenCalledWith("add_project", {});
     expect(screen.getByText("Nenhum projeto")).toBeInTheDocument();
     call.mockResolvedValueOnce({
       ...populatedLibrary(),
       conversations: [],
       selection: { workspaceId: "w1", projectId: "p1", conversationId: null },
     });
-    await user.click(screen.getByRole("button", { name: "Adicionar projeto ou espaço" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Adicionar projeto" }));
+    await user.click(screen.getByRole("button", { name: "Adicionar projeto" }));
     const projectButton = await screen.findByRole("button", { name: "Jarvis" });
     expect(projectButton).not.toHaveAttribute("title");
     await user.hover(screen.getByText("Jarvis"));
@@ -390,7 +353,7 @@ describe("Persistent sidebar", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(create).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Adicionar projeto ou espaço" }),
+      screen.getByRole("button", { name: "Adicionar projeto" }),
     ).toBeDisabled();
     await act(async () => finish({ bad: "payload" }));
     expect(screen.getByRole("alert")).toHaveTextContent("dados recebidos");
@@ -462,7 +425,7 @@ describe("Persistent sidebar", () => {
     fireEvent.contextMenu(target);
     const menu = await screen.findByRole("menu");
     expect(within(menu).queryByRole("menuitem", { name: "Editar" })).not.toBeInTheDocument();
-    expect(within(menu).getByRole("menuitem", { name: "Mover para outro espaço" })).toBeVisible();
+    expect(within(menu).queryByRole("menuitem", { name: "Mover para outro espaço" })).not.toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "Excluir" })).toBeVisible();
   });
 
@@ -489,7 +452,7 @@ describe("Persistent sidebar", () => {
       call.mockResolvedValueOnce(populatedLibrary());
       render(<Harness />);
       await screen.findByText("Primeira conversa");
-      const panel = screen.getByRole("complementary", { name: "Espaço" });
+      const panel = screen.getByRole("complementary", { name: "Biblioteca" });
       fireEvent.contextMenu(
         within(panel).getByRole("button", { name: "Primeira conversa" }),
       );
@@ -520,33 +483,14 @@ describe("Persistent sidebar", () => {
     },
   );
 
-  it("scopes projects to the selected workspace and restores selection from the backend", async () => {
+  it("lists projects together and restores selection from the backend", async () => {
     const user = userEvent.setup();
     call.mockResolvedValueOnce(populatedLibrary());
     render(<Harness />);
     expect(await screen.findByText("Primeira conversa")).toBeInTheDocument();
-    expect(screen.queryByText("Outro projeto")).not.toBeInTheDocument();
-    await user.click(
-      screen.getByRole("combobox", { name: "Selecionar espaço" }),
-    );
+    expect(screen.getByText("Outro projeto")).toBeVisible();
     const next = populatedLibrary();
-    next.selection = {
-      workspaceId: "w2",
-      projectId: null,
-      conversationId: null,
-    };
-    call.mockResolvedValueOnce(next);
-    await user.click(await screen.findByRole("option", { name: "Trabalho" }));
-    expect(call).toHaveBeenLastCalledWith("select_library_item", {
-      target: { kind: "workspace", id: "w2" },
-    });
-    expect(await screen.findByText("Outro projeto")).toBeInTheDocument();
-    expect(screen.queryByText("Primeira conversa")).not.toBeInTheDocument();
-    next.selection = {
-      workspaceId: "w2",
-      projectId: "p2",
-      conversationId: null,
-    };
+    next.selection = { workspaceId: "w2", projectId: "p2", conversationId: null };
     call.mockResolvedValueOnce(next);
     await user.click(screen.getByRole("button", { name: "Outro projeto" }));
     expect(
@@ -563,13 +507,13 @@ describe("Persistent sidebar", () => {
     expect(screen.getByRole("button", { name: "Conversa do trabalho" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("limits the global menu to workspace and project creation and preserves selection when collapsing projects", async () => {
+  it("preserves selection when collapsing projects", async () => {
     const user = userEvent.setup();
     call.mockResolvedValue(populatedLibrary());
     render(<Harness />);
     await screen.findByText("Primeira conversa");
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Adicionar projeto ou espaço" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Adicionar projeto" })).toHaveLength(1);
     const project = screen.getByRole("button", { name: "Jarvis" });
     expect(project).toHaveTextContent(/^Jarvis$/);
     await user.click(project);
@@ -577,8 +521,6 @@ describe("Persistent sidebar", () => {
     expect(call).not.toHaveBeenCalledWith("select_library_item", expect.anything());
     await user.click(project);
     expect(await screen.findByRole("button", { name: "Primeira conversa" })).toHaveAttribute("aria-current", "page");
-    await user.click(screen.getByRole("button", { name: "Adicionar projeto ou espaço" }));
-    expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["Adicionar projeto", "Novo espaço"]);
   });
 
   it("offers retry after loading fails and keeps Settings available", async () => {
@@ -590,7 +532,7 @@ describe("Persistent sidebar", () => {
     );
     await user.click(screen.getByRole("button", { name: "Tentar novamente" }));
     expect(
-      await screen.findByText("Organize seus projetos"),
+      await screen.findByText("Nenhum projeto"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Configurações" })).not.toBeInTheDocument();
   });

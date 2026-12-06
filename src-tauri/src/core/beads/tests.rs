@@ -559,6 +559,16 @@ async fn installed_beads_lifecycle_smoke() {
     assert_eq!(task(&shown)["status"], "in_progress");
     assert_eq!(task(&shown)["notes"], "Validated synthetic progress");
     assert!(task(&shown)["comments"].is_array());
+    assert!(task(&shown)["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|dependency| {
+            dependency["id"] == epic_id
+                && dependency["issue_type"] == "epic"
+                && dependency["dependency_type"] == "parent-child"
+                && dependency["status"] == "open"
+        }));
     call(
         &beads,
         "beads_close",

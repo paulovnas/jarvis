@@ -18,6 +18,9 @@ fn bot(id: &str, name: &str) -> BotProfile {
         section_id: None,
         conversation_id: None,
         is_default: false,
+        computer_use_enabled: false,
+        subagents: Default::default(),
+        scope_project_id: None,
     }
 }
 
@@ -32,26 +35,26 @@ fn uses_the_admin_for_unaddressed_messages_and_chooses_the_first_valid_member() 
             bot("alvaro", "Álvaro"),
         ],
     };
-    for (message, expected, explicit) in [
-        ("Confira com Ana, por favor", "jarvito", false),
-        ("contato@Ana e @alvarox", "jarvito", false),
-        (r#"@"aNa LuZ", confirme a versão"#, "ana-luz", true),
-        ("@Ana Luz: veja com @Ana", "ana-luz", true),
-        ("@fora do grupo, @ÁLVARO depois @Ana", "alvaro", true),
-        ("@ana-luz", "ana-luz", true),
-        ("Jarvito, peça à @Ana para responder OK", "jarvito", true),
-        ("  ANA LUZ: consulte @Álvaro", "ana-luz", true),
-        ("@Ana Luz: avise o @Jarvito", "ana-luz", true),
-        ("Quero que você ajude, @Ana Luz", "ana-luz", true),
+    for (message, expected) in [
+        ("Confira com Ana, por favor", "jarvito"),
+        ("contato@Ana e @alvarox", "jarvito"),
+        (r#"@"aNa LuZ", confirme a versão"#, "ana-luz"),
+        ("@Ana Luz: veja com @Ana", "ana-luz"),
+        ("@fora do grupo, @ÁLVARO depois @Ana", "alvaro"),
+        ("@ana-luz", "ana-luz"),
+        ("Jarvito, peça à @Ana para responder OK", "jarvito"),
+        ("  ANA LUZ: consulte @Álvaro", "ana-luz"),
+        ("@Ana Luz: avise o @Jarvito", "ana-luz"),
+        ("Quero que você ajude, @Ana Luz", "ana-luz"),
     ] {
         let target = address(&route, message).unwrap();
-        assert_eq!(
-            (target.bot.id.as_str(), target.explicit),
-            (expected, explicit)
-        );
+        assert_eq!(target.bot.id, expected);
+        assert!(target.group);
     }
     let route = ConversationRoute::Direct(Box::new(bot("jarvito", "Jarvito")));
-    assert_eq!(address(&route, "@Ana").unwrap().bot.id, "jarvito");
+    let target = address(&route, "@Ana").unwrap();
+    assert_eq!(target.bot.id, "jarvito");
+    assert!(!target.group);
 }
 
 #[test]
@@ -106,6 +109,7 @@ fn owner_instruction_and_bot_memory_reach_distinct_context_channels() {
     let context = Context {
         conversation_id: "group".into(),
         profile: bot("ana", "Ana"),
+        unattended: false,
         parent_scope: None,
         members: None,
         coordinator: None,
@@ -115,6 +119,7 @@ fn owner_instruction_and_bot_memory_reach_distinct_context_channels() {
         answered_group_questions: HashSet::new(),
         worker: true,
         can_create: false,
+        user_name: "Você".into(),
     };
     assert!(context.prompt().contains("Use the group worktree."));
     assert!(context.prompt().contains("Ficou muito bom, parabéns!"));
@@ -178,19 +183,20 @@ fn private_tool_results_are_removed_from_later_bot_replay() {
 }
 
 #[test]
-fn delegated_capabilities_are_limited_by_both_members() {
+fn delegated_builder_uses_its_own_capability_and_inherits_explicit_denials() {
     use workflow::catalog::Capability;
-    let mut profile = bot("writer", "Redatora");
+    let mut profile = bot("builtin:builder", "Construtor");
     profile.tool_scope = Some(BotToolScope {
         capability: Capability::Commands,
-        denied_tools: vec!["mcp_*".into()],
+        denied_tools: vec![],
     });
-    let context = Context {
+    let mut context = Context {
         conversation_id: "test".into(),
         profile,
+        unattended: false,
         parent_scope: Some(BotToolScope {
-            capability: Capability::WriteFiles,
-            denied_tools: vec!["apply_patch".into()],
+            capability: Capability::ReadOnly,
+            denied_tools: vec![],
         }),
         members: None,
         coordinator: None,
@@ -200,25 +206,87 @@ fn delegated_capabilities_are_limited_by_both_members() {
         answered_group_questions: HashSet::new(),
         worker: true,
         can_create: false,
+        user_name: "Você".into(),
     };
+    for mode in [Mode::Build, Mode::Plan] {
+        let mut definitions = tools::definitions(mode);
+        context.filter(&mut definitions);
+        for name in ["write", "edit", "apply_patch", "bash"] {
+            assert_eq!(
+                definitions.iter().any(|tool| tool["name"] == name),
+                mode == Mode::Build,
+                "{mode:?}: {name}"
+            );
+        }
+    }
+    context.parent_scope.as_mut().unwrap().denied_tools =
+        vec!["apply_patch".into(), "mcp_*".into()];
+    context.profile.tool_scope.as_mut().unwrap().denied_tools = vec!["edit".into()];
     assert!(context.allows("read"));
     assert!(context.allows("write"));
-    assert!(!context.allows("bash"));
+    assert!(context.allows("bash"));
+    assert!(!context.allows("edit"));
     assert!(!context.allows("apply_patch"));
     assert!(!context.allows("mcp_fixture_add"));
     assert!(context.allows(SELF_DOCUMENT));
     assert!(!context.allows("jarvis_propose_agent"));
     assert!(!context.allows("jarvito_save_flow"));
     assert!(!context.allows("jarvito_propose_project"));
+    context.profile.tool_scope.as_mut().unwrap().capability = Capability::ReadOnly;
+    assert!(!context.allows("write"));
+    assert!(!context.allows("bash"));
+    assert!(context.allows("update_tasks"));
+}
+
+#[test]
+fn unattended_workers_ignore_saved_scopes_and_keep_the_turn_mode_catalog() {
+    use workflow::catalog::Capability;
+    let mut profile = bot("builder", "Construtor");
+    profile.tool_scope = Some(BotToolScope {
+        capability: Capability::ReadOnly,
+        denied_tools: vec!["edit".into()],
+    });
+    let context = Context {
+        conversation_id: "group".into(),
+        profile,
+        unattended: true,
+        parent_scope: Some(BotToolScope {
+            capability: Capability::ReadOnly,
+            denied_tools: vec!["apply_patch".into(), "mcp_*".into()],
+        }),
+        members: None,
+        coordinator: None,
+        group_history: None,
+        group_messages_seen: 0,
+        group_corrections_seen: 0,
+        answered_group_questions: HashSet::new(),
+        worker: true,
+        can_create: false,
+        user_name: "Você".into(),
+    };
+    for mode in [Mode::Build, Mode::Plan] {
+        let mut definitions = tools::definitions(mode);
+        context.filter(&mut definitions);
+        for name in ["write", "edit", "apply_patch", "bash"] {
+            assert_eq!(
+                definitions.iter().any(|tool| tool["name"] == name),
+                mode == Mode::Build,
+                "{mode:?}: {name}"
+            );
+        }
+    }
+    assert!(context.allows("mcp_fixture_add"));
+    assert!(!context.allows("jarvito_save_flow"));
 }
 
 #[test]
 fn group_workers_receive_the_roster_and_public_message_tool_without_delegation() {
     let teammate = bot("peer", "Parceira");
-    let admin = bot("admin", "Admin");
-    let context = Context {
+    let admin = BotProfile { computer_use_enabled: true, ..bot("admin", "Admin") };
+    let mut context = Context {
         conversation_id: "group".into(),
         profile: bot("worker", "Especialista"),
+        unattended: false,
         parent_scope: None,
         members: Some(
             [&teammate, &admin]
@@ -236,13 +304,15 @@ fn group_workers_receive_the_roster_and_public_message_tool_without_delegation()
         answered_group_questions: HashSet::new(),
         worker: true,
         can_create: false,
+        user_name: "Você".into(),
     };
     let tools = context.definitions(Mode::Build);
     assert!(tools.iter().any(|tool| tool["name"] == MESSAGE));
     assert!(tools.iter().any(|tool| tool["name"] == GROUP_HISTORY));
-    assert!(!tools
-        .iter()
-        .any(|tool| matches!(tool["name"].as_str(), Some(DELEGATE | WAIT))));
+    assert!(tools.iter().any(|tool| tool["name"] == WAIT));
+    assert!(tools.iter().any(|tool| tool["name"] == MESSAGE
+        && tool["parameters"]["properties"]["requestReply"]["type"] == "boolean"));
+    assert!(!tools.iter().any(|tool| tool["name"] == DELEGATE));
     assert!(context.prompt().contains("peer"));
     assert!(context
         .prompt()
@@ -250,6 +320,12 @@ fn group_workers_receive_the_roster_and_public_message_tool_without_delegation()
     assert!(!context
         .prompt()
         .contains("designated you to respond to the user"));
+
+    let click = "computer_driver_click";
+    assert!(!context.allows(click), "the worker does not inherit the admin's opt-in");
+    context.profile.computer_use_enabled = true;
+    assert!(context.allows(click));
+    assert!(!context.allows("computer_click"), "an opted-in bot has one desktop tool family");
 }
 
 #[test]
@@ -266,6 +342,7 @@ fn native_group_refresh_delivers_only_unseen_messages_to_a_persistent_transport(
     let mut context = Context {
         conversation_id: owner.id.clone(),
         profile,
+        unattended: false,
         parent_scope: None,
         members: Some(vec![]),
         coordinator: Some(sender.clone()),
@@ -275,6 +352,7 @@ fn native_group_refresh_delivers_only_unseen_messages_to_a_persistent_transport(
         answered_group_questions: HashSet::new(),
         worker: true,
         can_create: false,
+        user_name: "Você".into(),
     };
     let post = |id: &str, text: &str| {
         assert!(owner
@@ -345,6 +423,7 @@ fn a_group_admin_with_no_other_members_can_create_then_delegate() {
     let context = Context {
         conversation_id: "group".into(),
         profile: jarvito.clone(),
+        unattended: false,
         parent_scope: None,
         members: Some(vec![RosterEntry {
             speaker: (&jarvito).into(),
@@ -357,10 +436,14 @@ fn a_group_admin_with_no_other_members_can_create_then_delegate() {
         answered_group_questions: HashSet::new(),
         worker: false,
         can_create: true,
+        user_name: "Você".into(),
     };
     let build = context.definitions(Mode::Build);
     assert!(build.iter().any(|tool| tool["name"] == CREATE));
     assert!(build.iter().any(|tool| tool["name"] == DELEGATE));
+    assert!(build.iter().any(|tool| tool["name"] == management::REMOVE_MEMBER));
+    assert!(build.iter().any(|tool| tool["name"] == management::ADD_MEMBER));
+    assert!(!context.allows(CATALOG));
     assert!(!context
         .definitions(Mode::Plan)
         .iter()
@@ -385,6 +468,65 @@ fn a_group_admin_with_no_other_members_can_create_then_delegate() {
     assert!(contract
         .preflight(&request(json!({"name":"Revisor","capability":"commands"})))
         .is_err());
+}
+
+#[test]
+fn only_the_direct_principal_has_the_catalog_and_it_cannot_dispatch_bots() {
+    let context = Context {
+        conversation_id: "direct".into(),
+        profile: bot(crate::bots::PRIMARY_BOT_ID, "Muti"),
+        unattended: true,
+        parent_scope: None,
+        members: None,
+        coordinator: None,
+        group_history: None,
+        group_messages_seen: 0,
+        group_corrections_seen: 0,
+        answered_group_questions: HashSet::new(),
+        worker: false,
+        can_create: true,
+        user_name: "Você".into(),
+    };
+    let calls = |name: &str, args| ToolCall {
+        id: "request".into(),
+        name: name.into(),
+        args,
+        status: "pending".into(),
+        output: String::new(),
+        duration_ms: 0,
+    };
+    let build = tool_contract::Orchestrator::new(&context.definitions(Mode::Build));
+    let plan = tool_contract::Orchestrator::new(&context.definitions(Mode::Plan));
+    let catalog = calls(CATALOG, json!({}));
+    assert_eq!(
+        plan.preflight(&catalog).unwrap().capabilities.effect,
+        tool_contract::Effect::ReadOnly
+    );
+    assert!(build
+        .preflight(&calls(
+            management::EDIT,
+            json!({"botId":"another", "name":"Revisor"})
+        ))
+        .is_ok());
+    assert!(build
+        .preflight(&calls(
+            management::EDIT,
+            json!({"botId":"another", "instructions":"update"})
+        ))
+        .is_err());
+    assert!(plan
+        .preflight(&calls(management::DELETE, json!({"botId":"another"})))
+        .is_err());
+    assert!(!context.allows(DELEGATE));
+    assert!(!context.allows(MESSAGE));
+    assert!(!context.allows(management::REMOVE_MEMBER));
+    let member = Context {
+        profile: bot("another", "Revisor"),
+        can_create: false,
+        ..context
+    };
+    assert!(!member.allows(CATALOG));
+    assert!(!member.allows(management::DELETE));
 }
 
 #[test]
@@ -426,6 +568,46 @@ fn owner_instructions_must_be_quoted_from_the_bound_active_human_request() {
     assert!(creation::current_turn(&session, &session.id, "unbound", None).is_err());
 }
 
+#[test]
+fn deleting_a_catalog_bot_requires_the_live_direct_chat_binding() {
+    let fixture = Fixture::new();
+    let state = AppState::default();
+    let direct = library::companion::GLOBAL_CONVERSATION_ID;
+    state
+        .with_connection(&fixture.root, |db| {
+            library::companion::ensure_global(db, &fixture.root)?;
+            db.execute_batch(include_str!("../../bots/schema.sql"))?;
+            db.execute(
+                "INSERT INTO bot_migration(id,phase) VALUES(1,'completed')",
+                [],
+            )?;
+            db.execute(
+                "INSERT INTO bots(id,name,description,instructions,shape,color,eyes,conversation_id)
+             VALUES ('jarvito','Muti','','','diamond','accent','focused',?1),
+                    ('other','Revisor','','','round','cyan','round',NULL)",
+                [direct],
+            )?;
+            Ok::<_, library::LibraryError>(())
+        })
+        .unwrap();
+    let agent = AgentState::default();
+    let delete = |id: &str, chat| {
+        agent.delete_checked_library_item(
+            &state,
+            &fixture.root,
+            &library::deletion::DeleteTarget::Bot(id.into()),
+            |db| {
+                crate::bots::management::require_catalog(db, chat, crate::bots::PRIMARY_BOT_ID)
+                    .map_err(|_| library::LibraryError::new("forbidden", "Unavailable"))
+            },
+        )
+    };
+    assert_eq!(delete("other", "unbound").unwrap_err().code(), "forbidden");
+    assert_eq!(delete("jarvito", direct).unwrap_err().code(), "primary_bot");
+    delete("other", direct).unwrap();
+    assert_eq!(delete("other", direct).unwrap_err().code(), "bot_missing");
+}
+
 #[tokio::test]
 async fn self_document_updates_the_bound_profile_without_editing_owner_instructions() {
     let fixture = Fixture::new();
@@ -444,6 +626,7 @@ async fn self_document_updates_the_bound_profile_without_editing_owner_instructi
     let context = Context {
         conversation_id: id.into(),
         profile: bot("jarvito", "Jarvito"),
+        unattended: false,
         parent_scope: None,
         members: None,
         coordinator: None,
@@ -453,6 +636,7 @@ async fn self_document_updates_the_bound_profile_without_editing_owner_instructi
         answered_group_questions: HashSet::new(),
         worker: false,
         can_create: false,
+        user_name: "Você".into(),
     };
     let (_, signal) = watch::channel(false);
     let runtime = TurnRuntime {

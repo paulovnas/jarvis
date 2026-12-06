@@ -5,10 +5,13 @@ import "./index.css";
 import { installWebviewShortcutGuards } from "./core/webview-shortcuts";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { applicationSurface } from "./core/auxiliary-windows";
+import { startBrandAccentSync } from "./core/brand-accent";
 
 installWebviewShortcutGuards();
 
-const surface = applicationSurface("__TAURI_INTERNALS__" in window ? getCurrentWindow().label : "main");
+const native = "__TAURI_INTERNALS__" in window;
+const surface = applicationSurface(native ? getCurrentWindow().label : "main");
+if (native) void startBrandAccentSync();
 if (surface !== "main") document.documentElement.classList.add("dark");
 if (surface === "companion") document.documentElement.dataset.companion = "";
 export const WindowContent = surface === "companion"

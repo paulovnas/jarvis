@@ -36,19 +36,19 @@ it("offers official Muse models without converting them to a native provider ali
 
 it("keeps ordinary Antigravity available without exposing the retired CLI provider", async () => {
   const user = userEvent.setup(); const nativeRefresh = vi.fn(); const select = vi.fn();
-  render(<ExecutorModelPicker selection={{ model: "antigravity-direct/gemini", reasoning: null }} onSelect={select} onRefresh={nativeRefresh} modelGroups={[{ provider: "antigravity-direct", providerKind: "antigravity", models: [{ value: "antigravity-direct/gemini", label: "Gemini direto", reasoningLevels: [], defaultReasoningLevel: null }] }]} showProviderIdentity />);
+  render(<ExecutorModelPicker selection={{ model: "opencode-go-direct/gemini", reasoning: null }} onSelect={select} onRefresh={nativeRefresh} modelGroups={[{ provider: "opencode-go-direct", providerKind: "opencode-go", models: [{ value: "opencode-go-direct/gemini", label: "Gemini direto", reasoningLevels: [], defaultReasoningLevel: null }] }]} showProviderIdentity />);
   const picker = screen.getByRole("button", { name: "Selecionar modelo de IA" });
   expect(picker).toHaveTextContent("direct · Gemini direto");
-  expect(picker.querySelector("[style]")?.getAttribute("style")).toContain("provider-antigravity.svg");
+  expect(picker.querySelector("[style]")?.getAttribute("style")).toContain("provider-opencode-go.svg");
   picker.focus(); await user.keyboard("{Enter}");
-  expect(await screen.findByRole("menuitem", { name: "antigravity-direct" })).toBeVisible();
+  expect(await screen.findByRole("menuitem", { name: "opencode-go-direct" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "Antigravity CLI" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("menuitem", { name: "Atualizar lista de modelos" }));
   expect(nativeRefresh).toHaveBeenCalledOnce();
   picker.focus(); await user.keyboard("{Enter}");
-  (await screen.findByRole("menuitem", { name: "antigravity-direct" })).focus(); await user.keyboard("{ArrowRight}");
+  (await screen.findByRole("menuitem", { name: "opencode-go-direct" })).focus(); await user.keyboard("{ArrowRight}");
   await user.click(await screen.findByRole("menuitem", { name: "Gemini direto" }));
-  expect(select).toHaveBeenCalledWith({ executor: "jarvis", model: "antigravity-direct/gemini", reasoning: null });
+  expect(select).toHaveBeenCalledWith({ executor: "jarvis", model: "opencode-go-direct/gemini", reasoning: null });
 });
 
 it("shows a retired saved model as unavailable and allows selecting Claude explicitly", async () => {

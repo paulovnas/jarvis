@@ -6,7 +6,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescripti
 import { cancelAppExit, confirmAppExit, getPendingAppExit } from "@/core/app-exit";
 import { appShutdownStatusSchema, nativeUpdaterAvailable, type AppShutdownStatus } from "@/core/app-update";
 
-const failureMessage = (cause: unknown) => typeof cause === "string" ? cause : "Não foi possível fechar o Jarvis. Tente novamente.";
+const failureMessage = (cause: unknown) => typeof cause === "string" ? cause : "Não foi possível fechar o Mutira. Tente novamente.";
 
 export function AppExitDialog() {
   const [status, setStatus] = useState<AppShutdownStatus | null>(null);
@@ -34,7 +34,7 @@ export function AppExitDialog() {
     };
     if (nativeUpdaterAvailable()) void Promise.allSettled([register("app:exit-requested"), register("app:exit-error")]).then(async results => {
       if (!active) return;
-      if (results.some(result => result.status === "rejected")) { toast.error("Não foi possível acompanhar o fechamento do Jarvis."); return; }
+      if (results.some(result => result.status === "rejected")) { toast.error("Não foi possível acompanhar o fechamento do Mutira."); return; }
       const request = revision;
       try {
         const pending = await getPendingAppExit();
@@ -58,11 +58,11 @@ export function AppExitDialog() {
   return <AlertDialog open={status !== null} onOpenChange={next => { if (!next) void resolveExit(false); }}>
     <ConfirmationDialogContent className="dark">
       <AlertDialogHeader>
-        <AlertDialogTitle>Fechar o Jarvis?</AlertDialogTitle>
+        <AlertDialogTitle>Fechar o Mutira?</AlertDialogTitle>
         <AlertDialogDescription>
           {!!status?.activeProcesses && "Os terminais e processos ativos serão encerrados. As abas dos terminais serão restauradas na próxima abertura, e os serviços de desenvolvimento elegíveis que ainda estiverem ativos serão reiniciados automaticamente. Comandos concluídos ou de execução única não serão repetidos."}
           {!!status?.activeChats && (status.activeProcesses ? " As execuções ativas dos chats também serão interrompidas." : "As execuções ativas dos chats serão interrompidas.")}
-          {status?.activeChats === 0 && status.activeProcesses === 0 && "O Jarvis será fechado."}
+          {status?.activeChats === 0 && status.activeProcesses === 0 && "O Mutira será fechado."}
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>

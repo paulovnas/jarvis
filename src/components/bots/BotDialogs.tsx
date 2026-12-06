@@ -1,8 +1,9 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { toast } from "sonner";
-import { Check } from "lucide-react";
+import { Check, Plus, SlidersHorizontal } from "lucide-react";
 import { executionChoice, executionSelection, selectModelChoice } from "@/core/executors";
+import { defaultSubagents } from "@/core/bots";
 import { ExecutorModelPicker } from "@/components/chat/ExecutorModelPicker";
 import type { ProviderModelGroup } from "@/components/chat/ModelPicker";
 import { SecondaryModelPicker } from "@/components/settings/SecondaryModelPicker";
@@ -13,8 +14,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/TextInput";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { BotAvatar, type BotMotion } from "./BotAvatar";
+import { BotSubagentSettings } from "./BotSubagentSettings";
 import { defaultAppearance, type BotAppearance, type BotDraft, type BotItem, type GroupDraft, type GroupItem, type SectionItem } from "./types";
 
 type DialogProps = { pending?: boolean; error?: string | null; onClose: () => void; onDelete?: () => void };
@@ -40,7 +43,7 @@ const shapeOptions: { value: BotAppearance["shape"]; label: string }[] = [
   { value: "flame", label: "Chama" }, { value: "pebble", label: "Seixo" }, { value: "seed", label: "Semente" },
   { value: "petal", label: "Flor" }, { value: "comet", label: "Cometa" },
 ];
-const colorOptions = [{ value: "blue", label: "Azul" }, { value: "green", label: "Verde" }, { value: "cyan", label: "Ciano" }, { value: "yellow", label: "Amarelo" }, { value: "purple", label: "Roxo" }, { value: "red", label: "Vermelho" }, { value: "neutral", label: "Neutro" }] as const;
+const colorOptions = [{ value: "accent", label: "Cor do Mutira" }, { value: "blue", label: "Azul" }, { value: "green", label: "Verde" }, { value: "cyan", label: "Ciano" }, { value: "yellow", label: "Amarelo" }, { value: "purple", label: "Roxo" }, { value: "red", label: "Vermelho" }, { value: "neutral", label: "Neutro" }] as const;
 const eyeOptions: { value: BotAppearance["eyes"]; label: string }[] = [
   { value: "round", label: "Redondos" }, { value: "wide", label: "Ovais" }, { value: "sleepy", label: "Suaves" },
   { value: "smiling", label: "Sorridentes" }, { value: "focused", label: "Atentos" },
@@ -82,16 +85,18 @@ function BotAppearancePicker({ id, draft, change, customColor, setCustomColor, v
     </div>
   </>;
 }
-type BotProfileProps = DialogProps & { bot?: BotItem; modelGroups: ProviderModelGroup[]; initialSectionId?: string | null; onSave: (draft: BotDraft) => void };
+type BotProfileProps = DialogProps & { bot?: BotItem; modelGroups: ProviderModelGroup[]; initialSectionId?: string | null; initialProjectId?: string; groups?: GroupItem[]; onSave: (draft: BotDraft) => void };
 export function BotDialog(props: BotProfileProps) {
   return <Dialog open onOpenChange={open => { if (!open && !props.pending) props.onClose(); }}><DialogContent showCloseButton={false} className="dark scheme-dark flex max-h-[90vh] flex-col overflow-hidden p-0 sm:max-w-xl"><DialogHeader className="shrink-0 px-5 pt-5 pb-3"><DialogTitle>{props.bot ? "Editar bot" : "Novo bot"}</DialogTitle><DialogDescription>Defina a identidade e as instruções deste bot.</DialogDescription></DialogHeader><BotProfileForm {...props} /></DialogContent></Dialog>;
 }
-export function BotProfileForm({ bot, modelGroups, initialSectionId = null, onSave, pending, error, onClose, onDelete }: BotProfileProps) {
+export function BotProfileForm({ bot, modelGroups, initialSectionId = null, initialProjectId, groups, onSave, pending, error, onClose, onDelete }: BotProfileProps) {
   const id = useId();
-  const [draft, setDraft] = useState<BotDraft & { soul: string; memory: string }>(() => bot ? { name: bot.name, description: bot.description, instructions: bot.instructions, soul: bot.soul, memory: bot.memory, model: bot.model, appearance: bot.appearance, sectionId: bot.sectionId } : { name: "", description: "", instructions: "", soul: "", memory: "", model: null, appearance: defaultAppearance, sectionId: initialSectionId });
+  const [draft, setDraft] = useState<BotDraft & { soul: string; memory: string }>(() => bot ? { name: bot.name, description: bot.description, instructions: bot.instructions, soul: bot.soul, memory: bot.memory, model: bot.model, appearance: bot.appearance, sectionId: bot.sectionId, subagents: bot.subagents } : { name: "", description: "", instructions: "", soul: "", memory: "", model: null, appearance: defaultAppearance, sectionId: initialSectionId, ...(initialProjectId ? { scope: { kind: "group", projectId: initialProjectId } } : {}) });
+  const computerUseEnabled = draft.computerUseEnabled ?? bot?.computerUseEnabled ?? false;
   const [originalDocuments] = useState(() => ({ soul: draft.soul, memory: draft.memory }));
   const [modelEdited, setModelEdited] = useState(false);
   const [validation, setValidation] = useState("");
+  const [subagentError, setSubagentError] = useState<string>();
   const [customColor, setCustomColor] = useState(() => /^#[\da-f]{6}$/i.test(draft.appearance.color) ? draft.appearance.color : "");
   const [preview, setPreview] = useState<{ motion: BotMotion; serial: number }>({ motion: "idle", serial: 0 });
   const change = (patch: Partial<BotDraft>) => setDraft(current => ({ ...current, ...patch }));
@@ -103,36 +108,66 @@ export function BotProfileForm({ bot, modelGroups, initialSectionId = null, onSa
     }
   };
   const model = modelEdited ? draft.model : bot?.model ?? null;
+  const scope = draft.scope ? draft.scope.kind === "group" ? draft.scope.projectId : "global" : bot?.scopeProjectId ?? "global";
+  const retainsGroupProfiles = bot && scope !== "global" && scope !== bot.scopeProjectId && groups?.some(group =>
+    group.id !== scope && (group.memberBotIds.includes(bot.id) || group.botChats?.some(chat => chat.botId === bot.id)));
   const changeModel = (model: BotDraft["model"]) => { setModelEdited(true); change({ model }); };
   const selection = executionSelection(model);
-  return <form className="flex min-h-0 flex-col" onSubmit={event => { event.preventDefault(); if (!draft.name.trim()) { setValidation("Informe o nome do bot."); return; } if (customColor && !/^#[\da-f]{6}$/i.test(customColor)) { setValidation("Informe uma cor hexadecimal válida, como #69b0ff."); return; } setValidation(""); const { soul, memory, ...rest } = draft; onSave({ ...rest, model, name: draft.name.trim(), ...(soul !== originalDocuments.soul ? { soul } : {}), ...(memory !== originalDocuments.memory ? { memory } : {}) }); }}>
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!draft.name.trim()) { setValidation("Informe o nome do bot."); return; }
+    if (customColor && !/^#[\da-f]{6}$/i.test(customColor)) { setValidation("Informe uma cor hexadecimal válida, como #69b0ff."); return; }
+    if (draft.subagents?.enabled && !draft.subagents.models.length) { setSubagentError("Adicione pelo menos um modelo para os subagentes."); return; }
+    setValidation("");
+    const { soul, memory, ...rest } = draft;
+    onSave({ ...rest, model, name: draft.name.trim(), ...(soul !== originalDocuments.soul ? { soul } : {}), ...(memory !== originalDocuments.memory ? { memory } : {}) });
+  };
+  return <form className="flex min-h-0 flex-col" onSubmit={submit}>
     <div className="min-h-0 space-y-4 overflow-y-auto px-5 pt-1 pb-4"><div className="space-y-2 rounded-xl bg-secondary p-3">
       <div className="flex items-center gap-3 [&_.bot-avatar]:size-16"><BotAvatar key={preview.serial} appearance={draft.appearance} size="large" motion={preview.motion} /><div className="min-w-0"><p className="break-words font-medium">{draft.name || "Novo bot"}</p><p className="text-xs text-muted-foreground">Prévia da aparência</p></div></div>
       <div role="group" aria-label="Testar movimento" className="flex flex-wrap gap-1">{motions.map(item => <Button key={item.value} type="button" variant={preview.motion === item.value ? "secondary" : "ghost"} size="sm" aria-pressed={preview.motion === item.value} className="h-7 cursor-pointer px-2 text-xs" onClick={() => setPreview(current => ({ motion: item.value, serial: current.serial + 1 }))}>{item.label}</Button>)}</div>
     </div>
     <div className="space-y-1.5"><Label htmlFor={`${id}-name`}>Nome</Label><Input id={`${id}-name`} value={draft.name} maxLength={120} onChange={event => change({ name: event.target.value })} />{validation.startsWith("Informe o nome") && <p role="alert" className="text-sm text-destructive">{validation}</p>}</div>
+    {!bot?.isDefault && groups && <div className="space-y-1.5">
+      <Choice label="Escopo do bot" value={scope} options={[{ value: "global", label: "Global" }, ...groups.map(group => ({ value: group.id, label: group.name }))]} onChange={projectId => change({ scope: projectId === "global" ? { kind: "global" } : { kind: "group", projectId } })} />
+      <p className="text-xs text-muted-foreground">{scope === "global" ? "Aparece na barra lateral e pode participar de qualquer grupo." : "Pertence a este projeto e usa a pasta do grupo."}</p>
+      {retainsGroupProfiles && <p className="text-xs text-muted-foreground">Os outros grupos em que o bot atua ficam com uma cópia local do perfil e mantêm as conversas.</p>}
+    </div>}
     <BotAppearancePicker id={id} draft={draft} change={change} customColor={customColor} setCustomColor={setCustomColor} validation={validation} setValidation={setValidation} changeCustomColor={changeCustomColor} />
     <div className="space-y-1.5">
       <Label>Modelo e raciocínio</Label>
       <div className="flex min-w-0 items-center gap-1">
         <ExecutorModelPicker modelGroups={modelGroups} selection={selection} ariaLabel="Selecionar modelo do bot" side="bottom" showProviderIdentity allowModelDefault allowFastMode disabled={pending}
           triggerClassName="h-9 min-w-0 flex-1 justify-between gap-2 border border-border bg-card px-3 text-xs"
-          clearLabel="Padrão do Jarvis" onClear={() => changeModel(null)} onSelect={next => changeModel(selectModelChoice(model, executionChoice(next), "primary"))} />
+          clearLabel="Padrão do Mutira" onClear={() => changeModel(null)} onSelect={next => changeModel(selectModelChoice(model, executionChoice(next), "primary"))} />
       </div>
       <SecondaryModelPicker choice={model} modelGroups={modelGroups} disabled={!!pending} ariaLabel="Selecionar modelo reserva do bot"
         label="Modelo reserva" description="Assume se o principal ficar indisponível. Na próxima execução, o bot tenta o principal de novo." onChange={changeModel} />
     </div>
+    <BotSubagentSettings settings={draft.subagents ?? defaultSubagents} modelGroups={modelGroups} disabled={pending} error={subagentError} onChange={subagents => { change({ subagents }); setSubagentError(undefined); }} />
+    {/Mac/.test(navigator.platform) && <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-3">
+      <div className="space-y-1">
+        <Label htmlFor={`${id}-computer`} className="cursor-pointer">Uso do computador</Label>
+        <p id={`${id}-computer-help`} className="text-xs leading-5 text-muted-foreground">Permite ao bot ver janelas e usar o mouse e o teclado deste Mac no chat individual e em grupos.</p>
+      </div>
+      <Switch id={`${id}-computer`} aria-describedby={`${id}-computer-help`} className="shrink-0 cursor-pointer" checked={computerUseEnabled} onCheckedChange={value => change({ computerUseEnabled: value })} disabled={pending} />
+    </div>}
     {([{ key: "description", label: "Descrição" }, { key: "instructions", label: "Instruções do proprietário" }, { key: "soul", label: "Alma" }, { key: "memory", label: "Memória" }] as const).map(({ key, label }) => <div key={key} className="space-y-1.5"><Label htmlFor={`${id}-${key}`}>{label}</Label><Textarea id={`${id}-${key}`} value={draft[key]} onChange={event => change({ [key]: event.target.value })} rows={key === "description" ? 2 : 3} /></div>)}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}</div>
-    <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-3">{onDelete && <DeleteConfirmation onDelete={onDelete} pending={pending} />}<Button type="button" variant="outline" disabled={pending} className="cursor-pointer" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={pending} className="cursor-pointer">{pending ? "Salvando…" : "Salvar"}</Button></div>
+    </div>
+    <div className="shrink-0 space-y-2 border-t border-border px-5 py-3">
+      {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
+      <div className="flex items-center justify-end gap-2">{onDelete && <DeleteConfirmation onDelete={onDelete} pending={pending} />}<Button type="button" variant="outline" disabled={pending} className="cursor-pointer" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={pending} className="cursor-pointer">{pending ? "Salvando…" : "Salvar"}</Button></div>
+    </div>
   </form>;
 }
-export function GroupDialog({ group, bots, onSave, ...dialog }: DialogProps & { group?: GroupItem; bots: BotItem[]; onSave: (draft: GroupDraft) => void }) {
+export function GroupDialog({ group, groups = [], bots, onSave, onNewBot, onEditBot, ...dialog }: DialogProps & { group?: GroupItem; groups?: GroupItem[]; bots: BotItem[]; onSave: (draft: GroupDraft) => void; onNewBot?: () => void; onEditBot?: (id: string) => void }) {
   const id = useId();
   const [draft, setDraft] = useState<GroupDraft>(() => { const main = bots.find(bot => bot.isDefault); return group ? { name: group.name, adminBotId: group.adminBotId, memberBotIds: group.memberBotIds } : { name: "", adminBotId: main?.id ?? "", memberBotIds: main ? [main.id] : [] }; });
   const [validation, setValidation] = useState("");
   const [selectingFolder, setSelectingFolder] = useState(false);
-  const members = bots.filter(bot => draft.memberBotIds.includes(bot.id));
+  const available = bots.filter(bot => !bot.scopeProjectId || bot.scopeProjectId === group?.id);
+  const availableImports = group ? bots.filter(bot => bot.scopeProjectId && bot.scopeProjectId !== group.id) : [];
+  const members = available.filter(bot => draft.memberBotIds.includes(bot.id));
   const chooseFolder = async () => {
     setSelectingFolder(true);
     try {
@@ -144,16 +179,45 @@ export function GroupDialog({ group, bots, onSave, ...dialog }: DialogProps & { 
       setSelectingFolder(false);
     }
   };
-  return <EditorDialog {...dialog} title={group ? "Editar grupo" : "Novo grupo"} description="Escolha os bots que participam da conversa e quem coordena o grupo." onSubmit={() => { if (!draft.name.trim() || !draft.memberBotIds.length || !draft.memberBotIds.includes(draft.adminBotId)) { setValidation("Informe um nome, selecione participantes e escolha um administrador entre eles."); return; } const { path, ...rest } = draft; setValidation(""); onSave({ ...rest, name: draft.name.trim(), ...(path?.trim() ? { path: path.trim() } : {}) }); }}>
+  const save = () => {
+    if (!draft.name.trim() || !draft.memberBotIds.length || !draft.memberBotIds.includes(draft.adminBotId)) {
+      setValidation("Informe um nome, selecione participantes e escolha um administrador entre eles.");
+      return;
+    }
+    if (!group && !draft.path?.trim()) {
+      setValidation("Selecione a pasta raiz do grupo.");
+      return;
+    }
+    setValidation("");
+    onSave({ ...draft, name: draft.name.trim(), ...(draft.path ? { path: draft.path.trim() } : {}) });
+  };
+  return <EditorDialog {...dialog} title={group ? "Editar grupo" : "Novo grupo"} description="Escolha os bots que participam da conversa e quem coordena o grupo." onSubmit={save}>
     <div className="space-y-1.5"><Label htmlFor={`${id}-name`}>Nome</Label><Input id={`${id}-name`} value={draft.name} maxLength={120} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} /></div>
     {!group && <div className="space-y-1.5">
-      <Label htmlFor={`${id}-path`}>Pasta do grupo (opcional)</Label>
+      <Label htmlFor={`${id}-path`}>Pasta raiz do grupo</Label>
       <div className="flex items-center gap-2">
-        <Input id={`${id}-path`} value={draft.path ?? ""} placeholder="Criar uma pasta gerenciada pelo Jarvis" onChange={event => setDraft(current => ({ ...current, path: event.target.value }))} />
+        <Input id={`${id}-path`} value={draft.path ?? ""} placeholder="Escolha uma pasta local" onChange={event => setDraft(current => ({ ...current, path: event.target.value }))} />
         <Button type="button" variant="outline" aria-label="Selecionar pasta do grupo" className="shrink-0 cursor-pointer" disabled={selectingFolder || dialog.pending} onClick={() => void chooseFolder()}>Selecionar…</Button>
       </div>
     </div>}
-    <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Participantes</legend>{bots.map(bot => <label key={bot.id} className="flex cursor-pointer items-center gap-2 rounded-lg bg-secondary p-2"><Checkbox className="cursor-pointer" disabled={!group && bot.isDefault} checked={draft.memberBotIds.includes(bot.id)} onCheckedChange={checked => setDraft(current => { const memberBotIds = checked ? [...current.memberBotIds, bot.id] : current.memberBotIds.filter(member => member !== bot.id); return { ...current, memberBotIds, adminBotId: memberBotIds.includes(current.adminBotId) ? current.adminBotId : memberBotIds[0] ?? "" }; })} /><BotAvatar appearance={bot.appearance} /><span className="text-sm">{bot.name}</span></label>)}</fieldset>
+    <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Participantes</legend>
+      {available.map(bot => <div key={bot.id} className="flex items-center gap-2 rounded-lg bg-secondary">
+        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 p-2"><Checkbox className="cursor-pointer" disabled={!group && bot.isDefault} checked={draft.memberBotIds.includes(bot.id)} onCheckedChange={checked => setDraft(current => { const memberBotIds = checked ? [...current.memberBotIds, bot.id] : current.memberBotIds.filter(member => member !== bot.id); return { ...current, memberBotIds, adminBotId: memberBotIds.includes(current.adminBotId) ? current.adminBotId : memberBotIds[0] ?? "" }; })} /><BotAvatar appearance={bot.appearance} /><span className="truncate text-sm">{bot.name}</span></label>
+        {onEditBot && bot.scopeProjectId && <Button type="button" variant="ghost" size="icon-sm" aria-label={`Editar ${bot.name}`} className="mr-2 cursor-pointer" onClick={() => onEditBot(bot.id)}><SlidersHorizontal aria-hidden="true" /></Button>}
+      </div>)}
+    </fieldset>
+    {group && onNewBot && <Button type="button" variant="outline" size="sm" className="cursor-pointer" onClick={onNewBot}><Plus aria-hidden="true" />Criar bot neste grupo</Button>}
+    {availableImports.length > 0 && <fieldset className="space-y-2">
+      <legend className="mb-1 text-sm font-medium">Importar de outro grupo</legend>
+      <p className="text-xs text-muted-foreground">A configuração será copiada ao salvar.</p>
+      {availableImports.map(bot => {
+        const source = groups.find(item => item.id === bot.scopeProjectId)?.name;
+        return <label key={bot.id} className="flex cursor-pointer items-center gap-2 rounded-lg bg-card p-2">
+          <Checkbox className="cursor-pointer" checked={draft.importBotIds?.includes(bot.id) ?? false} onCheckedChange={checked => setDraft(current => ({ ...current, importBotIds: checked ? [...(current.importBotIds ?? []), bot.id] : current.importBotIds?.filter(id => id !== bot.id) }))} />
+          <BotAvatar appearance={bot.appearance} /><span className="min-w-0 text-sm">{bot.name}{source && <span className="text-xs text-muted-foreground">{` · ${source}`}</span>}</span>
+        </label>;
+      })}
+    </fieldset>}
     {members.length > 0 && <Choice label="Administrador" value={draft.adminBotId} options={members.map(bot => ({ value: bot.id, label: bot.name }))} onChange={adminBotId => setDraft(current => ({ ...current, adminBotId }))} />}
     {validation && <p role="alert" className="text-sm text-destructive">{validation}</p>}
   </EditorDialog>;

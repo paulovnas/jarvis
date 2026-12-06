@@ -66,6 +66,7 @@ impl ResponseLanguage {
 }
 
 pub(crate) const DEFAULT_ASK_USER_TIMEOUT_SECONDS: u16 = 30;
+const DEFAULT_ACCENT_COLOR: &str = "#c5de78";
 const BUNDLED_TERMINAL_FONT: &str = "JetBrains Mono";
 const TERMINAL_FONT_PRIORITY: &[&str] = &[
     "MesloLGS NF",
@@ -211,6 +212,8 @@ pub(crate) enum OperationMode {
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Preferences {
     pub(crate) operation_mode: OperationMode,
+    pub(crate) accent_color: String,
+    pub(crate) user_display_name: String,
     pub prevent_sleep: SleepMode,
     pub(crate) close_behavior: CloseBehavior,
     pub notifications: bool,
@@ -247,6 +250,8 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             operation_mode: OperationMode::default(),
+            accent_color: DEFAULT_ACCENT_COLOR.into(),
+            user_display_name: String::new(),
             prevent_sleep: SleepMode::Off,
             close_behavior: CloseBehavior::default(),
             notifications: false,
@@ -268,7 +273,25 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    fn remove_retired_provider_choices(&mut self) {
+        for model in [
+            &mut self.chat_title_model,
+            &mut self.prompt_refinement_model,
+            &mut self.message_prediction_model,
+        ] {
+            if model.as_ref().is_some_and(|choice| choice.account.starts_with("antigravity-")) {
+                *model = None;
+            }
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.user_display_name.chars().count() > 60 || self.user_display_name.chars().any(char::is_control) {
+            return Err("Informe um nome de até 60 caracteres, sem quebras de linha.".into());
+        }
+        if !valid_accent_color(&self.accent_color) {
+            return Err("Informe uma cor de destaque no formato #RRGGBB.".into());
+        }
         if !(1..=3600).contains(&self.ask_user_timeout_seconds) {
             return Err("O tempo das perguntas deve ficar entre 1 e 3.600 segundos.".into());
         }
@@ -286,6 +309,12 @@ impl Preferences {
         }
         Ok(())
     }
+}
+
+fn valid_accent_color(value: &str) -> bool {
+    value
+        .strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 pub(crate) const CHAT_TITLE_MODEL_KEY: &str = "chat_title";
@@ -393,12 +422,13 @@ struct Store {
 }
 impl Store {
     fn open(path: PathBuf) -> Result<Self, String> {
-        let preferences = match fs::read(&path) {
+        let mut preferences: Preferences = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|_| "Não foi possível ler as preferências do sistema.".to_string())?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Preferences::default(),
             Err(_) => return Err("Não foi possível abrir as preferências do sistema.".into()),
         };
+        preferences.remove_retired_provider_choices();
         preferences.validate()?;
         Ok(Self { path, preferences })
     }
@@ -429,6 +459,14 @@ pub(crate) fn response_language(home: &Path) -> ResponseLanguage {
     Store::open(crate::data_dir::root(home).join("system.json"))
         .map(|store| store.preferences.response_language)
         .unwrap_or_default()
+}
+
+pub(crate) fn user_display_name(home: &Path) -> String {
+    Store::open(crate::data_dir::root(home).join("system.json"))
+        .ok()
+        .map(|store| store.preferences.user_display_name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Você".into())
 }
 
 #[derive(Default)]
@@ -505,6 +543,23 @@ pub struct SystemState {
     edit: tokio::sync::Mutex<()>,
 }
 impl SystemState {
+    pub(crate) async fn save_user_display_name(&self, app: &tauri::AppHandle, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Informe o nome pelo qual quer ser chamado.".into());
+        }
+        let _edit = self.edit.lock().await;
+        {
+            let mut store = self.store.lock().map_err(|_| "Preferências indisponíveis.")?;
+            let store = store.as_mut().ok_or("Preferências ainda não carregadas.")?.as_mut().map_err(|error| error.clone())?;
+            let mut preferences = store.preferences.clone();
+            preferences.user_display_name = name.into();
+            store.save(preferences)?;
+        }
+        self.changed(app);
+        Ok(())
+    }
+
     pub(crate) async fn save_computer_mode(
         &self,
         app: &tauri::AppHandle,
@@ -617,6 +672,7 @@ impl SystemState {
     pub(crate) fn changed(&self, app: &tauri::AppHandle) {
         crate::agent::computer::configure(app);
         if let Ok(snapshot) = self.configured_snapshot(app) {
+            let _ = app.emit("app:accent-color", &snapshot.preferences.accent_color);
             let _ = app.emit("system:changed", snapshot);
         }
     }
@@ -710,6 +766,7 @@ pub(crate) fn normalize_imported_preferences(
     preferences: &mut Preferences,
     source_platform: Option<&str>,
 ) -> ImportNormalization {
+    preferences.remove_retired_provider_choices();
     let mut normalization = ImportNormalization::default();
     if source_platform.is_some_and(|source| source != std::env::consts::OS)
         && (preferences.terminal.shell.is_some() || !preferences.terminal.arguments.is_empty())
@@ -893,6 +950,40 @@ pub fn get_system_preferences(
 }
 
 #[tauri::command]
+pub fn get_accent_color(state: tauri::State<'_, SystemState>) -> Result<String, String> {
+    state.preferences().map(|preferences| preferences.accent_color)
+}
+
+#[tauri::command]
+pub async fn save_accent_color(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, SystemState>,
+    color: String,
+) -> Result<String, String> {
+    if !valid_accent_color(&color) {
+        return Err("Informe uma cor de destaque no formato #RRGGBB.".into());
+    }
+    let color = color.to_ascii_lowercase();
+    let _edit = state.edit.lock().await;
+    {
+        let mut store = state
+            .store
+            .lock()
+            .map_err(|_| "Preferências indisponíveis.")?;
+        let store = store
+            .as_mut()
+            .ok_or("Preferências ainda não carregadas.")?
+            .as_mut()
+            .map_err(|error| error.clone())?;
+        let mut next = store.preferences.clone();
+        next.accent_color.clone_from(&color);
+        store.save(next)?;
+    }
+    let _ = app.emit("app:accent-color", &color);
+    Ok(color)
+}
+
+#[tauri::command]
 pub(crate) async fn save_claude_provider_preferences(
     app: tauri::AppHandle,
     state: tauri::State<'_, SystemState>,
@@ -966,15 +1057,17 @@ pub async fn save_system_preferences(
     state: tauri::State<'_, SystemState>,
     providers: tauri::State<'_, crate::persistence::AppState>,
     oauth: tauri::State<'_, crate::openai_codex::OpenAiCodexState>,
-    preferences: Preferences,
+    mut preferences: Preferences,
 ) -> Result<Snapshot, String> {
     let _edit = state.edit.lock().await;
+    let previous_preferences = state.preferences()?;
+    preferences.accent_color.clone_from(&previous_preferences.accent_color);
+    preferences.user_display_name = preferences.user_display_name.trim().to_owned();
     preferences.validate()?;
     let home = app
         .path()
         .home_dir()
         .map_err(|_| "Pasta pessoal indisponível.")?;
-    let previous_preferences = state.preferences()?;
     for (previous, next, key) in [
         (
             &previous_preferences.chat_title_model,

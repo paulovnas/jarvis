@@ -3,7 +3,7 @@ import type { BotMotion } from "@/components/bots/BotAvatar";
 import type { AgentTurn, ChatSnapshot } from "@/core/chat";
 import type { WorkflowSnapshot } from "@/core/workflow";
 
-type LiveMotion = "thinking" | "replying";
+type LiveMotion = "thinking" | "replying" | "waiting";
 type Observation = { botId: string; turnId?: string; phase: LiveMotion | "completed" | "ended" };
 type BotMotionMark = { motion: BotMotion; turnId?: string };
 export type BotMotions = ReadonlyMap<string, BotMotionMark>;
@@ -12,7 +12,12 @@ const emptyCelebrations: BotMotions = new Map();
 
 export function botMotionForTurn(turn: AgentTurn): LiveMotion {
   const step = turn.steps[turn.steps.length - 1];
+  if (step?.tools.some(tool => tool.name === "bot_wait" && (tool.status === "pending" || tool.status === "running"))) return "waiting";
   return step?.text.trim() && !step.tools.length && !step.retry ? "replying" : "thinking";
+}
+
+function live(phase: Observation["phase"]): phase is LiveMotion {
+  return phase === "thinking" || phase === "replying" || phase === "waiting";
 }
 
 export function useBotMotions(conversationId: string | null, chat: ChatSnapshot | null, pendingTurn?: AgentTurn | null, workflow?: WorkflowSnapshot | null): BotMotions {
@@ -24,7 +29,7 @@ export function useBotMotions(conversationId: string | null, chat: ChatSnapshot 
         if (!worker.botId || worker.id === "main") continue;
         const phase = worker.status === "completed" ? "completed"
           : worker.status === "queued" || worker.status === "running" || worker.status === "waiting"
-            ? worker.status === "running" && worker.botReplying ? "replying" : "thinking"
+            ? worker.pendingQuestion || worker.status === "waiting" ? "waiting" : worker.botReplying ? "replying" : "thinking"
             : "ended";
         result.set(`worker:${worker.id}`, { botId: worker.botId, phase });
       }
@@ -33,7 +38,7 @@ export function useBotMotions(conversationId: string | null, chat: ChatSnapshot 
       for (const turn of chat.turns) {
         if (!turn.botSpeaker) continue;
         const phase = turn.status === "completed" && !turn.error ? "completed"
-          : turn.status === "running" && chat.activeTurnId === turn.id ? botMotionForTurn(turn)
+          : turn.status === "running" && chat.activeTurnId === turn.id ? chat.pendingQuestion ? "waiting" : botMotionForTurn(turn)
           : "ended";
         result.set(`turn:${turn.id}`, { botId: turn.botSpeaker.id, turnId: turn.id, phase });
       }
@@ -53,7 +58,7 @@ export function useBotMotions(conversationId: string | null, chat: ChatSnapshot 
       const newlyCompleted = new Map<string, BotMotionMark>();
       for (const [id, next] of observations) {
         const before = tracked.observations.get(id);
-        if (before?.botId === next.botId && (before.phase === "thinking" || before.phase === "replying") && next.phase === "completed") {
+        if (before?.botId === next.botId && live(before.phase) && next.phase === "completed") {
           newlyCompleted.set(next.botId, { motion: "celebrating", turnId: next.turnId });
         }
       }
@@ -72,7 +77,7 @@ export function useBotMotions(conversationId: string | null, chat: ChatSnapshot 
 
   const activity = new Map(tracked.celebrations);
   for (const { botId, turnId, phase } of observations.values()) {
-    if (phase === "thinking" || phase === "replying") activity.set(botId, { motion: phase, turnId });
+    if (live(phase)) activity.set(botId, { motion: phase, turnId });
   }
   return activity;
 }

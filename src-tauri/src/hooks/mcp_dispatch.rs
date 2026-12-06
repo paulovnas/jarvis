@@ -31,7 +31,7 @@ impl Context {
         root: &Path,
     ) -> Result<Self, McpError> {
         let mut servers = Vec::new();
-        let (plugin_configs, plugin_owners) = mcp.plugin_configs_with_owners(home, root)?;
+        let (plugin_configs, plugin_owners) = mcp.plugin_configs_with_owners(home, Some(root))?;
         for server in mcp
             .list_for_project(&state, home, Some(root))?
             .into_iter()
@@ -106,7 +106,7 @@ pub(crate) async fn execute(
     if !context.mcp.frozen_config_current(
         &context.state,
         &context.home,
-        &context.root,
+        Some(&context.root),
         selected,
         &config,
     ) {

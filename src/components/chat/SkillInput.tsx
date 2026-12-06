@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Extension, Node, EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type JSONContent, type NodeViewProps } from "@tiptap/react";
 import { Plugin } from "@tiptap/pm/state";
@@ -14,7 +14,9 @@ import { Hint } from "@/components/ui/hint";
 import { InputGroup, InputGroupAddon } from "@/components/ui/input-group";
 import { Command, CommandItem, CommandList } from "@/components/ui/command";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BotAvatar } from "@/components/bots/BotAvatar";
 import { markdownEditorExtensions, markdownNeedsSource } from "@/components/markdown-editor-extensions";
+import type { BotAppearance } from "@/core/bots";
 import { draftText, type ChatDraft, type MessagePart } from "@/core/chat";
 import { skillError, skillsSnapshotSchema, type Skill } from "@/core/skills";
 
@@ -123,14 +125,22 @@ const composerExtensions = [
 ];
 const composerMarkdown = new MarkdownManager({ extensions: composerExtensions });
 
-interface Query { from: number; to: number; text: string }
-function slashQuery(editor: Editor): Query | null {
+interface Query { kind: "skill" | "mention"; from: number; to: number; text: string }
+type MentionCandidate = { id: string; name: string; description: string; appearance: BotAppearance; token: string };
+function composerQuery(editor: Editor, hasMentions: boolean): Query | null {
   const { $from, empty, from } = editor.state.selection;
   if (!empty || !editor.isEditable) return null;
   const before = $from.parent.textBetween(0, $from.parentOffset, "\n", "\ufffc");
-  const match = /(?:^|\s)\/([^\s/\ufffc]*)$/.exec(before);
-  return match ? { from: from - match[1].length - 1, to: from, text: match[1] } : null;
+  const mention = hasMentions && /(?:^|[^\p{L}\p{N}\p{M}_@-])@([\p{L}\p{N}\p{M}_-]*)$/u.exec(before);
+  if (mention) {
+    const after = $from.parent.textBetween($from.parentOffset, $from.parent.content.size, "\n", "\ufffc");
+    const tail = /^[\p{L}\p{N}\p{M}_-]* ?/u.exec(after)?.[0] ?? "";
+    return { kind: "mention", from: from - mention[1].length - 1, to: from + tail.length, text: mention[1] };
+  }
+  const skill = /(?:^|\s)\/([^\s/\ufffc]*)$/.exec(before);
+  return skill ? { kind: "skill", from: from - skill[1].length - 1, to: from, text: skill[1] } : null;
 }
+const searchable = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
 const origins = { jarvis: "Jarvis", agents: ".agents", project: "Projeto", plugin: "Plugin" };
 const editorProps = {
   attributes: (state: Editor["state"]) => ({ role: "textbox", "aria-label": "Mensagem", "aria-multiline": "true", spellcheck: "true", autocorrect: "on", autocapitalize: "sentences", "data-empty": String(state.doc.childCount === 1 && state.doc.firstChild?.content.size === 0), "data-placeholder": "Mensagem… / para skills", class: "skill-editor markdown-editor-prose min-h-[84px] max-h-64 w-full overflow-y-auto px-5 pt-4 pb-2 text-[14.5px] leading-relaxed text-foreground outline-none" }),
@@ -185,15 +195,17 @@ interface Props {
   onDismissPrediction?: () => void;
   onFiles?: (files: File[]) => void;
   loadHistory?: (before?: number) => Promise<{ messages: string[]; before: number }>;
+  mentions?: MentionCandidate[];
   ref?: Ref<{ focus: () => void }>;
 }
 
-export function SkillInput({ draft, onChange, onSend, disabled, compacting, working, children, attachments, actions, loading, prediction, onAcceptPrediction, onDismissPrediction, onFiles, loadHistory, ref }: Props) {
+export function SkillInput({ draft, onChange, onSend, disabled, compacting, working, children, attachments, actions, loading, prediction, onAcceptPrediction, onDismissPrediction, onFiles, loadHistory, mentions = [], ref }: Props) {
   const [query, setQuery] = useState<Query | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<{ skills?: Skill[]; error?: string } | null>(null);
   const [selected, setSelected] = useState("");
-  const listId = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const activeRow = useRef<HTMLDivElement>(null);
   const current = useRef(draft);
   const history = useRef<{ messages: string[]; before?: number; index: number; empty: ChatDraft } | null>(null);
   const historyRequest = useRef(0);
@@ -205,9 +217,10 @@ export function SkillInput({ draft, onChange, onSend, disabled, compacting, work
   const emittedDrafts = useRef(new WeakSet<ChatDraft>());
   const [initialDocument] = useState(() => inputDocument(draft));
   const refreshQuery = (editor: Editor) => {
-    const next = slashQuery(editor);
+    const next = composerQuery(editor, mentions.length > 0);
     setQuery(next);
-    if (!next) { setCatalog(null); setDismissed(null); setSelected(""); }
+    if (next?.kind !== "skill") setCatalog(null);
+    if (!next) { setDismissed(null); setSelected(""); }
   };
   const editor = useEditor({
     extensions: composerExtensions,
@@ -280,31 +293,44 @@ export function SkillInput({ draft, onChange, onSend, disabled, compacting, work
       if (request === historyRequest.current) historyLoading.current = false;
     }
   }
-  const queryKey = query ? `${query.from}:${query.text}` : null;
-  const open = query !== null && dismissed !== queryKey && !disabled;
+  const queryKey = query ? `${query.kind}:${query.from}:${query.text}` : null;
+  const mentioning = query?.kind === "mention";
+  const open = query !== null && dismissed !== queryKey && !disabled && (!mentioning || mentions.length > 0);
+  const skillsOpen = open && !mentioning;
   useEffect(() => {
-    if (!open) return;
+    if (!skillsOpen) return;
     let active = true;
     void invoke("list_skills").then(value => { if (active) setCatalog({ skills: skillsSnapshotSchema.parse(value).skills.filter(skill => skill.enabled) }); })
       .catch(cause => { if (active) setCatalog({ error: skillError(cause) }); });
     return () => { active = false; };
-  }, [open]);
+  }, [skillsOpen]);
   const attached = draft.parts?.filter(part => part.type === "skill").map(part => part.id) ?? [];
-  const choices = (catalog?.skills ?? []).filter(skill => !attached.includes(skill.id) && `${skill.name} ${skill.description}`.toLocaleLowerCase().includes(query?.text.toLocaleLowerCase() ?? ""));
-  const activeSkill = choices.find(skill => skill.id === selected) ?? choices[0];
-  const choose = (skill: Skill) => {
-    if (!editor || !query || disabled || attached.length >= 8) return;
-    editor.chain().focus().insertContentAt({ from: query.from, to: query.to }, [{ type: "skill", attrs: { id: skill.id, name: skill.name } }, { type: "text", text: " " }]).run();
+  const search = query?.text ?? "";
+  const mentionSearch = searchable(search);
+  const choices: (Skill | MentionCandidate)[] = mentioning
+    ? mentions.filter(bot => searchable(bot.name).includes(mentionSearch) || bot.id.toLowerCase().startsWith(mentionSearch))
+    : (catalog?.skills ?? []).filter(skill => !attached.includes(skill.id) && `${skill.name} ${skill.description}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+  const activeChoice = choices.find(choice => choice.id === selected) ?? choices[0];
+  const listLabel = mentioning ? "Bots para mencionar" : "Skills disponíveis";
+  const choose = (choice: Skill | MentionCandidate) => {
+    if (!editor || !query || disabled) return;
+    const range = { from: query.from, to: query.to };
+    if ("token" in choice) {
+      editor.chain().focus().insertContentAt(range, { type: "text", text: `${choice.token} ` }).run();
+    } else {
+      if (attached.length >= 8) return;
+      editor.chain().focus().insertContentAt(range, [{ type: "skill", attrs: { id: choice.id, name: choice.name } }, { type: "text", text: " " }]).run();
+    }
     setQuery(null); setDismissed(null); setSelected("");
   };
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     editor.view.dom.setAttribute("aria-expanded", String(open));
-    if (open) editor.view.dom.setAttribute("aria-controls", listId);
+    if (open && list.current) editor.view.dom.setAttribute("aria-controls", list.current.id);
     else editor.view.dom.removeAttribute("aria-controls");
-    if (open && activeSkill) editor.view.dom.setAttribute("aria-activedescendant", `${listId}-${activeSkill.id}`);
+    if (open && activeRow.current) editor.view.dom.setAttribute("aria-activedescendant", activeRow.current.id);
     else editor.view.dom.removeAttribute("aria-activedescendant");
-  }, [editor, open, activeSkill, listId]);
+  }, [editor, open, activeChoice]);
   return <div onCompositionStartCapture={() => { cancelHistory(); onDismissPrediction?.(); }} onPasteCapture={event => {
     onDismissPrediction?.();
     const files = Array.from(event.clipboardData.files);
@@ -315,17 +341,17 @@ export function SkillInput({ draft, onChange, onSend, disabled, compacting, work
     if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.target === editor?.view.dom && !current.current.content && prediction) {
       event.preventDefault(); event.stopPropagation(); onAcceptPrediction?.(); return;
     }
-    if (open) {
+    if (open && event.target === editor?.view.dom) {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setDismissed(queryKey); setCatalog(null); return; }
-      if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+      if ((!mentioning || choices.length) && ["ArrowDown", "ArrowUp"].includes(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         event.preventDefault(); event.stopPropagation();
-        const index = choices.findIndex(skill => skill.id === activeSkill?.id);
+        const index = choices.findIndex(choice => choice.id === activeChoice?.id);
         const next = choices[(index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length];
         if (next) setSelected(next.id);
         return;
       }
-      if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
-        event.preventDefault(); event.stopPropagation(); if (activeSkill) choose(activeSkill); return;
+      if ((!mentioning || activeChoice) && (event.key === "Enter" || event.key === "Tab") && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault(); event.stopPropagation(); if (activeChoice) choose(activeChoice); return;
       }
     }
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && event.target === editor?.view.dom && editor.state.selection.empty && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && loadHistory && (history.current || (event.key === "ArrowUp" && current.current.content === ""))) {
@@ -335,10 +361,11 @@ export function SkillInput({ draft, onChange, onSend, disabled, compacting, work
     }
     if (event.key === "Enter" && !event.shiftKey && event.target === editor?.view.dom) { event.preventDefault(); event.stopPropagation(); onSend(); }
   }}>
-    {open && <Command label="Skills disponíveis" shouldFilter={false} value={activeSkill?.id ?? ""} onValueChange={setSelected} className="mx-3 mb-1 h-auto w-auto rounded-lg border border-border bg-card p-1 shadow-lg">
-      <CommandList id={listId} aria-label="Skills disponíveis" className="max-h-52">
-        {!catalog ? <div role="status" aria-label="Carregando skills" className="flex flex-col gap-3 p-3">{[0, 1, 2].map(i => <div key={i} className="flex gap-3"><Skeleton className="size-5" /><Skeleton className="h-4 w-1/3" /><Skeleton className="h-4 flex-1" /></div>)}</div> : catalog.error ? <p role="alert" className="p-3 text-xs text-destructive">{catalog.error}</p> : attached.length >= 8 ? <p className="p-3 text-xs text-muted-foreground">Limite de 8 skills por mensagem.</p> : choices.length === 0 ? <p className="p-3 text-xs text-muted-foreground">Nenhuma skill encontrada.</p> : choices.map(skill => <CommandItem id={`${listId}-${skill.id}`} key={skill.id} value={skill.id} onSelect={() => choose(skill)} onMouseDown={event => event.preventDefault()} className="cursor-pointer gap-2 py-2 text-xs [&>svg:last-child]:hidden">
-          <BookOpen className="text-onedark-purple" aria-hidden="true" /><span className="max-w-[40%] truncate font-medium">{skill.name}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">{skill.description}</span><span className="shrink-0 text-[10px] text-muted-foreground">{origins[skill.origin]}</span>
+    {open && <Command label={listLabel} shouldFilter={false} value={activeChoice?.id ?? ""} onValueChange={setSelected} className="mx-3 mb-1 h-auto w-auto rounded-lg border border-border bg-card p-1 shadow-lg">
+      <CommandList ref={list} label={listLabel} className="max-h-52">
+        {!mentioning && !catalog ? <div role="status" aria-label="Carregando skills" className="flex flex-col gap-3 p-3">{[0, 1, 2].map(i => <div key={i} className="flex gap-3"><Skeleton className="size-5" /><Skeleton className="h-4 w-1/3" /><Skeleton className="h-4 flex-1" /></div>)}</div> : !mentioning && catalog?.error ? <p role="alert" className="p-3 text-xs text-destructive">{catalog.error}</p> : !mentioning && attached.length >= 8 ? <p className="p-3 text-xs text-muted-foreground">Limite de 8 skills por mensagem.</p> : choices.length === 0 ? <p role="status" className="p-3 text-xs text-muted-foreground">{mentioning ? "Nenhum bot encontrado." : "Nenhuma skill encontrada."}</p> : choices.map(choice => <CommandItem ref={choice.id === activeChoice?.id ? activeRow : undefined} key={choice.id} value={choice.id} onSelect={() => choose(choice)} onMouseDown={event => event.preventDefault()} className="cursor-pointer gap-2 py-2 text-xs [&>svg:last-child]:hidden">
+          {"token" in choice ? <span aria-hidden="true" className="shrink-0"><BotAvatar appearance={choice.appearance} size="small" /></span> : <BookOpen className="text-onedark-purple" aria-hidden="true" />}
+          <span className="truncate font-medium">{choice.name}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">{choice.description}</span>{"origin" in choice && <span className="shrink-0 text-[10px] text-muted-foreground">{origins[choice.origin]}</span>}
         </CommandItem>)}
       </CommandList>
     </Command>}

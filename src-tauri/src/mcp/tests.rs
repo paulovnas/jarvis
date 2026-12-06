@@ -50,6 +50,19 @@ impl Secrets for MemorySecrets {
         Ok(())
     }
 }
+
+impl McpState {
+    pub(crate) fn with_test_registration(state: &AppState, home: &Path, raw: &str) -> Self {
+        let mcp = Self(Arc::new(Manager {
+            guard: Mutex::new(()),
+            secrets: Arc::new(MemorySecrets::default()),
+            apps_context: Mutex::new(None),
+        }));
+        mcp.save(state, home, None, raw).unwrap();
+        mcp
+    }
+}
+
 struct Fixture {
     home: PathBuf,
     state: AppState,
@@ -3375,6 +3388,66 @@ async fn failed_server_is_isolated_and_cancellation_stops_stdio_process() {
 }
 
 #[tokio::test]
+async fn global_mcp_catalog_excludes_project_overrides_even_with_the_same_working_directory() {
+    let fixture = Fixture::new();
+    let global = fixture.local("global-docs");
+    let plugin_id = "project-docs@local";
+    let prepared = crate::plugins::preview(
+        &fixture.home,
+        0,
+        crate::plugins::Operation::Create {
+            draft: serde_json::from_value(json!({
+                "name":"project-docs","description":"Project-only MCP fixture",
+                "mcpServers":{"docs":{"command":"node","args":[fixture_script()]}}
+            }))
+            .unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut catalog = crate::plugins::apply(&fixture.home, &prepared).unwrap();
+    for (enabled, project_path) in [
+        (false, None),
+        (true, Some(fixture.home.to_string_lossy().into_owned())),
+    ] {
+        let prepared = crate::plugins::preview(
+            &fixture.home,
+            catalog.revision,
+            crate::plugins::Operation::SetEnabled {
+                plugin_id: plugin_id.into(),
+                enabled,
+                project_path,
+            },
+        )
+        .await
+        .unwrap();
+        catalog = crate::plugins::apply(&fixture.home, &prepared).unwrap();
+    }
+    let (_sender, signal) = watch::channel(false);
+    for project in [None, Some(fixture.home.as_path())] {
+        let mut clients = runtime::TurnClients::discover_in_scope(
+            &fixture.mcp,
+            &fixture.state,
+            &fixture.home,
+            &fixture.home,
+            project,
+            &McpIntent::default(),
+            signal.clone(),
+        )
+        .await
+        .unwrap();
+        let definitions = clients
+            .definitions(&fixture.mcp, &fixture.state, &fixture.home, false)
+            .await;
+        let activate = definitions.iter().find(|tool| tool["name"] == "mcp_activate").unwrap();
+        let names = activate["parameters"]["properties"]["server"]["enum"].as_array().unwrap();
+        assert!(names.contains(&json!(global.name)));
+        assert_eq!(names.contains(&json!(format!("{plugin_id}: docs"))), project.is_some());
+    }
+    assert!(!fixture.home.join("starts").exists());
+}
+
+#[tokio::test]
 async fn streamable_http_supports_headers_and_real_protocol_dispatch() {
     let f = Fixture::new();
     let mut process = tokio::process::Command::new("node")
@@ -3605,11 +3678,11 @@ async fn plugin_mcp_overlay_preserves_manual_configs_and_frozen_versions() {
     assert!(config.named("plugin").contains("first.js"));
     assert!(fixture
         .mcp
-        .current_for_project(&fixture.state, &fixture.home, &fixture.home, old));
+        .current_for_project(&fixture.state, &fixture.home, Some(&fixture.home), old));
     assert!(fixture.mcp.frozen_config_current(
         &fixture.state,
         &fixture.home,
-        &fixture.home,
+        Some(&fixture.home),
         old,
         config
     ));
@@ -3621,7 +3694,7 @@ async fn plugin_mcp_overlay_preserves_manual_configs_and_frozen_versions() {
     assert!(!fixture.mcp.frozen_config_current(
         &fixture.state,
         &fixture.home,
-        &fixture.home,
+        Some(&fixture.home),
         old,
         config
     ));
@@ -3639,6 +3712,6 @@ async fn plugin_mcp_overlay_preserves_manual_configs_and_frozen_versions() {
     crate::plugins::apply(&fixture.home, &prepared).unwrap();
     assert!(!fixture
         .mcp
-        .current_for_project(&fixture.state, &fixture.home, &fixture.home, old));
+        .current_for_project(&fixture.state, &fixture.home, Some(&fixture.home), old));
     assert!(fixture.mcp.current(&fixture.state, &fixture.home, &manual));
 }

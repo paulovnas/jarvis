@@ -5,15 +5,13 @@ use serde_json::json;
 #[derive(Debug, Clone, Copy)]
 enum FixtureProvider {
     Codex,
-    Antigravity,
     CustomResponses,
     CustomCompletions,
     CustomMessages,
 }
 
-const PROVIDERS: [FixtureProvider; 5] = [
+const PROVIDERS: [FixtureProvider; 4] = [
     FixtureProvider::Codex,
-    FixtureProvider::Antigravity,
     FixtureProvider::CustomResponses,
     FixtureProvider::CustomCompletions,
     FixtureProvider::CustomMessages,
@@ -326,17 +324,6 @@ fn response(provider: FixtureProvider) -> Result<Response, AgentError> {
                 custom::fixture_response(Protocol::OpenaiResponses, &[fixture])
             }
         }
-        FixtureProvider::Antigravity => antigravity::fixture_response(
-            &[json!({"response":{
-                "candidates":[{"content":{"parts":[
-                    {"text":"Done"},
-                    {"functionCall":{"id":"call-1","name":"read","args":{"path":"a"}}},
-                    {"functionCall":{"id":"call-2","name":"search","args":{"query":"b"}}}
-                ]},"finishReason":"STOP"}],
-                "usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":5}
-            }})],
-            "gemini-fixture",
-        ),
         FixtureProvider::CustomCompletions => custom::fixture_response(
             Protocol::OpenaiCompletions,
             &[
@@ -400,10 +387,6 @@ fn legacy_cli_orphan_results_cannot_break_primary_or_secondary_provider_requests
     let credential = CodexCredential::new("fixture", "", 0, "fixture", None, None);
     for provider in PROVIDERS {
         let body = match provider {
-            FixtureProvider::Antigravity => {
-                antigravity::fixture_request(&credential, &options("gemini-fixture"), &input, &[])
-                    .unwrap()
-            }
             FixtureProvider::Codex => {
                 let options = options("gpt-fixture");
                 request_body(
@@ -456,17 +439,8 @@ fn legacy_cli_orphan_results_cannot_break_primary_or_secondary_provider_requests
 
 #[test]
 fn malformed_or_incomplete_streams_converge_to_structured_protocol_errors() {
-    use crate::diagnostics::ProviderProtocolReason;
-
     let failures = [
         (completed(&json!({"status":"incomplete","output":[]})), None),
-        (
-            antigravity::fixture_response(
-                &[json!({"response":{"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}})],
-                "gemini-fixture",
-            ),
-            Some(ProviderProtocolReason::MissingCompletion),
-        ),
         (
             custom::fixture_response(
                 Protocol::OpenaiResponses,
@@ -550,19 +524,6 @@ fn compacted_and_interrupted_context_reaches_every_protocol_without_private_mark
         vec![tool.clone()],
         "fixture-session",
     )];
-
-    let mut antigravity_credential = CodexCredential::new("", "", 0, "", None, None);
-    antigravity_credential.project_id = Some("project".into());
-    let antigravity_options = options("gemini-fixture");
-    bodies.push(
-        antigravity::fixture_request(
-            &antigravity_credential,
-            &antigravity_options,
-            &input,
-            std::slice::from_ref(&tool),
-        )
-        .unwrap(),
-    );
 
     for protocol in [
         Protocol::OpenaiResponses,

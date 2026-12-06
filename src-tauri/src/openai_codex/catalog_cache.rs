@@ -87,7 +87,9 @@ pub(super) fn list(
                 account.account_type = saved.account.account_type;
                 if account.enabled {
                     account.models = saved.account.models;
+                    account.vision_models = saved.account.vision_models;
                     account.models_available = saved.account.models_available;
+                    account.models_reference = saved.account.models_reference;
                 }
             }
             attach_model_exclusions(state, home, account)
@@ -98,6 +100,30 @@ pub(super) fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xai_vision_models_remain_available_from_the_saved_catalog() {
+        let home = tempfile::tempdir().unwrap();
+        let state = persistence::AppState::default();
+        let alias = "xai-oauth-personal";
+        let record = state
+            .with_connection(home.path(), |db| {
+                persistence::insert_provider_account(db, alias, "xai-oauth:subject", None)
+            })
+            .unwrap();
+        let models = serde_json::from_value(serde_json::json!([
+            {"id":"grok-4.7", "name":"Grok 4.7", "reasoningLevels":[]},
+            {"id":"grok-composer-2.5-fast", "name":"Grok Composer", "reasoningLevels":[]}
+        ]))
+        .unwrap();
+        let account = ProviderAccount::from_record(record.clone(), None, models, true);
+        remember(home.path(), &[record], &[account]);
+
+        let manager = OAuthManager::production(std::sync::Arc::new(InMemorySecretStore::default()));
+        let accounts = manager.list_accounts(&state, home.path(), None).unwrap();
+        assert_eq!(accounts[0].vision_models, ["grok-4.7"]);
+        assert!(accounts[0].models_stale);
+    }
 
     #[test]
     fn current_display_name_overrides_cached_metadata_without_refreshing_credentials() {

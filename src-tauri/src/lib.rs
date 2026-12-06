@@ -131,7 +131,8 @@ fn application_command_allowed(label: &str, command: &str) -> bool {
             && (companion::dock::scoped_command(command)
                 || matches!(
                     command,
-                    "get_companion_dock"
+                    "get_accent_color"
+                        | "get_companion_dock"
                         | "save_companion_dock"
                         | "open_companion_dock_chat"
                         | "get_companion_roster"
@@ -156,6 +157,7 @@ mod companion_policy_tests {
         ));
         assert!(application_command_allowed("main", "save_bot_model"));
         for command in [
+            "get_accent_color",
             "get_companion_dock",
             "save_companion_dock",
             "open_companion_dock_chat",
@@ -173,6 +175,7 @@ mod companion_policy_tests {
             assert!(!application_command_allowed("browser-1", command));
         }
         for command in [
+            "save_accent_color",
             "save_system_preferences",
             "browser_command",
             "get_chat",
@@ -195,6 +198,8 @@ mod companion_policy_tests {
             "settings",
             "save_system_preferences"
         ));
+        assert!(application_command_allowed("settings", "save_accent_color"));
+        assert!(!application_command_allowed("about", "save_accent_color"));
         assert!(application_command_allowed(
             "settings",
             "mutate_workflow_catalog"
@@ -319,6 +324,12 @@ pub fn run() {
             skills::setup(&home).map_err(|error| std::io::Error::other(error.message))?;
             core::health::start_monitor(app.handle());
             system::setup(app.handle())?;
+            let cleanup_state = app.state::<persistence::AppState>().inner().clone();
+            let cleanup_oauth = app.state::<openai_codex::OpenAiCodexState>().inner().clone();
+            let cleanup_home = home.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = cleanup_oauth.remove_retired_credentials(&cleanup_state, &cleanup_home);
+            });
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             windows_tray::install(app.handle())?;
             if app
@@ -347,8 +358,10 @@ pub fn run() {
                 bots::delete_bot,
                 bots::delete_bot_section,
                 bots::open_bot_conversation,
+                bots::open_project_bot_chat,
                 bots::navigation::move_bot_sidebar_entry,
                 bots::navigation::move_bot_sidebar_section,
+                bots::navigation::collapse_bot_section,
                 artifacts::list_project_artifacts,
                 artifacts::read_project_artifact,
                 artifacts::import_project_artifact,
@@ -433,6 +446,8 @@ pub fn run() {
                 muse::disconnect_muse_account,
                 system::set_muse_preferences,
                 system::get_system_preferences,
+                system::get_accent_color,
+                system::save_accent_color,
                 system::save_system_preferences,
                 agent::prompt_refinement::refine_chat_prompt,
                 agent::prompt_refinement::cancel_chat_prompt_refinement,
@@ -530,8 +545,6 @@ pub fn run() {
                 library::global::create_global_conversation,
                 library::global::move_global_conversation,
                 library::global::change_global_directory,
-                library::workspaces::move_project_workspace,
-                library::workspaces::get_workspace_storage,
                 agent::workflow::catalog::permissions::get_agent_tool_permissions,
                 library::open_project_directory,
                 library::repositories::get_project_repositories,
@@ -543,7 +556,6 @@ pub fn run() {
                 library::files::get_project_video,
                 library::files::save_project_video,
                 library::files::open_project_video,
-                library::create_workspace,
                 library::add_project,
                 library::create_conversation,
                 library::update_project,
@@ -622,6 +634,7 @@ pub fn run() {
                 openai_codex::usage::set_provider_usage_visibility,
                 openai_codex::usage::set_provider_usage_alert,
                 openai_codex::begin_openai_codex_connection,
+                openai_codex::begin_xai_oauth_connection,
                 openai_codex::reauthorize_provider_account,
                 openai_codex::wait_openai_codex_connection,
                 openai_codex::cancel_openai_codex_connection,

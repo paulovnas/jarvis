@@ -90,25 +90,25 @@ describe("model catalog refresh", () => {
     const refreshed = { ...account, showFiveHourUsage: true, showWeeklyUsage: false };
     expect(mergeModelCatalogRefresh([configured], [refreshed]).accounts[0]).toMatchObject({ showFiveHourUsage: false, showWeeklyUsage: true });
   });
-  it.each(["opencode-go"])("refreshes %s catalogs and retains their per-model visibility settings", providerKind => {
+  it.each(["opencode-go", "xai-oauth"])("refreshes %s catalogs and retains their per-model visibility settings", providerKind => {
     const go = { ...account, alias: `${providerKind}-pessoal`, providerKind, disabledModels: ["compact"] };
     const model = { id: "glm", name: "GLM", reasoningLevels: [], defaultReasoningLevel: null };
     const result = mergeModelCatalogRefresh([go], [{ ...go, models: [model] }]);
     expect(result.refreshed).toEqual([go.alias]);
     expect(result.accounts[0]).toMatchObject({ models: [model], disabledModels: ["compact"] });
   });
-  it("updates Codex and Antigravity independently while preserving failed and custom catalogs", () => {
-    const antigravity = { ...account, alias: "antigravity-pessoal", providerKind: "antigravity" };
+  it("updates Codex and OpenCode Go independently while preserving failed and custom catalogs", () => {
+    const opencode = { ...account, alias: "opencode-go-pessoal", providerKind: "opencode-go" };
     const custom = { ...account, alias: "custom-local", providerKind: "custom" };
     const newCodexModel = { id: "gpt-6-sol", name: "GPT 6 Sol", reasoningLevels: ["high"], defaultReasoningLevel: "high" };
     const result = mergeModelCatalogRefresh(
-      [account, antigravity, custom],
-      [{ ...account, models: [newCodexModel] }, { ...antigravity, modelsAvailable: false, models: [] }, { ...custom, models: [newCodexModel] }],
+      [account, opencode, custom],
+      [{ ...account, models: [newCodexModel] }, { ...opencode, modelsAvailable: false, models: [] }, { ...custom, models: [newCodexModel] }],
     );
     expect(result.refreshed).toEqual([account.alias]);
-    expect(result.failed).toEqual([antigravity.alias]);
+    expect(result.failed).toEqual([opencode.alias]);
     expect(result.accounts[0].models).toEqual([newCodexModel]);
-    expect(result.accounts[1]).toEqual(antigravity);
+    expect(result.accounts[1]).toEqual(opencode);
     expect(result.accounts[2]).toEqual(custom);
   });
 

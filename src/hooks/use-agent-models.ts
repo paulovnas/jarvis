@@ -12,7 +12,7 @@ const choiceSchema = modelChoiceSchema;
 const configSchema = z.record(z.string(), choiceSchema);
 export type ModelChoice = z.infer<typeof choiceSchema>;
 export type AgentModelConfig = z.infer<typeof configSchema>;
-export function useAgentModels() {
+export function useAgentModels(enabled = true) {
   const [data, setData] = useState<AgentModelConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -24,10 +24,11 @@ export function useAgentModels() {
     catch (cause) { if (request === version.current) setError(libraryError(cause, "Não foi possível carregar os modelos dos agentes.")); }
   }, []);
   useEffect(() => {
+    if (!enabled) return;
     let active = true; let dispose: (() => void) | undefined;
     void listen("agent-models:changed", () => { if (active) void refresh(); }).then(stop => { if (!active) { stop(); return; } dispose = stop; void refresh(); }).catch(() => { if (active) void refresh(); });
     return () => { active = false; version.current += 1; dispose?.(); };
-  }, [refresh]);
+  }, [enabled, refresh]);
   const save = async (flow: Workflow, role: WorkflowAgent["role"], choice: ModelChoice) => {
     if (choice.fallback && sameExecutionTarget(choice, choice.fallback)) { toast.error("Escolha um modelo secundário diferente do principal."); return false; }
     if (flight.current) return false;

@@ -315,15 +315,8 @@ impl Transport {
                     // No inference was accepted. Try the authoritative full input
                     // over HTTP once; attempt disables this socket for later steps.
                     if let Some((_, provider)) = &self.telemetry {
-                        let label = match provider {
-                            telemetry::ProviderKind::OpenAiCodex => "openai_codex",
-                            telemetry::ProviderKind::Custom => "custom",
-                            telemetry::ProviderKind::Antigravity => "antigravity",
-                            telemetry::ProviderKind::ClaudeCode => "claude_code",
-                            telemetry::ProviderKind::Unavailable => "unavailable",
-                        };
                         crate::diagnostics::record_provider_failure(
-                            label,
+                            telemetry::provider_label(*provider),
                             request["prompt_cache_key"]
                                 .as_str()
                                 .unwrap_or("incremental"),

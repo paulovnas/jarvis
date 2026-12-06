@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::agent::workflow::settings::{self, ModelChoice};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -165,7 +166,7 @@ fn known_v35_is_opened_without_downgrading_or_losing_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        35
+        CURRENT_SCHEMA_VERSION
     );
     assert_eq!(
         db.query_row(
@@ -180,11 +181,47 @@ fn known_v35_is_opened_without_downgrading_or_losing_rows() {
     db.execute_batch("ALTER TABLE image_generation_config DROP COLUMN model;")
         .unwrap();
     assert!(initialize_database(&mut db).is_err());
-    db.execute_batch(
-        "ALTER TABLE image_generation_config ADD COLUMN model TEXT; PRAGMA user_version=36;",
-    )
-    .unwrap();
+    db.execute_batch("ALTER TABLE image_generation_config ADD COLUMN model TEXT;").unwrap();
+    db.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1).unwrap();
     assert!(initialize_database(&mut db).is_err());
+}
+
+#[test]
+fn xai_migration_preserves_existing_provider_preferences_and_tool_bindings() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    for migration in MIGRATIONS {
+        db.execute_batch(migration.sql).unwrap();
+    }
+    db.execute_batch("ALTER TABLE image_generation_config ADD COLUMN model TEXT").unwrap();
+    db.execute_batch(include_str!("../../drizzle/0035_retire_antigravity.sql")).unwrap();
+    db.pragma_update(None, "user_version", SINGLE_WORKSPACE_SCHEMA_VERSION).unwrap();
+    db.execute_batch(r#"
+        INSERT INTO provider_accounts(alias,provider_kind,account_id,display_name) VALUES ('openai-codex-kept','openai-codex','kept','Existing');
+        INSERT INTO provider_model_exclusions VALUES ('openai-codex-kept','hidden');
+        INSERT INTO provider_transport_preferences VALUES ('openai-codex-kept',1);
+        INSERT INTO provider_usage_alert_deliveries VALUES ('openai-codex-kept','weekly',100,20);
+        INSERT INTO web_search_config(id,account_alias,model,inherit_chat) VALUES (1,'openai-codex-kept','search',0);
+        INSERT INTO vision_config(id,account_alias,model,inherit_chat) VALUES (1,'openai-codex-kept','vision',0);
+        INSERT INTO image_generation_config(id,account_alias,model) VALUES (1,'openai-codex-kept','gpt-image-2');
+    "#).unwrap();
+    let existing = list_provider_accounts(&db).unwrap();
+    initialize_database(&mut db).unwrap();
+    assert_eq!(list_provider_accounts(&db).unwrap(), existing);
+    for (table, value) in [("web_search_config", "search"), ("vision_config", "vision"), ("image_generation_config", "gpt-image-2")] {
+        let binding = db.query_row(&format!("SELECT account_alias, model FROM {table}"), [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        }).unwrap();
+        assert_eq!(binding, ("openai-codex-kept".into(), value.into()));
+    }
+    for table in ["provider_model_exclusions", "provider_transport_preferences", "provider_usage_alert_deliveries"] {
+        assert_eq!(db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    }
+    let xai = insert_provider_account(&db, "xai-oauth-personal", "xai-oauth:subject", Some("Grok")).unwrap();
+    assert_eq!(xai.provider_kind, "xai-oauth");
+    initialize_database(&mut db).unwrap();
+    assert!(list_provider_accounts(&db).unwrap().iter().any(|record| record.alias == xai.alias));
+    assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
 }
 
 #[test]
@@ -198,6 +235,123 @@ fn v35_without_expected_provider_constraint_is_rejected() {
     )
     .unwrap();
     assert!(initialize_database(&mut db).is_err());
+}
+
+#[test]
+fn provider_retirement_combines_libraries_and_preserves_bot_chats_and_active_accounts() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    for migration in MIGRATIONS {
+        db.execute_batch(migration.sql).unwrap();
+    }
+    db.execute_batch(include_str!("bots/schema.sql")).unwrap();
+    db.execute_batch(r#"
+        PRAGMA user_version=33;
+        INSERT INTO workspaces(id,name,created_at) VALUES
+            ('first','Primeiro',1),('selected','Segundo',2),('00000000000000000000000000000001','Interno',0);
+        INSERT INTO projects(id,workspace_id,name,path) VALUES
+            ('original','first','Original','/tmp/original'),('kept','selected','Mantido','/tmp/kept'),
+            ('00000000000000000000000000000002','00000000000000000000000000000001','Jarvito','/tmp/jarvito');
+        INSERT INTO conversations(id,project_id,title) VALUES ('existing_chat','original','Histórico');
+        INSERT INTO navigation_selection(id,workspace_id,project_id) VALUES (1,'selected','kept');
+        INSERT INTO provider_accounts(alias,provider_kind,account_id) VALUES
+            ('antigravity-retired','antigravity','retired'),('openai-codex-kept','openai-codex','kept');
+        INSERT INTO image_generation_config(id,account_alias) VALUES (1,'antigravity-retired');
+        INSERT INTO provider_model_exclusions VALUES ('openai-codex-kept','old-chat-model');
+        INSERT INTO web_search_config(id,account_alias,model,inherit_chat) VALUES (1,'antigravity-retired','gemini',0);
+        INSERT INTO bots(id,name,description,instructions,model,shape,color,eyes)
+            VALUES ('jarvito','Jarvito','','Assist', '{"account":"antigravity-retired","model":"gemini","reasoning":null,
+                     "fallback":{"account":"openai-codex-kept","model":"current","reasoning":null}}','round','blue','round');
+        BEGIN;
+        INSERT INTO bot_groups(project_id,admin_bot_id,conversation_id) VALUES ('original','jarvito','existing_chat');
+        INSERT INTO bot_group_members VALUES ('original','jarvito',0);
+        COMMIT;
+        INSERT INTO bot_migration VALUES (1,'completed');
+    "#).unwrap();
+
+    initialize_database(&mut db).unwrap();
+    initialize_database(&mut db).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT workspace_id FROM projects WHERE id='original'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "selected"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT conversation_id FROM bot_groups WHERE project_id='original'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "existing_chat"
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM workspaces", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        list_provider_accounts(&db)
+            .unwrap()
+            .into_iter()
+            .map(|account| account.alias)
+            .collect::<Vec<_>>(),
+        ["openai-codex-kept"]
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT model FROM image_generation_config WHERE account_alias='openai-codex-kept'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "gpt-image-2"
+    );
+    assert_eq!(
+        db.query_row("SELECT account_alias FROM web_search_config", [], |row| row
+            .get::<_, Option<String>>(0))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT alias FROM retired_antigravity_credentials",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "antigravity-retired"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT json_extract(model,'$.model') FROM bots WHERE id='jarvito'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "current"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT model_id FROM provider_model_exclusions",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "old-chat-model"
+    );
 }
 
 #[test]
@@ -345,11 +499,7 @@ fn go_migration_keeps_provider_preferences_catalogs_and_tool_selections() {
             "{table}"
         );
     }
-    for table in [
-        "web_search_config",
-        "vision_config",
-        "image_generation_config",
-    ] {
+    for table in ["web_search_config", "vision_config"] {
         assert_eq!(
             db.query_row(&format!("SELECT account_alias FROM {table}"), [], |r| {
                 r.get::<_, String>(0)
@@ -359,6 +509,15 @@ fn go_migration_keeps_provider_preferences_catalogs_and_tool_selections() {
             "{table}"
         );
     }
+    assert_eq!(
+        db.query_row(
+            "SELECT account_alias FROM image_generation_config WHERE id=1",
+            [],
+            |row| row.get::<_, Option<String>>(0)
+        )
+        .unwrap(),
+        None
+    );
     assert_eq!(
         db.query_row(
             "SELECT usage_alert_threshold FROM provider_accounts",
@@ -382,7 +541,7 @@ fn go_migration_keeps_provider_preferences_catalogs_and_tool_selections() {
 
 #[test]
 fn charm_hyper_migration_preserves_accounts_preferences_catalogs_and_tool_selections() {
-    let mut db = Connection::open_in_memory().unwrap();
+    let db = Connection::open_in_memory().unwrap();
     db.pragma_update(None, "foreign_keys", true).unwrap();
     for migration in MIGRATIONS.iter().take(32) {
         db.execute_batch(migration.sql).unwrap();
@@ -448,16 +607,9 @@ fn charm_hyper_migration_preserves_accounts_preferences_catalogs_and_tool_select
             .collect::<Vec<_>>()
     };
     let related = related_rows(&db);
-    for _ in 0..2 {
-        initialize_database(&mut db).unwrap();
-        assert_eq!(list_provider_accounts(&db).unwrap(), accounts);
-        assert_eq!(related_rows(&db), related);
-        assert_eq!(
-            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            33
-        );
-    }
+    db.execute_batch(MIGRATIONS.last().unwrap().sql).unwrap();
+    assert_eq!(list_provider_accounts(&db).unwrap(), accounts);
+    assert_eq!(related_rows(&db), related);
     db.execute_batch(
         r#"INSERT INTO provider_accounts(alias,provider_kind,account_id,display_name)
              VALUES ('hyper-new','charm-hyper','hyper-id','Hyper');
@@ -584,6 +736,18 @@ fn open_database(path: &Path) -> Result<Connection, PersistenceError> {
     Ok(connection)
 }
 
+const SINGLE_WORKSPACE_SCHEMA_VERSION: i64 = 36;
+const XAI_OAUTH_SCHEMA_VERSION: i64 = 37;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 38;
+
+fn image_model_column(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row(
+        r#"SELECT EXISTS(SELECT 1 FROM pragma_table_info('image_generation_config') WHERE name='model' AND upper(type)='TEXT' AND "notnull"=0 AND pk=0 AND dflt_value IS NULL)"#,
+        [],
+        |row| row.get(0),
+    )
+}
+
 fn known_v35_schema(connection: &Connection) -> Result<bool, PersistenceError> {
     let provider_sql: Option<String> = connection
         .query_row(
@@ -601,12 +765,38 @@ fn known_v35_schema(connection: &Connection) -> Result<bool, PersistenceError> {
             .collect();
         compact.contains(expected_check)
     });
-    let model_matches: bool = connection.query_row(
-        r#"SELECT EXISTS(SELECT 1 FROM pragma_table_info('image_generation_config') WHERE name='model' AND upper(type)='TEXT' AND "notnull"=0 AND pk=0 AND dflt_value IS NULL)"#,
-        [],
-        |row| row.get(0),
+    Ok(provider_matches && image_model_column(connection)?)
+}
+
+fn known_single_workspace_schema(connection: &Connection) -> rusqlite::Result<bool> {
+    let cleanup_table: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='retired_antigravity_credentials')",
+        [], |row| row.get(0),
     )?;
-    Ok(provider_matches && model_matches)
+    let initial_model_column = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('app_config') WHERE name='initial_bot_model')",
+        [], |row| row.get::<_, bool>(0),
+    )?;
+    Ok(cleanup_table && initial_model_column && image_model_column(connection)?)
+}
+
+fn known_xai_oauth_schema(connection: &Connection) -> rusqlite::Result<bool> {
+    let provider_check: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='provider_accounts' AND instr(sql, '''xai-oauth''') > 0)",
+        [], |row| row.get(0),
+    )?;
+    Ok(provider_check && known_single_workspace_schema(connection)?)
+}
+
+pub(crate) fn remove_retired_bot_models(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "UPDATE bots SET model = CASE
+            WHEN json_extract(model, '$.fallback.account') NOT LIKE 'antigravity-%'
+            THEN json_extract(model, '$.fallback') ELSE NULL END
+         WHERE json_valid(model) AND json_extract(model, '$.account') LIKE 'antigravity-%';
+         UPDATE bots SET model = json_remove(model, '$.fallback')
+         WHERE json_valid(model) AND json_extract(model, '$.fallback.account') LIKE 'antigravity-%';",
+    )
 }
 
 pub(crate) fn initialize_database(connection: &mut Connection) -> Result<(), PersistenceError> {
@@ -621,11 +811,16 @@ pub(crate) fn initialize_database(connection: &mut Connection) -> Result<(), Per
     connection.pragma_update(None, "foreign_keys", true)?;
     let mut current_version =
         connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let latest_version = MIGRATIONS.last().map_or(0, |migration| migration.version);
-    if current_version > latest_version && !(current_version == 35 && known_v35_schema(connection)?)
+    let last_legacy_migration = MIGRATIONS.last().map_or(0, |migration| migration.version);
+    if current_version > last_legacy_migration
+        && !(current_version == 35 && known_v35_schema(connection)?)
+        && !(current_version == SINGLE_WORKSPACE_SCHEMA_VERSION
+            && known_single_workspace_schema(connection)?)
+        && !(matches!(current_version, XAI_OAUTH_SCHEMA_VERSION | CURRENT_SCHEMA_VERSION)
+            && known_xai_oauth_schema(connection)?)
     {
         return Err(PersistenceError::new(format!(
-            "Database schema version {current_version} is newer than the supported version {latest_version}"
+            "Database schema version {current_version} is unsupported by this Jarvis version"
         )));
     }
 
@@ -649,14 +844,28 @@ pub(crate) fn initialize_database(connection: &mut Connection) -> Result<(), Per
     }
 
     let transaction = connection.transaction()?;
-    if current_version == latest_version {
-        ensure_app_config_row(&transaction)?;
+    ensure_app_config_row(&transaction)?;
+    if current_version < SINGLE_WORKSPACE_SCHEMA_VERSION {
+        if !image_model_column(&transaction)? {
+            transaction
+                .execute_batch("ALTER TABLE image_generation_config ADD COLUMN model TEXT")?;
+        }
+        transaction.execute_batch(include_str!("../../drizzle/0035_retire_antigravity.sql"))?;
+        if crate::bots::migration_completed(&transaction)? {
+            remove_retired_bot_models(&transaction)?;
+        }
     }
-    // Also available on the compatible v35 branch, without renumbering its migrations.
+    if current_version < XAI_OAUTH_SCHEMA_VERSION {
+        transaction.execute_batch(include_str!("../../drizzle/0036_xai_oauth.sql"))?;
+    }
+    if current_version < CURRENT_SCHEMA_VERSION {
+        crate::bots::update_primary_identity(&transaction)?;
+        transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+    }
     transaction.execute_batch(include_str!("artifacts/schema.sql"))?;
     transaction.execute_batch(include_str!("agent/reactions.sql"))?;
     if crate::bots::migration_completed(&transaction)? {
-        crate::bots::navigation::ensure_schema(&transaction)?;
+        crate::bots::ensure_schema(&transaction)?;
     }
     transaction.commit()?;
 
@@ -768,7 +977,7 @@ pub(crate) fn list_provider_accounts(
                 CASE WHEN json_valid(c.config) THEN CAST(json_extract(c.config, '$.baseUrl') AS TEXT) END
          FROM provider_accounts AS p
          LEFT JOIN custom_provider_configs AS c ON c.alias = p.alias
-         WHERE p.provider_kind IN ('openai-codex', 'antigravity', 'custom', 'opencode-go', 'openrouter')
+         WHERE p.provider_kind IN ('openai-codex', 'custom', 'opencode-go', 'openrouter', 'xai-oauth')
          ORDER BY p.created_at, p.alias",
     )?;
     let rows = statement.query_map([], |row| {
@@ -856,19 +1065,15 @@ pub(crate) fn insert_provider_account(
     account_id: &str,
     display_name: Option<&str>,
 ) -> Result<ProviderAccountRecord, PersistenceError> {
+    let provider_kind = if alias.starts_with(crate::openai_codex::XAI_OAUTH_ALIAS_PREFIX) {
+        "xai-oauth"
+    } else {
+        "openai-codex"
+    };
     connection.execute(
         "INSERT INTO provider_accounts (alias, provider_kind, account_id, display_name)
-         VALUES (?1, ?3, ?2, ?4)",
-        params![
-            alias,
-            account_id,
-            if alias.starts_with("antigravity-") {
-                "antigravity"
-            } else {
-                "openai-codex"
-            },
-            display_name
-        ],
+         VALUES (?1, ?2, ?3, ?4)",
+        params![alias, provider_kind, account_id, display_name],
     )?;
     connection
         .query_row(
@@ -919,58 +1124,32 @@ pub(crate) fn require_enabled_account(
 
 fn complete_app_config(
     connection: &mut Connection,
-    workspace_name: &str,
-    external_executor_ready: bool,
+    choice: &ModelChoice,
 ) -> Result<AppConfig, PersistenceError> {
     let transaction = connection.transaction()?;
     let existing = read_app_config(&transaction)?;
     if existing.onboarding_completed {
         return Ok(existing);
     }
-    let name = workspace_name.trim();
-    let name = if name.is_empty() { "Pessoal" } else { name };
-    if name.chars().count() > 120 || name.chars().any(char::is_control) {
-        return Err(PersistenceError::new(
-            "Informe um nome de até 120 caracteres, sem quebras de linha.",
-        ));
-    }
-    if !external_executor_ready
-        && !transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM provider_accounts WHERE enabled = 1)",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?
-    {
-        return Err(PersistenceError::new(
-            "Conecte um provedor antes de começar.",
-        ));
-    }
-    let workspace: Option<String> = transaction
-        .query_row("SELECT id FROM workspaces WHERE name = ?1", [name], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    let workspace = match workspace {
-        Some(id) => id,
-        None => {
-            let id = crate::library::new_id()
-                .map_err(|_| PersistenceError::new("Não foi possível criar o espaço."))?;
-            transaction.execute(
-                "INSERT INTO workspaces(id, name) VALUES (?1, ?2)",
-                params![id, name],
-            )?;
-            id
-        }
-    };
-    transaction.execute("INSERT INTO navigation_selection(id, workspace_id, project_id, conversation_id) VALUES (1, ?1, NULL, NULL) ON CONFLICT(id) DO UPDATE SET workspace_id = excluded.workspace_id, project_id = NULL, conversation_id = NULL", [&workspace])?;
-    let updated = transaction.execute(
-        "UPDATE app_config SET onboarding_completed = 1 WHERE id = ?1",
-        params![1_i64],
+    let workspace = crate::library::ensure_workspace(&transaction)
+        .map_err(|cause| PersistenceError::new(cause.message()))?;
+    transaction.execute(
+        "INSERT INTO navigation_selection(id,workspace_id) VALUES (1,?1)
+         ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id",
+        [&workspace],
     )?;
-    if updated != 1 {
-        return Err(PersistenceError::new(
-            "The singleton app configuration row is missing",
-        ));
+    let model =
+        serde_json::to_string(choice).map_err(|cause| PersistenceError::new(cause.to_string()))?;
+    transaction.execute(
+        "UPDATE app_config SET onboarding_completed=1,initial_bot_model=?1 WHERE id=1",
+        [&model],
+    )?;
+    // A backup can already contain the primary bot.
+    if crate::bots::migration_completed(&transaction)? {
+        transaction.execute(
+            "UPDATE bots SET model=?1 WHERE id=?2",
+            params![model, crate::bots::PRIMARY_BOT_ID],
+        )?;
     }
     let config = read_app_config(&transaction)?;
     transaction.commit()?;
@@ -1001,19 +1180,6 @@ impl AppState {
 
     fn get_app_config(&self, home_dir: &Path) -> Result<AppConfig, PersistenceError> {
         self.with_connection(home_dir, |connection| read_app_config(connection))
-    }
-
-    fn complete_onboarding(
-        &self,
-        home_dir: &Path,
-        workspace_name: &str,
-        external_executor_ready: bool,
-    ) -> Result<AppConfig, PersistenceError> {
-        crate::core::require_ready(home_dir)
-            .map_err(|cause| PersistenceError::new(cause.message))?;
-        self.with_connection(home_dir, |connection| {
-            complete_app_config(connection, workspace_name, external_executor_ready)
-        })
     }
 
     pub(crate) fn list_provider_accounts(
@@ -1061,72 +1227,65 @@ pub async fn get_app_config(
 pub async fn complete_onboarding(
     app: AppHandle,
     state: State<'_, AppState>,
-    workspace_name: String,
+    choice: ModelChoice,
 ) -> Result<AppConfig, PersistenceError> {
-    let home_dir = app.path().home_dir().map_err(|error| {
-        PersistenceError::new(format!("Unable to resolve home directory: {error}"))
-    })?;
+    use crate::claude::Executor;
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|cause| PersistenceError::new(cause.to_string()))?;
     let state = state.inner().clone();
-    if state.get_app_config(&home_dir)?.onboarding_completed {
-        return state.get_app_config(&home_dir);
+    let existing = state.get_app_config(&home)?;
+    if existing.onboarding_completed {
+        return Ok(existing);
     }
-    let selected_executor = crate::agent::workflow::settings::read(&home_dir)
-        .map_err(|cause| PersistenceError::new(cause.message()))?
-        .get("standard/builder")
-        .map(|choice| choice.executor);
-    let external_executor_ready = if selected_executor == Some(crate::claude::Executor::Claude) {
-        let status = crate::claude::get_claude_runtime(app.state(), app.state())
-            .await
-            .map_err(PersistenceError::new)?;
-        status.installed
-            && status.authenticated
-            && status
-                .models
-                .iter()
-                .any(|model| status.preferences.allows(&model.id))
-    } else if selected_executor == Some(crate::claude::Executor::Muse) {
-        let status = crate::muse::get_muse_runtime(app.state(), app.state())
-            .await
-            .map_err(PersistenceError::new)?;
-        status.installed
-            && status.authenticated
-            && status
-                .models
-                .iter()
-                .any(|model| status.preferences.allows(&model.id))
-    } else {
-        false
-    };
-    if !external_executor_ready {
-        let accounts = crate::openai_codex::list_provider_accounts(
-            app.clone(),
-            app.state(),
-            app.state(),
-            None,
-        )
-        .await
-        .map_err(|_| {
-            PersistenceError::new("Não foi possível verificar os provedores. Tente novamente.")
-        })?;
-        if !accounts.iter().any(|account| {
-            account.enabled && account.models_available && !account.models.is_empty()
-        }) {
-            return Err(PersistenceError::new(
-                "Conecte um provedor com modelos disponíveis ou selecione o Claude instalado e autenticado antes de começar.",
-            ));
-        }
+    let runtime_ready =
+        match choice.executor {
+            Executor::Claude => {
+                let runtime = crate::claude::get_claude_runtime(app.state(), app.state())
+                    .await
+                    .map_err(PersistenceError::new)?;
+                runtime.installed
+                    && runtime.authenticated
+                    && runtime.models.iter().any(|model| {
+                        model.id == choice.model && runtime.preferences.allows(&model.id)
+                    })
+            }
+            Executor::Muse => {
+                let runtime = crate::muse::get_muse_runtime(app.state(), app.state())
+                    .await
+                    .map_err(PersistenceError::new)?;
+                runtime.installed
+                    && runtime.authenticated
+                    && runtime.models.iter().any(|model| {
+                        model.id == choice.model && runtime.preferences.allows(&model.id)
+                    })
+            }
+            _ => true,
+        };
+    if !runtime_ready {
+        return Err(PersistenceError::new(
+            "Conecte o executor e selecione um modelo disponível.",
+        ));
     }
+    let oauth = app
+        .state::<crate::openai_codex::OpenAiCodexState>()
+        .inner()
+        .clone();
     tauri::async_runtime::spawn_blocking(move || {
-        state.complete_onboarding(&home_dir, &workspace_name, external_executor_ready)
+        crate::core::require_ready(&home).map_err(|cause| PersistenceError::new(cause.message))?;
+        settings::validate_choice(&state, &oauth, &home, &choice)
+            .map_err(|cause| PersistenceError::new(cause.message()))?;
+        state.with_connection(&home, |db| complete_app_config(db, &choice))
     })
     .await
-    .map_err(|error| PersistenceError::new(format!("Database task failed: {error}")))?
+    .map_err(|cause| PersistenceError::new(cause.to_string()))?
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn tool_migration_preserves_explicit_models_and_inherits_unconfigured_tools() {
+    fn tool_migration_clears_retired_models_and_inherits_unconfigured_tools() {
         let mut db = Connection::open_in_memory().unwrap();
         for migration in super::MIGRATIONS.iter().take(11) {
             db.execute_batch(migration.sql).unwrap();
@@ -1147,16 +1306,16 @@ mod tests {
                 |row| row.get::<_, bool>(0)
             )
             .unwrap());
-        let preserved: (bool, String) = db
+        let preserved: (bool, Option<String>) = db
             .query_row("SELECT inherit_chat, model FROM vision_config", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })
             .unwrap();
-        assert_eq!(preserved, (false, "gemini-3.8-flash".into()));
+        assert_eq!(preserved, (false, None));
     }
 
     #[test]
-    fn antigravity_migration_preserves_codex_accounts_and_search_selection() {
+    fn provider_migration_preserves_codex_accounts_and_search_selection() {
         let mut connection = rusqlite::Connection::open_in_memory().unwrap();
         connection
             .pragma_update(None, "foreign_keys", true)
@@ -1187,8 +1346,11 @@ mod tests {
                 .unwrap(),
             "openai-codex-old"
         );
-        super::insert_provider_account(&connection, "antigravity-new", "google:123", None).unwrap();
-        assert_eq!(super::list_provider_accounts(&connection).unwrap().len(), 2);
+        assert!(connection.execute(
+            "INSERT INTO provider_accounts(alias,provider_kind,account_id) VALUES ('antigravity-new','antigravity','retired')",
+            [],
+        ).is_err());
+        assert_eq!(super::list_provider_accounts(&connection).unwrap().len(), 1);
         assert_eq!(
             connection
                 .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
@@ -1305,7 +1467,7 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM app_config", [], |row| row.get(0))
             .expect("singleton count");
 
-        assert_eq!(version, 33);
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
         assert_eq!(count, 1);
         assert_eq!(
             read_app_config(&connection).expect("default config"),
@@ -1325,80 +1487,35 @@ mod tests {
     }
 
     #[test]
-    fn completion_is_idempotent_and_reinitialization_preserves_true() {
-        let mut connection = in_memory_database();
-        connection.execute("INSERT INTO provider_accounts(alias,provider_kind,account_id) VALUES ('test','openai-codex','test')", []).unwrap();
-
-        assert_eq!(
-            complete_app_config(&mut connection, "  Meu espaço  ", false)
-                .expect("first completion"),
-            AppConfig {
-                onboarding_completed: true,
-            }
+    fn onboarding_persists_the_initial_bot_model_and_reuses_the_library() {
+        let mut db = in_memory_database();
+        let workspace = crate::library::ensure_workspace(&db).unwrap();
+        let choice = ModelChoice {
+            executor: crate::claude::Executor::Claude,
+            account: String::new(),
+            model: "default".into(),
+            reasoning: None,
+            service_tier: None,
+            fallback: None,
+        };
+        assert!(
+            complete_app_config(&mut db, &choice)
+                .unwrap()
+                .onboarding_completed
         );
-        initialize_database(&mut connection).expect("idempotent migration check");
-        assert_eq!(
-            complete_app_config(&mut connection, "Different name", false)
-                .expect("second completion"),
-            AppConfig {
-                onboarding_completed: true,
-            }
-        );
-        assert_eq!(
-            read_app_config(&connection).expect("completed config"),
-            AppConfig {
-                onboarding_completed: true,
-            }
-        );
-        assert_eq!(
-            connection
-                .query_row("SELECT count(*) FROM workspaces", [], |row| row
-                    .get::<_, i64>(0))
-                .unwrap(),
-            1
-        );
-        assert_eq!(connection.query_row("SELECT name FROM workspaces JOIN navigation_selection ON workspaces.id = navigation_selection.workspace_id", [], |row| row.get::<_, String>(0)).unwrap(), "Meu espaço");
-    }
-
-    #[test]
-    fn onboarding_requires_provider_and_invalid_names_leave_no_partial_workspace() {
-        let mut connection = in_memory_database();
-        assert!(complete_app_config(&mut connection, "", false).is_err());
-        connection.execute("INSERT INTO provider_accounts(alias,provider_kind,account_id) VALUES ('test','openai-codex','test')", []).unwrap();
-        assert!(complete_app_config(&mut connection, "bad\nname", false).is_err());
-        assert!(!read_app_config(&connection).unwrap().onboarding_completed);
-        assert_eq!(
-            connection
-                .query_row("SELECT count(*) FROM workspaces", [], |row| row
-                    .get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
-        complete_app_config(&mut connection, " ", false).unwrap();
-        assert_eq!(
-            connection
-                .query_row("SELECT name FROM workspaces", [], |row| row
-                    .get::<_, String>(0))
-                .unwrap(),
-            "Pessoal"
-        );
-    }
-
-    #[test]
-    fn onboarding_accepts_a_verified_external_executor_without_inventing_a_provider() {
-        let mut connection = in_memory_database();
-        assert!(complete_app_config(&mut connection, "Claude workspace", false).is_err());
-        assert!(complete_app_config(&mut connection, "bad\nname", true).is_err());
-        let config = complete_app_config(&mut connection, "Claude workspace", true).unwrap();
-        assert!(config.onboarding_completed);
-        assert!(list_provider_accounts(&connection).unwrap().is_empty());
-        assert_eq!(
-            connection
-                .query_row("SELECT count(*) FROM workspaces", [], |row| row
-                    .get::<_, i64>(0))
-                .unwrap(),
-            1
-        );
+        let replacement = ModelChoice {
+            model: "sonnet".into(),
+            ..choice.clone()
+        };
+        initialize_database(&mut db).unwrap();
+        complete_app_config(&mut db, &replacement).unwrap();
+        let (selected, count, model): (String, i64, String) = db.query_row(
+            "SELECT (SELECT workspace_id FROM navigation_selection), (SELECT count(*) FROM workspaces), initial_bot_model FROM app_config",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!((selected, count), (workspace, 1));
+        assert_eq!(serde_json::from_str::<ModelChoice>(&model).unwrap(), choice);
+        assert!(list_provider_accounts(&db).unwrap().is_empty());
     }
 
     #[test]
@@ -1447,7 +1564,7 @@ mod tests {
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .expect("schema version");
-        assert_eq!(version, 33);
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
         assert_eq!(
             read_app_config(&connection).expect("preserved app config"),
             AppConfig {

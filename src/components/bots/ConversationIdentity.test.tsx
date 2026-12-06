@@ -62,10 +62,32 @@ describe("conversation identity and actions", () => {
     expect(screen.getByRole("button", { name: /Meta da conversa/ })).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("closes the goal when clicking outside and lets the clicked action run", async () => {
+    const user = userEvent.setup();
+    const outside = vi.fn();
+    render(<>
+      <ConversationIdentity name="Entrega" participants={[bot]} motions={new Map()} expanded={false} group onToggle={vi.fn()}
+        goal={{ id: "goal", request: "Prepare a entrega", active: true, tasks: [{ id: "a", title: "Ler o escopo", status: "pending" }] }} />
+      <button type="button" onClick={outside}>Continuar no chat</button>
+    </>);
+    const goal = screen.getByRole("button", { name: /Meta da conversa/ });
+    await user.click(goal);
+    await user.click(screen.getByText("Ler o escopo"));
+    expect(goal).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "Continuar no chat" }));
+    expect(goal).toHaveAttribute("aria-expanded", "false");
+    expect(outside).toHaveBeenCalledOnce();
+    await user.click(goal);
+    await user.keyboard("{Escape}");
+    expect(goal).toHaveAttribute("aria-expanded", "false");
+    expect(goal).toHaveFocus();
+  });
+
   it("clears a direct chat only after explicit confirmation", async () => {
     const user = userEvent.setup();
     const onCleared = vi.fn();
-    vi.mocked(invoke).mockResolvedValue(undefined);
+    const reset = { conversationId: "builder-chat", revision: 7, turns: [] };
+    vi.mocked(invoke).mockResolvedValue(reset);
     render(<BotConversationProfile bot={bot} motions={new Map()} conversationId="builder-chat" busy={false} modelGroups={[]} onSave={vi.fn()} onCleared={onCleared} />);
     await user.click(screen.getByRole("button", { name: "Limpar conversa" }));
     let dialog = screen.getByRole("alertdialog", { name: "Limpar a conversa com Construtor?" });
@@ -77,7 +99,7 @@ describe("conversation identity and actions", () => {
     dialog = screen.getByRole("alertdialog", { name: "Limpar a conversa com Construtor?" });
     await user.click(within(dialog).getByRole("button", { name: "Limpar conversa" }));
     expect(invoke).toHaveBeenCalledExactlyOnceWith("clear_bot_chat", { botId: "builder", conversationId: "builder-chat", confirmed: true });
-    await waitFor(() => expect(onCleared).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onCleared).toHaveBeenCalledExactlyOnceWith(reset));
     expect(screen.getByRole("button", { name: "Editar perfil" })).toBeVisible();
   });
 

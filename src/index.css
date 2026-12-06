@@ -220,14 +220,19 @@ html[data-companion], html[data-companion] body, html[data-companion] #root { ba
 }
 
 :root {
+    --mutira-dark-accent: #c5de78;
+    --mutira-dark-on-accent: #000000;
+    --mutira-light-accent: #596537;
+    --mutira-light-on-accent: #ffffff;
+    --bot-eye-ivory: #f1efe6;
     --background: #f5f5f5;
     --foreground: #242526;
     --card: #ffffff;
     --card-foreground: #242526;
     --popover: #ffffff;
     --popover-foreground: #242526;
-    --primary: #0071e3;
-    --primary-foreground: #ffffff;
+    --primary: var(--mutira-light-accent);
+    --primary-foreground: var(--mutira-light-on-accent);
     --secondary: #e9e9e9;
     --secondary-foreground: #242526;
     --muted: #ededed;
@@ -237,7 +242,7 @@ html[data-companion], html[data-companion] body, html[data-companion] #root { ba
     --destructive: #c6404b;
     --border: rgb(0 0 0 / 12%);
     --input: rgb(0 0 0 / 16%);
-    --ring: #0071e3;
+    --ring: var(--primary);
     --chart-1: #4078f2;
     --chart-2: #50a14f;
     --chart-3: #0184bc;
@@ -246,12 +251,12 @@ html[data-companion], html[data-companion] body, html[data-companion] #root { ba
     --radius: 0.625rem;
     --sidebar: #ededed;
     --sidebar-foreground: #343637;
-    --sidebar-primary: #0071e3;
-    --sidebar-primary-foreground: #ffffff;
+    --sidebar-primary: var(--primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
     --sidebar-accent: #d7d9db;
     --sidebar-accent-foreground: #242526;
     --sidebar-border: rgb(0 0 0 / 12%);
-    --sidebar-ring: #0071e3;
+    --sidebar-ring: var(--primary);
     --tone-blue: #0066cc;
     --tone-green: #287b38;
     --tone-cyan: #087b85;
@@ -262,37 +267,37 @@ html[data-companion], html[data-companion] body, html[data-companion] #root { ba
 }
 
 .dark {
-    --background: #242526;
-    --foreground: #ededed;
-    --card: #2b2d2e;
-    --card-foreground: #ededed;
-    --popover: #303233;
-    --popover-foreground: #ededed;
-    --primary: #0071e3;
-    --primary-foreground: #ffffff;
-    --secondary: #343637;
-    --secondary-foreground: #ededed;
-    --muted: #2b2d2e;
-    --muted-foreground: #b0b3b7;
-    --accent: #393b3d;
+    --background: #242522;
+    --foreground: #f1efe6;
+    --card: #2d2e2a;
+    --card-foreground: #f1efe6;
+    --popover: #30312e;
+    --popover-foreground: #f1efe6;
+    --primary: var(--mutira-dark-accent);
+    --primary-foreground: var(--mutira-dark-on-accent);
+    --secondary: #353631;
+    --secondary-foreground: #f1efe6;
+    --muted: #2d2e2a;
+    --muted-foreground: #b5b5ac;
+    --accent: #383a34;
     --accent-foreground: #ffffff;
     --destructive: #c6404b;
     --border: rgb(255 255 255 / 9%);
     --input: rgb(255 255 255 / 12%);
-    --ring: #69b0ff;
+    --ring: var(--primary);
     --chart-1: #61afef;
     --chart-2: #98c379;
     --chart-3: #56b6c2;
     --chart-4: #e5c07b;
     --chart-5: #c678dd;
-    --sidebar: #282a2b;
-    --sidebar-foreground: #d6d8da;
-    --sidebar-primary: #0071e3;
-    --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: #404345;
+    --sidebar: #282924;
+    --sidebar-foreground: #dad9d0;
+    --sidebar-primary: var(--primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
+    --sidebar-accent: #3d3f36;
     --sidebar-accent-foreground: #ffffff;
     --sidebar-border: rgb(255 255 255 / 9%);
-    --sidebar-ring: #69b0ff;
+    --sidebar-ring: var(--primary);
     --tone-blue: #69b0ff;
     --tone-green: #84d18a;
     --tone-cyan: #75d5de;
@@ -397,9 +402,8 @@ html[data-companion], html[data-companion] body, html[data-companion] #root { ba
   .settings-panel :is([data-slot="input"], [data-slot="select-trigger"]) { font-size: 13px; }
   .settings-panel [data-slot="card-description"] { font-size: 12px; line-height: 1.5; }
   .settings-panel [data-slot="skeleton"] { background-color: var(--secondary); }
-/* Filled controls and colored text need separate contrast against charcoal surfaces. */
+/* Error text needs its own contrast against charcoal surfaces. */
 @layer utilities {
-  .text-primary { color: var(--tone-blue); }
   .text-destructive { color: var(--tone-red); }
 }
 

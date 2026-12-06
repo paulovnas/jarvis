@@ -14,7 +14,6 @@ use std::{
 };
 use tokio::sync::watch;
 
-mod antigravity;
 mod auth;
 mod capabilities;
 #[cfg(test)]
@@ -26,7 +25,6 @@ pub(super) mod retry;
 #[cfg(test)]
 mod transport_tests;
 
-pub(super) use antigravity::grounded_search;
 pub(super) use capabilities::ModelCapabilities;
 const MAX_EVENT: usize = 4 * 1024 * 1024;
 const MAX_STREAM: usize = 16 * 1024 * 1024;
@@ -180,7 +178,7 @@ impl TurnSession {
         let (client, mut incremental) = match cached {
             Some(cached) => (cached.client, cached.incremental),
             None => (
-                http_client_for(&credential).inspect_err(|_| {
+                http_client().inspect_err(|_| {
                     if let Ok(mut slots) = pool.0.lock() {
                         if slots
                             .get(&session_id)
@@ -276,7 +274,10 @@ impl TurnSession {
                 "O modelo selecionado não aceita configuração de raciocínio.",
             ));
         }
-        let tools = provider_tools(step.tools().to_vec(), self.credential.custom.is_some());
+        let tools = provider_tools(
+            step.tools().to_vec(),
+            self.credential.custom.is_some() || self.credential.is_xai(),
+        );
         let credential = self.current_credential(signal.clone()).await?;
         let websocket_progress = AtomicBool::new(false);
         let mut forward = |mut delta: Delta| {
@@ -292,7 +293,9 @@ impl TurnSession {
         };
         let mut fallback = false;
         let mut initial_failure = None;
-        if self.capabilities.protocol == capabilities::WireProtocol::OpenAiResponses {
+        if self.capabilities.protocol == capabilities::WireProtocol::OpenAiResponses
+            && !credential.is_xai()
+        {
             let request = if let Some(config) = &self.credential.custom {
                 custom::incremental_request(
                     &self.client,
@@ -455,14 +458,6 @@ fn http_client_with_timeout(idle_timeout: Duration) -> Result<reqwest::Client, A
         .map_err(|_| AgentError::internal())
 }
 
-fn http_client_for(credential: &CodexCredential) -> Result<reqwest::Client, AgentError> {
-    if credential.project_id.is_some() {
-        http_client_with_timeout(antigravity::STREAM_IDLE_TIMEOUT)
-    } else {
-        http_client()
-    }
-}
-
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn connection_error(error: reqwest::Error, message: &str) -> AgentError {
@@ -561,6 +556,7 @@ impl StreamOutput {
     }
 }
 impl Sse {
+    #[cfg(test)]
     fn pending_data_len(&self) -> usize {
         let line = self.pending.strip_prefix(b"data:").unwrap_or_default();
         let data = if self.data.iter().any(|byte| !byte.is_ascii_whitespace()) {
@@ -1246,9 +1242,10 @@ fn request_body(
         .collect();
     let mut body = json!({
         "model":options.model, "instructions":instructions, "input":input,
-        "stream":true, "store":false, "prompt_cache_key":session_id,
+        "stream":true, "store":false,
     });
     if capabilities.family == capabilities::ProviderFamily::OpenAiCodex {
+        body["prompt_cache_key"] = json!(session_id);
         if let Some(tier) = options.service_tier {
             body["service_tier"] = json!(tier);
         }
@@ -1287,7 +1284,7 @@ pub(super) async fn stream(
     signal: watch::Receiver<bool>,
     on_delta: impl FnMut(Delta) -> Result<(), AgentError>,
 ) -> Result<Response, AgentError> {
-    let client = http_client_for(credential)?;
+    let client = http_client()?;
     let capabilities = ModelCapabilities::resolve_for_options(credential, options);
     retry::Request {
         client,
@@ -1298,7 +1295,7 @@ pub(super) async fn stream(
         capabilities,
         instructions,
         input: provider_input(input),
-        tools: provider_tools(tools, credential.custom.is_some()),
+        tools: provider_tools(tools, credential.custom.is_some() || credential.is_xai()),
         telemetry: telemetry.clone(),
         secondary_available: false,
         initial_failure: None,
@@ -1469,8 +1466,8 @@ pub(super) fn repair_tool_outputs(input: Vec<Value>) -> Vec<(usize, Value)> {
     replay
 }
 
-fn provider_tools(mut tools: Vec<Value>, custom: bool) -> Vec<Value> {
-    if custom {
+fn provider_tools(mut tools: Vec<Value>, rejects_root_unions: bool) -> Vec<Value> {
+    if rejects_root_unions {
         for tool in &mut tools {
             let Some(parameters) = tool["parameters"].as_object_mut() else {
                 continue;
@@ -1525,17 +1522,9 @@ async fn stream_once(
     input: Vec<Value>,
     tools: Vec<Value>,
     signal: watch::Receiver<bool>,
-    telemetry: &super::telemetry::TraceContext,
-    on_delta: impl FnMut(Delta) -> Result<(), AgentError>,
+    mut on_delta: impl FnMut(Delta) -> Result<(), AgentError>,
 ) -> Result<Response, AgentError> {
     validate_requested_service_tier(credential, options)?;
-    let provider = if credential.custom.is_some() {
-        "custom"
-    } else if credential.project_id.is_some() {
-        "antigravity"
-    } else {
-        "openai_codex"
-    };
     let result = if let Some(config) = &credential.custom {
         custom::stream_with_client(
             client,
@@ -1551,21 +1540,23 @@ async fn stream_once(
             on_delta,
         )
         .await
-    } else if credential.project_id.is_some() {
-        antigravity::stream_with_client(
-            client,
-            credential,
-            session_id,
-            options,
-            capabilities,
-            instructions,
-            input,
-            tools,
-            signal,
-            telemetry,
-            on_delta,
-        )
+    } else if credential.is_xai() {
+        let identity = format!("{}\n{}", credential.account_id, options.model);
+        let scope = format!("xai-oauth:{:x}", Sha256::digest(identity));
+        let input = xai_responses_input(input, &scope);
+        let body = request_body(options, capabilities, instructions, input, tools, session_id);
+        let request = authenticated_request_with_client(client, credential, session_id, &body)?;
+        receive(request, signal, |mut delta| {
+            if let Delta::ToolReady(ready) = &mut delta {
+                scope_xai_reasoning(&mut ready.envelope, &scope);
+            }
+            on_delta(delta)
+        })
         .await
+        .map(|mut response| {
+            scope_xai_reasoning(&mut response.output, &scope);
+            response
+        })
     } else {
         let body = request_body(
             options,
@@ -1583,7 +1574,7 @@ async fn stream_once(
     if let Err(error) = &result {
         if error.code == "context_overflow" || error.code.starts_with("provider_") {
             crate::diagnostics::record_provider_failure(
-                provider,
+                super::telemetry::provider_label(super::telemetry::provider_kind(credential)),
                 session_id,
                 &error.code,
                 error.provider_metadata.as_deref(),
@@ -1591,6 +1582,29 @@ async fn stream_once(
         }
     }
     result
+}
+
+fn scope_xai_reasoning(items: &mut [Value], scope: &str) {
+    for item in items.iter_mut().filter(|item| item["type"] == "reasoning") {
+        item["_custom"] = json!({"scope":scope});
+    }
+}
+
+fn xai_responses_input(input: Vec<Value>, scope: &str) -> Vec<Value> {
+    input
+        .into_iter()
+        .filter_map(|mut item| {
+            if item["type"] == "web_search_call"
+                || (item["type"] == "reasoning" && item["_custom"]["scope"] != scope)
+            {
+                return None;
+            }
+            if let Some(map) = item.as_object_mut() {
+                map.remove("_custom");
+            }
+            Some(item)
+        })
+        .collect()
 }
 
 pub(super) fn authenticated_request(
@@ -1614,12 +1628,24 @@ fn authenticated_request_with_client(
     session_id: &str,
     body: &Value,
 ) -> Result<reqwest::RequestBuilder, AgentError> {
-    let endpoint = format!("{OPENAI_CODEX_BASE_URL}/codex/responses");
+    let endpoint = if credential.is_xai() {
+        format!("{}/responses", crate::openai_codex::xai::BASE_URL)
+    } else {
+        format!("{OPENAI_CODEX_BASE_URL}/codex/responses")
+    };
     #[cfg(test)]
     let endpoint = credential
         .test_responses_endpoint
         .as_deref()
         .unwrap_or(&endpoint);
+    if credential.is_xai() {
+        return Ok(client
+            .post(endpoint)
+            .bearer_auth(&credential.access)
+            .header("x-grok-conv-id", session_id)
+            .header("accept", "text/event-stream")
+            .json(body));
+    }
     let request = client
         .post(endpoint)
         .bearer_auth(&credential.access)
@@ -1992,7 +2018,6 @@ mod tests {
             vec![],
             vec![],
             signal,
-            &super::super::telemetry::trace("fixture", "turn"),
             |_| Ok(()),
         )
         .await;

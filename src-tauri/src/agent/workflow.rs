@@ -7,6 +7,7 @@ mod custom;
 mod dispatch;
 mod guidance;
 mod image;
+pub(super) mod managed;
 mod publishing;
 mod recovery;
 pub(crate) mod settings;
@@ -15,7 +16,7 @@ mod storage;
 mod tests;
 pub(crate) mod validation;
 use super::*;
-pub(super) use bots::steer_active_bot;
+pub(super) use bots::{dispatch_addressed_bot, steer_active_bot, wake_group_inbox};
 pub use commands::*;
 pub use contracts::Flow;
 pub(super) use contracts::Role;
@@ -118,6 +119,8 @@ impl RecoveryCheckpoint {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Job {
+    #[serde(skip)]
+    managed: Option<managed::Worker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bot: Option<bot_runtime::Speaker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,7 +163,7 @@ struct Job {
 }
 impl Job {
     fn writes(&self) -> bool {
-        if self.bot.is_some() {
+        if self.bot.is_some() || self.managed.is_some() {
             return self.options.mode == Mode::Build;
         }
         if let Some(agent) = &self.custom_agent {
@@ -412,6 +415,12 @@ impl Hub {
                 .into_iter()
                 .partition(|message| message.to == id);
             state.messages = others;
+            for message in &mine {
+                if state.jobs.get(&message.from).is_some_and(|job| job.managed.is_some() && !job.status.active()) {
+                    state.jobs.remove(&message.from);
+                    state.worker_interruptions.remove(&message.from);
+                }
+            }
             Ok(mine)
         })
     }
@@ -488,10 +497,28 @@ impl Hub {
         mut signal: watch::Receiver<bool>,
     ) -> Result<Vec<Message>, AgentError> {
         let mut changed = self.changed.subscribe();
+        let session = if id == "main" {
+            Some(self.root.clone())
+        } else {
+            self.live
+                .lock()
+                .map_err(|_| AgentError::internal())?
+                .get(id)
+                .cloned()
+        };
         loop {
             // Watch revision is subscribed before checking the predicate: no lost wakeups.
             if *signal.borrow() {
                 return Err(AgentError::cancelled());
+            }
+            if session
+                .as_ref()
+                .map(|session| session.has_pending_bot_correction())
+                .transpose()?
+                .unwrap_or_default()
+            {
+                // The runner renders the addressed user input when this wait releases.
+                return Ok(vec![]);
             }
             let messages = self.drain(id)?;
             if !messages.is_empty() {
@@ -527,6 +554,15 @@ impl Hub {
 }
 
 impl Execution {
+    fn can_manage_workers(&self) -> bool {
+        !self.image_generator() && !self.publication()
+            && (self.id == "main" || self.hub.job(&self.id).is_ok_and(|job| job.bot.is_some()))
+    }
+
+    pub(super) fn is_managed_subagent(&self) -> bool {
+        self.id != "main" && self.hub.job(&self.id).is_ok_and(|job| job.managed.is_some())
+    }
+
     pub(super) fn bot_parent_scope(&self) -> Result<Option<crate::bots::BotToolScope>, AgentError> {
         if self.id == "main" {
             Ok(None)
@@ -770,7 +806,7 @@ impl Execution {
             self.hub
                 .job(&self.id)
                 .ok()
-                .filter(|job| job.bot.is_some())
+                .filter(|job| job.bot.is_some() || job.managed.is_some())
                 .map(|job| job.options.mode)
         };
         if let Some(mode) = bot_mode {
@@ -796,6 +832,12 @@ impl Execution {
         }
     }
     pub(super) fn instructions(&self) -> Result<String, AgentError> {
+        if self.is_managed_subagent() {
+            return Ok(managed::WORKER_INSTRUCTIONS.into());
+        }
+        if self.standard_bot_turn() {
+            return Ok(format!("\n{}\n", include_str!("workflow/common.md")));
+        }
         let mut text = if self.flow == Flow::Custom {
             let agent = self.custom_agent()?;
             if self.direct() {
@@ -819,6 +861,15 @@ impl Execution {
             text.push_str("\nThis dispatch is DESIGN DISCOVERY: read-only investigation and a design brief/handoff. No product edits, shell, MCP mutations, validation commands or Beads mutations. Return accepted decisions, options and unresolved dependencies to your parent.\n");
         }
         Ok(text)
+    }
+
+    fn standard_bot_turn(&self) -> bool {
+        self.flow == Flow::Standard
+            && self.hub.root.data.lock().is_ok_and(|data| {
+                data.turns
+                    .last()
+                    .is_some_and(|turn| turn.turn.bot_speaker.is_some())
+            })
     }
     // Mutable state belongs at the end of replay, not inside the reusable system prefix.
     pub(super) fn context(&self) -> Result<String, AgentError> {
@@ -877,6 +928,9 @@ impl Execution {
             .jobs
             .values()
             .filter(|job| {
+                if job.managed.is_some() && job.id != self.id && job.parent_id != self.id {
+                    return false;
+                }
                 if self.id == "main" {
                     job.run_id == state.run_id
                 } else {
@@ -936,6 +990,9 @@ impl Execution {
 
     pub(super) fn filter(&self, definitions: &mut Vec<Value>) {
         if self.hub.root.global_companion() && !self.image_generator() {
+            if self.is_managed_subagent() {
+                definitions.push(dispatch::handoff_definition());
+            }
             definitions.retain(|definition| {
                 definition["name"]
                     .as_str()
@@ -987,6 +1044,21 @@ impl Execution {
         }
     }
     pub(super) fn allowed(&self, name: &str) -> bool {
+        if self.id != "main" {
+            if let Ok(state) = self.hub.manifest.lock() {
+                if let Some(worker) = state.jobs.get(&self.id).and_then(|job| job.managed.as_ref()) {
+                    return worker.allows(name, self.scope.iter().any(|path| path == "."));
+                }
+            }
+        }
+        if managed::handles(name) {
+            return self.can_manage_workers();
+        }
+        if super::computer::driver::handles(name) {
+            return !self.image_generator()
+                && !self.publication()
+                && (!super::computer::driver::mutating(name) || self.role_mode() == Mode::Build);
+        }
         if bot_runtime::handles(name) {
             return matches!(
                 name,
@@ -1003,7 +1075,9 @@ impl Execution {
         }
         if self.hub.root.global_companion() {
             if !self.image_generator() {
-                return super::companion_chat::allowed_tool(name) || artifact_tool::handles(name);
+                return super::companion_chat::allowed_tool(name)
+                    || artifact_tool::handles(name)
+                    || (!self.publication() && name.starts_with("mcp_"));
             }
             return matches!(
                 name,
@@ -1015,6 +1089,12 @@ impl Execution {
                     | "ask_user"
                     | "hub_complete"
             ) || name == crate::agent::progress::TOOL_NAME;
+        }
+        if name.starts_with("beads_") && !self.hub.root.global() && self.standard_bot_turn() {
+            return !crate::core::beads::needs_approval(name)
+                || (self.role_mode() == Mode::Build
+                    && (self.id == "main"
+                        || matches!(name, "beads_claim" | "beads_update" | "beads_close")));
         }
         if self.flow == Flow::Publication
             && self.role == Role::Builder
@@ -1117,6 +1197,9 @@ impl Execution {
         if !self.allowed(&tool.name) {
             return Some("Ferramenta indisponível para o papel deste agente.".into());
         }
+        if managed::conflicts_with_child(self, tool) {
+            return Some("Aguarde os subagentes responsáveis por este escopo antes de alterá-lo.".into());
+        }
         if tool.name == "computer_select"
             && tool.args["access"] == "control"
             && (self.role_mode() != Mode::Build || !self.allowed("computer_click"))
@@ -1132,8 +1215,7 @@ impl Execution {
         {
             return Some("Aguarde o Construtor concluir a resolução com hub_wait antes de editar ou continuar a publicação.".into());
         }
-        if self.image_generator()
-            && matches!(tool.name.as_str(), "generate_image" | "image_process")
+        if matches!(tool.name.as_str(), "generate_image" | "image_process")
             && tool.args["processing"]["output_directory"]
                 .as_str()
                 .is_some_and(|path| {
@@ -1993,7 +2075,7 @@ pub(super) async fn run(
         })?;
     }
     // Legacy Plan history keeps its read-only meaning until the user chooses a flow.
-    if options.workflow.is_none() && options.mode == Mode::Plan {
+    if !addressed_bot && options.workflow.is_none() && options.mode == Mode::Plan {
         session.update(true, |data| {
             data.turns.last_mut().unwrap().turn.options = options.clone();
         })?;

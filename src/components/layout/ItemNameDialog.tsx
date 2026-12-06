@@ -18,7 +18,6 @@ import { Input } from "@/components/TextInput";
 import { Spinner } from "@/components/ui/spinner";
 
 interface ItemNameDialogProps {
-  kind: "workspace" | "conversation";
   initialValue?: string;
   pending: boolean;
   error: string | null;
@@ -27,7 +26,6 @@ interface ItemNameDialogProps {
 }
 
 export function ItemNameDialog({
-  kind,
   initialValue = "",
   pending,
   error,
@@ -37,7 +35,6 @@ export function ItemNameDialog({
   const id = useId();
   const [value, setValue] = useState(initialValue);
   const [validation, setValidation] = useState<string | null>(null);
-  const isWorkspace = kind === "workspace";
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (pending) return;
@@ -75,24 +72,12 @@ export function ItemNameDialog({
           className="flex flex-col gap-4"
         >
           <DialogHeader>
-            <DialogTitle>
-              {isWorkspace
-                ? "Novo espaço"
-                : "Editar conversa"}
-            </DialogTitle>
-            <DialogDescription>
-              {isWorkspace
-                ? "Agrupe seus projetos. O espaço não possui pasta nem configurações próprias."
-                : "Escolha um título curto para identificar a conversa."}
-            </DialogDescription>
+            <DialogTitle>Editar conversa</DialogTitle>
+            <DialogDescription>Escolha um título curto para identificar a conversa.</DialogDescription>
           </DialogHeader>
           <FieldGroup>
             <Field data-invalid={!!message} data-disabled={pending}>
-              <FieldLabel htmlFor={id}>
-                {isWorkspace
-                  ? "Nome do espaço"
-                  : "Título da conversa"}
-              </FieldLabel>
+              <FieldLabel htmlFor={id}>Título da conversa</FieldLabel>
               <Input
                 id={id}
                 autoFocus
@@ -128,7 +113,7 @@ export function ItemNameDialog({
               disabled={pending || !value.trim()}
             >
               {pending && <Spinner />}
-              {isWorkspace ? "Criar espaço" : "Salvar"}
+              Salvar
             </Button>
           </DialogFooter>
         </form>

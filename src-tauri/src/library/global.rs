@@ -11,6 +11,7 @@ pub(crate) fn project_tool(name: &str) -> bool {
         "jarvis_propose_publication" | "jarvis_inspect_publication" | "learn_project"
     ) || name.starts_with("beads_")
         || name.starts_with("project_beads_")
+        || name.starts_with("graft_")
         || name.starts_with("http_")
         || matches!(name, "terminal_start" | "process_start")
 }

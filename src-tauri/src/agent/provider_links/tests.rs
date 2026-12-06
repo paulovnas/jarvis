@@ -32,6 +32,32 @@ fn fixture() -> (Connection, tempfile::TempDir) {
 }
 
 #[test]
+fn migrated_library_uses_only_bot_profiles_for_model_review_and_replacement() {
+    let (db, home) = fixture();
+    db.execute_batch(include_str!("../../bots/schema.sql")).unwrap();
+    db.execute_batch("INSERT INTO bot_migration VALUES(1,'completed');").unwrap();
+    std::fs::write(crate::data_dir::root(home.path()).join("agents.json"), "obsolete").unwrap();
+    let mut model = choice("openai-codex-old", "first");
+    model.fallback = Some(Box::new(choice("openai-codex-old", "second")));
+    db.execute(
+        "INSERT INTO bots(id,name,description,instructions,model,shape,color,eyes) VALUES ('new-bot','Bot atual','','Assist',?1,'round','blue','round')",
+        [serde_json::to_string(&model).unwrap()],
+    ).unwrap();
+    let old = "openai-codex-old";
+    let review = plan(&db, home.path(), old).unwrap();
+    let bots: Vec<_> = review.items.iter().filter(|item| item.kind == Kind::Bot).collect();
+    assert_eq!(bots.len(), 2);
+    assert!(review.items.iter().all(|item| matches!(item.kind, Kind::Bot | Kind::WebSearch)));
+    let moved = apply(&db, home.path(), old, &review.revision, &[
+        Replacement { id: bots[0].id.clone(), choice: choice("openai-codex-new", "primary") },
+        Replacement { id: bots[1].id.clone(), choice: choice("openai-codex-new", "reserve") },
+    ]).unwrap();
+    assert_eq!(moved.replaced, 2);
+    let current = inventory(&db, home.path()).unwrap();
+    assert_eq!(current.iter().filter(|item| item.kind == Kind::Bot && item.choice.account == "openai-codex-new").count(), 2);
+}
+
+#[test]
 fn model_inventory_releases_database_during_history_io_and_preserves_bindings_and_fallbacks() {
     use std::sync::mpsc;
     use std::time::Duration;

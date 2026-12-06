@@ -1,3 +1,4 @@
+mod images;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -177,6 +178,7 @@ pub(crate) async fn list_project_artifacts(
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 enum Preview {
     Text(String),
+    Html { rendered: String, source: String },
     Image(String),
     PdfText(String),
     File,
@@ -192,6 +194,17 @@ pub(crate) struct Details {
 fn preview(entry: &store::Entry, bytes: Vec<u8>) -> Preview {
     if entry.mime.starts_with("image/") {
         return Preview::Image(STANDARD.encode(bytes));
+    }
+    if entry.mime == "text/html" {
+        if let Ok(rendered) = String::from_utf8(bytes) {
+            if let std::borrow::Cow::Owned(source) = images::source(&rendered) {
+                return Preview::Html { rendered, source };
+            }
+            if rendered.len() <= PREVIEW_BYTES {
+                return Preview::Text(rendered);
+            }
+        }
+        return Preview::File;
     }
     if bytes.len() > PREVIEW_BYTES {
         return Preview::File;
@@ -277,6 +290,7 @@ pub(crate) async fn import_project_artifact(
             let scope = store::scope(db, &conversation_id)?;
             let artifact = store::publish(
                 db,
+                home,
                 &scope,
                 store::Publication {
                     title,

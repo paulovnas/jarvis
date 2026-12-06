@@ -63,8 +63,8 @@ fn account_kind(state: &AppState, home: &Path, alias: &str) -> Result<String, Ag
         .map(|record| record.provider_kind)
         .ok_or_else(|| AgentError::new("web_search_account", "Conta indisponível."))
 }
-pub(super) fn supports(kind: &str, model: &str) -> bool {
-    kind == "openai-codex" || (kind == "antigravity" && model.starts_with("gemini-"))
+pub(super) fn supports(kind: &str, _model: &str) -> bool {
+    kind == "openai-codex"
 }
 pub(super) fn enabled(state: &AppState, home: &Path, options: &TurnOptions) -> bool {
     load(state, home).is_ok_and(|config| {
@@ -148,7 +148,7 @@ fn save_config(
     let transaction = connection.transaction().map_err(|_| storage_error())?;
     if let Some(alias) = &account_alias {
         let compatible: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM provider_accounts WHERE alias = ?1 AND enabled = 1 AND provider_kind IN ('openai-codex', 'antigravity'))",
+            "SELECT EXISTS(SELECT 1 FROM provider_accounts WHERE alias = ?1 AND enabled = 1 AND provider_kind IN ('openai-codex'))",
             params![alias], |row| row.get(0),
         ).map_err(|_| storage_error())?;
         if !compatible {
@@ -393,18 +393,6 @@ pub(super) async fn execute(
             ));
         }
         crate::persistence::require_enabled_account(state, home, &alias)?;
-        if kind == "antigravity" {
-            let response = provider::grounded_search(
-                &credential,
-                &crate::library::new_id()?,
-                model,
-                &args.query,
-                response_language,
-                signal.clone(),
-            )
-            .await?;
-            return format_result(&response, &alias, model, args.limit.unwrap_or(8));
-        }
         let request = provider::authenticated_request(
             &credential,
             &crate::library::new_id()?,

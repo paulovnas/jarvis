@@ -243,14 +243,16 @@ fn observation_image(
         matches!(
             tool.name.as_str(),
             "computer_observe" | "computer_select" | "computer_stop" | "browser_screenshot"
-        ) || super::computer::mutating(&tool.name)
+        ) || super::computer::driver::captures(&tool.name)
+            || super::computer::mutating(&tool.name)
             || super::browser::mutating(&tool.name)
     })?;
     if tool.status != "completed"
         || !(matches!(
             tool.name.as_str(),
             "computer_observe" | "browser_screenshot"
-        ) || super::computer::mutating(&tool.name))
+        ) || super::computer::driver::captures(&tool.name)
+            || super::computer::mutating(&tool.name))
         || !turn
             .wire
             .iter()
@@ -290,6 +292,8 @@ fn observation_image(
     }
     let geometry = if tool.name == "browser_screenshot" {
         "Browser controls retain their own DOM/CSS coordinate contract.".to_owned()
+    } else if super::computer::driver::captures(&tool.name) {
+        "Use the cua-driver capture ID and coordinate space reported by the tool; prefer accessibility element references when available.".to_owned()
     } else {
         let observation = &output["observation"];
         let capture: super::computer::CaptureGeometry =

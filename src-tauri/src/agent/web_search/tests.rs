@@ -59,7 +59,7 @@ fn inheritance_uses_each_executing_agents_model_and_explicit_choices_stay_fixed(
         .account_alias,
         None
     );
-    assert!(supports("antigravity", "gemini-3.8-flash"));
+    assert!(!supports("antigravity", "gemini-3.8-flash"));
     assert!(!supports("antigravity", "claude-opus"));
 }
 

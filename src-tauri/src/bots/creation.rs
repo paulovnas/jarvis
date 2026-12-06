@@ -9,6 +9,7 @@ pub(crate) struct Request {
     pub description: Option<String>,
     pub instructions: Option<String>,
     pub model: Option<RequestedModel>,
+    pub scope: Option<ScopeInput>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -51,12 +52,16 @@ pub(crate) struct Receipt {
     pub created: bool,
 }
 
-struct Scope {
-    group: Option<String>,
+pub(super) struct Scope {
+    pub(super) group: Option<String>,
     tool_scope: Option<String>,
 }
 
-fn authorize(db: &Connection, origin: &Origin<'_>) -> Result<Scope, PersistenceError> {
+pub(super) fn authorize(
+    db: &Connection,
+    conversation_id: &str,
+    actor_id: &str,
+) -> Result<Scope, PersistenceError> {
     migration::require_completed(db)?;
     db.query_row(
         "SELECT g.project_id, b.tool_scope
@@ -69,7 +74,7 @@ fn authorize(db: &Connection, origin: &Origin<'_>) -> Result<Scope, PersistenceE
                    WHERE m.project_id = g.project_id AND m.bot_id = b.id
               )
           )",
-        params![origin.conversation_id, origin.actor_id, PRIMARY_BOT_ID],
+        params![conversation_id, actor_id, PRIMARY_BOT_ID],
         |row| {
             Ok(Scope {
                 group: row.get(0)?,
@@ -79,7 +84,7 @@ fn authorize(db: &Connection, origin: &Origin<'_>) -> Result<Scope, PersistenceE
     )
     .optional()?
     .ok_or_else(|| {
-        error("Apenas Jarvito e o administrador atual do grupo podem criar bots nesta conversa.")
+        error("A ação exige o bot principal em chat direto ou o administrador atual do grupo.")
     })
 }
 
@@ -87,17 +92,22 @@ pub(crate) fn check_permission(
     db: &Connection,
     origin: &Origin<'_>,
 ) -> Result<(), PersistenceError> {
-    authorize(db, origin).map(|_| ())
+    authorize(db, origin.conversation_id, origin.actor_id).map(|_| ())
 }
 
 impl Request {
     fn fingerprint(&self) -> Result<String, PersistenceError> {
-        let data = serde_json::to_vec(&(
+        let fields = (
             self.name.trim(),
             self.description.as_deref().unwrap_or_default().trim(),
             self.instructions.as_deref().unwrap_or_default().trim(),
             &self.model,
-        ))
+        );
+        let data = if let Some(scope) = &self.scope {
+            serde_json::to_vec(&(fields, scope))
+        } else {
+            serde_json::to_vec(&fields)
+        }
         .map_err(|_| error("Não foi possível validar o pedido de criação."))?;
         Ok(format!("{:x}", Sha256::digest(data)))
     }
@@ -154,7 +164,7 @@ pub(crate) fn replay(
     origin: &Origin<'_>,
     request: &Request,
 ) -> Result<Option<Receipt>, PersistenceError> {
-    authorize(db, origin)?;
+    check_permission(db, origin)?;
     let exists: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_creations')",
         [],
@@ -168,6 +178,7 @@ pub(crate) fn replay(
 
 pub(crate) fn create(
     db: &mut Connection,
+    home: &Path,
     origin: &Origin<'_>,
     request: &Request,
     model: &ModelChoice,
@@ -182,7 +193,12 @@ pub(crate) fn create(
         .map_err(|cause| error(cause.message()))?;
     let fingerprint = request.fingerprint()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let scope = authorize(&tx, origin)?;
+    let scope = authorize(&tx, origin.conversation_id, origin.actor_id)?;
+    let requested_group = request.scope.as_ref().and_then(ScopeInput::project);
+    if scope.group.is_some() && request.scope.is_some() && requested_group != scope.group.as_deref() {
+        return Err(error("O administrador só pode criar bots no escopo do próprio grupo."));
+    }
+    let project = scope.group.as_deref().or(requested_group);
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS bot_creations (
             conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -200,12 +216,15 @@ pub(crate) fn create(
     if let Some(receipt) = read_receipt(&tx, origin, &fingerprint)? {
         return Ok(receipt);
     }
-    require_available_name(&tx, name, None)?;
+    require_available_name(&tx, name, None, project)?;
     let id = library::new_id().map_err(library_error)?;
+    if let Some(project_id) = project {
+        require_group(&tx, project_id)?;
+    }
     let appearance = BotAppearance::default();
     tx.execute(
-        "INSERT INTO bots(id,name,description,instructions,model,shape,color,eyes,tool_scope)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO bots(id,name,description,instructions,model,shape,color,eyes,tool_scope,scope_project_id)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             id,
             name,
@@ -215,18 +234,16 @@ pub(crate) fn create(
             appearance.shape,
             appearance.color,
             appearance.eyes,
-            scope.tool_scope
+            scope.tool_scope,
+            project,
         ],
     )?;
-    if let Some(group) = &scope.group {
-        tx.execute(
-            "INSERT INTO bot_group_members(project_id,bot_id,position)
-             SELECT ?1, ?2, COALESCE(MAX(position), -1) + 1
-               FROM bot_group_members WHERE project_id = ?1",
-            params![group, id],
-        )?;
+    if let Some(group) = project {
+        add_member_row(&tx, group, &id)?;
+    } else {
+        workspace::ensure(home, &id)?;
     }
-    let added_to_group = scope.group.is_some();
+    let added_to_group = project.is_some();
     tx.execute(
         "INSERT INTO bot_creations(conversation_id,turn_id,tool_id,actor_id,fingerprint,bot_id,bot_name,added_to_group)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",

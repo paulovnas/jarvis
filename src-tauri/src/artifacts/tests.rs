@@ -55,13 +55,13 @@ fn project_versions_are_atomic_scoped_and_reopen_after_restart() {
         .0;
     let shared = store::scope(&db, &first_chat).unwrap();
     let private = store::scope(&db, &other_chat).unwrap();
-    let original = store::publish(&mut db, &shared, publication("first", "# Rascunho")).unwrap();
+    let original = store::publish(&mut db, home.path(), &shared, publication("first", "# Rascunho")).unwrap();
     assert_eq!(
         original,
-        store::publish(&mut db, &shared, publication("first", "# Rascunho")).unwrap()
+        store::publish(&mut db, home.path(), &shared, publication("first", "# Rascunho")).unwrap()
     );
     assert_eq!(
-        store::publish(&mut db, &shared, publication("first", "different"))
+        store::publish(&mut db, home.path(), &shared, publication("first", "different"))
             .unwrap_err()
             .code,
         "artifact_conflict"
@@ -75,12 +75,12 @@ fn project_versions_are_atomic_scoped_and_reopen_after_restart() {
 
     let mut change = publication("second", "# Pronto");
     change.revision_of = Some((original.id.clone(), 1));
-    let updated = store::publish(&mut db, &shared, change).unwrap();
+    let updated = store::publish(&mut db, home.path(), &shared, change).unwrap();
     assert_eq!(updated.revision, 2);
     let mut stale = publication("old", "stale");
     stale.revision_of = Some((original.id.clone(), 1));
     assert_eq!(
-        store::publish(&mut db, &shared, stale).unwrap_err().code,
+        store::publish(&mut db, home.path(), &shared, stale).unwrap_err().code,
         "artifact_conflict"
     );
     db.execute("DELETE FROM conversations WHERE id=?1", [&first_chat])
@@ -142,7 +142,7 @@ fn direct_chat_artifacts_do_not_leak_to_other_conversations() {
         .0;
     let scope = store::scope(&db, &chat).unwrap();
     let another_scope = store::scope(&db, &other).unwrap();
-    let saved = store::publish(&mut db, &scope, publication("direct", "# Private plan")).unwrap();
+    let saved = store::publish(&mut db, home.path(), &scope, publication("direct", "# Private plan")).unwrap();
     assert!(store::list(&db, &another_scope, "", 0)
         .unwrap()
         .items

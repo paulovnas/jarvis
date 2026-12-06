@@ -1,5 +1,34 @@
 use super::*;
 
+mod direct_mcp;
+mod managed;
+
+#[test]
+fn public_reply_to_the_person_does_not_wake_a_worker_or_the_speaker() {
+    let (_fixture, hub) = hub();
+    let admin = crate::bots::BotProfile {
+        id: "admin".into(),
+        name: "Admin".into(),
+        ..Default::default()
+    };
+    let speaker = (&admin).into();
+    hub.mutate(|state| {
+        bots::enqueue_message(
+            state,
+            &[admin],
+            &speaker,
+            "main",
+            bot_runtime::HUMAN,
+            "I used the chat plan.",
+        )
+    })
+    .unwrap();
+    assert!(hub.drain("main").unwrap().is_empty());
+    let state = hub.manifest.lock().unwrap();
+    assert!(state.messages.is_empty());
+    assert_eq!(state.bot_message_count, 1);
+}
+
 #[test]
 fn bot_peer_message_reaches_the_addressed_durable_inbox() {
     let (_fixture, hub) = hub();
@@ -153,9 +182,8 @@ async fn bot_handoff_posts_its_own_reply_after_the_addressed_assignment() {
     assert_eq!(saved[0].turn.bot_messages, *messages);
 }
 
-#[tokio::test]
-async fn jarvito_direct_chat_keeps_personal_artifacts_and_questions_in_global_yolo() {
-    let (fixture, mut hub) = hub();
+fn direct_bot_hub(request: &str) -> (Fixture, Arc<Hub>) {
+    let (fixture, mut hub) = hub_with_request(request);
     let id = library::companion::GLOBAL_CONVERSATION_ID;
     let root = Arc::get_mut(&mut Arc::get_mut(&mut hub).unwrap().root).unwrap();
     root.id = id.into();
@@ -181,6 +209,12 @@ async fn jarvito_direct_chat_keeps_personal_artifacts_and_questions_in_global_yo
         })
         .unwrap();
     assert!(hub.root.global_companion());
+    (fixture, hub)
+}
+
+#[tokio::test]
+async fn jarvito_direct_chat_keeps_personal_artifacts_and_questions_in_global_yolo() {
+    let (fixture, hub) = direct_bot_hub("Gere um resumo no chat.");
     let exec = Execution {
         hub: hub.clone(),
         id: "main".into(),
@@ -767,6 +801,7 @@ fn global_companion_workflow_never_adds_project_tools() {
     assert!(definitions.iter().all(|definition| {
         crate::agent::companion_chat::allowed_tool(definition["name"].as_str().unwrap())
     }));
+    assert!(execution.allowed("mcp_activate"));
     for name in [
         "write",
         "bash",
@@ -774,7 +809,6 @@ fn global_companion_workflow_never_adds_project_tools() {
         "http_send",
         "terminal_start",
         "hub_spawn",
-        "mcp_activate",
         "jarvito_confirm_project",
     ] {
         assert!(!execution.allowed(name), "{name}");
@@ -795,174 +829,6 @@ fn all_roles_can_retrieve_project_knowledge() {
         Role::Custom,
     ] {
         assert!(role.allows(Flow::Custom, crate::agent::knowledge::TOOL, false));
-    }
-}
-
-#[tokio::test]
-async fn secondary_model_is_optional_switches_once_and_updates_native_and_custom_workers() {
-    for custom in [false, true] {
-        let (fixture, hub) = hub();
-        let mut task = job(&hub, Role::Builder, ".");
-        let secondary = settings::ModelChoice {
-            executor: crate::claude::Executor::Jarvis,
-            account: "secondary-account".into(),
-            model: "secondary-model".into(),
-            reasoning: None,
-            service_tier: None,
-            fallback: None,
-        };
-        let primary = settings::ModelChoice {
-            executor: task.options.executor,
-            account: task.options.account.clone(),
-            model: task.options.model.clone(),
-            reasoning: task.options.reasoning.clone(),
-            service_tier: None,
-            fallback: Some(Box::new(secondary.clone())),
-        };
-        if custom {
-            let mut agent = catalog::tests::example().agents.remove(0);
-            agent.capability = catalog::Capability::WriteFiles;
-            agent.model = Some(primary.clone());
-            task.custom_agent = Some(agent);
-        }
-        hub.manifest
-            .lock()
-            .unwrap()
-            .jobs
-            .insert(task.id.clone(), task.clone());
-        let execution = Execution {
-            hub: hub.clone(),
-            id: task.id.clone(),
-            role: task.role,
-            flow: if custom { Flow::Custom } else { Flow::Complete },
-            scope: vec![".".into()],
-        };
-        let (session, signal) = storage::worker(&hub, &task, None).unwrap();
-        let initial =
-            "<!doctype html><html lang=\"pt-BR\"><body><h1>Salesforce CLI</h1></body></html>";
-        let create = ToolCall {
-            id: "create-presentation".into(),
-            name: "write".into(),
-            args: json!({"path":"index.html", "content":initial}),
-            status: "running".into(),
-            output: String::new(),
-            duration_ms: 0,
-        };
-        assert!(execution.allowed(&create.name));
-        let output =
-            super::super::tools::execute(&fixture.root, &create, Mode::Build, signal.clone())
-                .await
-                .unwrap();
-        session.update(true, |data| {
-            data.turns.last_mut().unwrap().wire.extend([
-                json!({"type":"function_call", "call_id":create.id, "name":create.name, "arguments":create.args.to_string()}),
-                json!({"type":"function_call_output", "call_id":create.id, "output":output}),
-            ]);
-        }).unwrap();
-        let exhausted = if custom {
-            session.update_async(|data| {
-                data.turns.last_mut().unwrap().wire.push(json!({
-                    "type":"reasoning", "summary":[{"text":"The saved change is ready"}],
-                    "_antigravity_model":task.options.model,
-                    "_antigravity_part":{"thought":true,"text":"The saved change is ready","thoughtSignature":"signed-thought"},
-                }));
-            }).await.unwrap();
-            session.flush_async().await.unwrap();
-            let mut reminded = false;
-            super::super::remind_antigravity_final_output(&session, &mut reminded)
-                .await
-                .unwrap();
-            super::super::remind_antigravity_final_output(&session, &mut reminded)
-                .await
-                .unwrap_err()
-        } else {
-            AgentError::new("provider_retry_exhausted", "Provider unavailable")
-        };
-        if !custom {
-            assert!(!super::super::model_fallback::recover(
-                &session,
-                &signal,
-                Some(&execution),
-                &exhausted
-            )
-            .await
-            .unwrap());
-            hub.manifest
-                .lock()
-                .unwrap()
-                .profiles
-                .insert(settings::key(Flow::Complete, task.role), primary);
-        }
-        assert_eq!(execution.secondary_model().unwrap(), Some(secondary));
-        assert!(super::super::model_fallback::recover(
-            &session,
-            &signal,
-            Some(&execution),
-            &exhausted
-        )
-        .await
-        .unwrap());
-        assert_eq!(hub.job(&task.id).unwrap().options.model, "secondary-model");
-        assert_eq!(
-            session.data.lock().unwrap().turns[0].turn.options.model,
-            "secondary-model"
-        );
-        let manifest = storage::load(&hub.directory, &hub.root.id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(manifest.jobs[&task.id].options.model, "secondary-model");
-        assert!(!super::super::model_fallback::recover(
-            &session,
-            &signal,
-            Some(&execution),
-            &exhausted
-        )
-        .await
-        .unwrap());
-        // Simulate a crash after the journal switched, before the manifest did.
-        let turn_id = session.data.lock().unwrap().turns[0].turn.id.clone();
-        super::super::finish(&session, Err(exhausted));
-        drop(session);
-        task.recovery = Some(RecoveryCheckpoint::new(vec![]));
-        assert_ne!(task.options.model, "secondary-model");
-        let (resumed, signal) = storage::worker(&hub, &task, Some("Continue".into())).unwrap();
-        {
-            let data = resumed.data.lock().unwrap();
-            assert_eq!(data.turns.len(), 1);
-            assert_eq!(data.turns[0].turn.id, turn_id);
-            assert_eq!(data.turns[0].turn.options.model, "secondary-model");
-        }
-        assert_eq!(
-            std::fs::read_to_string(fixture.root.join("index.html")).unwrap(),
-            initial
-        );
-        assert_eq!(
-            resumed
-                .input()
-                .unwrap()
-                .iter()
-                .filter(|item| {
-                    item["type"] == "function_call_output" && item["call_id"] == create.id
-                })
-                .count(),
-            1
-        );
-        let extend = ToolCall {
-            id: "complete-presentation".into(),
-            name: "edit".into(),
-            args: json!({"path":"index.html", "oldText":"</body>", "newText":"<section><h2>Comandos</h2><code>sf version</code></section></body>"}),
-            status: "running".into(),
-            output: String::new(),
-            duration_ms: 0,
-        };
-        assert!(execution.allowed(&extend.name));
-        super::super::tools::execute(&fixture.root, &extend, Mode::Build, signal)
-            .await
-            .unwrap();
-        let completed = std::fs::read_to_string(fixture.root.join("index.html")).unwrap();
-        assert!(completed.contains("<h1>Salesforce CLI</h1>"));
-        assert!(completed.contains("<code>sf version</code>"));
-        assert_eq!(completed.matches("<h1>").count(), 1);
     }
 }
 
@@ -1273,6 +1139,10 @@ fn structural_discovery_is_mandatory_for_project_roles_and_available_during_reco
 use crate::agent::tests::Fixture;
 
 pub(super) fn hub() -> (Fixture, Arc<Hub>) {
+    hub_with_request("Implement the requested outcome")
+}
+
+fn hub_with_request(request: &str) -> (Fixture, Arc<Hub>) {
     let fixture = Fixture::new();
     let mut root = Arc::try_unwrap(crate::agent::tests::session(&fixture))
         .ok()
@@ -1295,7 +1165,7 @@ pub(super) fn hub() -> (Fixture, Arc<Hub>) {
         model_selection: None,
     };
     let signal = root
-        .reserve("Implement the requested outcome".into(), options.clone())
+        .reserve(request.into(), options.clone())
         .unwrap();
     let directory = fixture.root.join("workflow");
     std::fs::create_dir(&directory).unwrap();
@@ -1353,6 +1223,7 @@ pub(super) fn hub() -> (Fixture, Arc<Hub>) {
 }
 pub(super) fn job(hub: &Hub, role: Role, scope: &str) -> Job {
     Job {
+        managed: None,
         bot: None,
         bot_parent_scope: None,
         custom_agent: None,
@@ -1545,7 +1416,8 @@ fn project_instruction_proposals_require_build_access_to_the_project_root() {
                     scope: vec![scope.into()],
                 };
                 let permitted = available && mode == Mode::Build && scope == ".";
-                let mut definitions = super::super::authoring_tools_for_turn(Mode::Plan, false);
+                let mut definitions =
+                    super::super::authoring_tools_for_turn(Mode::Plan, false, false);
                 exec.filter(&mut definitions);
                 assert_eq!(
                     exec.allowed("jarvis_propose_project_instructions"),
@@ -1969,6 +1841,73 @@ fn standard_direct_builder_uses_native_tasks_without_beads() {
 }
 
 #[test]
+fn group_catalog_keeps_beads_and_graft_scoped_to_the_project_and_turn_mode() {
+    let (_fixture, mut hub) = hub();
+    hub.root
+        .update(true, |data| {
+            let turn = &mut data.turns.last_mut().unwrap().turn;
+            turn.bot_speaker = Some(bot_runtime::Speaker {
+                id: "planner".into(),
+                name: "Planejador".into(),
+            });
+        })
+        .unwrap();
+    let catalog = |hub: Arc<Hub>| {
+        let exec = Execution {
+            hub,
+            id: "main".into(),
+            role: Role::Builder,
+            flow: Flow::Standard,
+            scope: vec![".".into()],
+        };
+        let mut definitions = crate::core::beads::definitions(false);
+        definitions.extend(crate::core::graft::definitions());
+        definitions.extend(artifact_tool::personal_definitions());
+        definitions.push(super::super::tasks::definition());
+        exec.filter(&mut definitions);
+        if exec.root().global() {
+            library::global::filter_tools(&mut definitions);
+        }
+        definitions
+            .into_iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let build = catalog(hub.clone());
+    for name in [
+        "beads_list",
+        "beads_create",
+        "beads_dependency",
+        "graft_repo_map",
+        "update_tasks",
+    ] {
+        assert!(
+            build.iter().any(|tool| tool == name),
+            "missing group tool {name}"
+        );
+    }
+    hub.root
+        .update(true, |data| {
+            data.turns.last_mut().unwrap().turn.options.mode = Mode::Plan
+        })
+        .unwrap();
+    let plan = catalog(hub.clone());
+    assert!(plan.iter().any(|tool| tool == "beads_show"));
+    assert!(!plan.iter().any(|tool| tool == "beads_create"));
+
+    Arc::get_mut(&mut Arc::get_mut(&mut hub).unwrap().root)
+        .unwrap()
+        .project = library::companion::GLOBAL_PROJECT_ID.into();
+    assert!(!hub.root.global_companion());
+    let personal = catalog(hub.clone());
+    assert!(personal.iter().any(|name| name == "artifact_list_images"));
+    assert!(personal.iter().any(|name| name == "artifact_publish"));
+    assert!(!personal
+        .iter()
+        .any(|name| name.starts_with("graft_") || name.starts_with("beads_")));
+}
+
+#[test]
 fn delegated_design_discovery_enforces_read_only_and_parent_questions_even_with_broad_scope() {
     let (_fixture, hub) = hub();
     let mut child = job(&hub, Role::Designer, ".");
@@ -2189,6 +2128,146 @@ async fn planner_reports_waiting_until_a_child_finishes_then_resumes_running() {
         .unwrap()
         .unwrap();
     assert_eq!(hub.manifest.lock().unwrap().root_status, Status::Running);
+}
+
+#[tokio::test]
+async fn a_human_message_wakes_the_coordinator_while_a_worker_is_still_running() {
+    let (_fixture, hub) = hub();
+    let admin = bot_runtime::Speaker {
+        id: "planner".into(),
+        name: "Planejador".into(),
+    };
+    hub.root
+        .update(true, |data| {
+            data.turns.last_mut().unwrap().turn.bot_speaker = Some(admin.clone());
+        })
+        .unwrap();
+
+    let mut child = job(&hub, Role::Builder, ".");
+    child.status = Status::Running;
+    child.bot = Some(bot_runtime::Speaker {
+        id: "builder".into(),
+        name: "Construtor".into(),
+    });
+    hub.mutate(|state| {
+        state.jobs.insert(child.id.clone(), child.clone());
+        Ok(())
+    })
+    .unwrap();
+    let registry = Registry::default();
+    registry
+        .0
+        .lock()
+        .unwrap()
+        .insert(hub.root.id.clone(), hub.clone());
+    let exec = Execution {
+        hub: hub.clone(),
+        id: "main".into(),
+        role: Role::Builder,
+        flow: Flow::Standard,
+        scope: vec![".".into()],
+    };
+    let signal = hub.root_signal.clone();
+    let waiting = tokio::spawn(async move { exec.wait_for_bots(signal).await });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while hub.manifest.lock().unwrap().root_status != Status::Waiting {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let message = "Você já registrou o plano? Apenas me responda.";
+    assert!(steer_active_bot(&registry, &hub.root, &admin, message, &[]).unwrap());
+    let result = tokio::time::timeout(Duration::from_secs(2), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&result).unwrap()["pendingBots"],
+        json!([{"id":"builder","name":"Construtor"}])
+    );
+    assert_eq!(hub.job(&child.id).unwrap().status, Status::Running);
+    assert_eq!(hub.manifest.lock().unwrap().root_status, Status::Running);
+    queue::inject_pending_auxiliary(&hub.root, &hub.env.home)
+        .await
+        .unwrap();
+    let data = hub.root.data.lock().unwrap();
+    let turn = data.turns.last().unwrap();
+    let delivered = turn.wire.last().unwrap();
+    assert_eq!(delivered["_jarvis_auxiliary"], true);
+    assert!(delivered["content"].as_str().unwrap().ends_with(message));
+    assert_eq!(turn.turn.auxiliary_messages.len(), 1);
+}
+
+#[tokio::test]
+async fn native_completion_delivers_a_human_message_received_during_its_wait() {
+    use crate::agent::claude_executor::{bridge::tests::fixture_bridge, pending_input};
+
+    let (_fixture, hub) = hub();
+    let speaker = bot_runtime::Speaker {
+        id: "planner".into(),
+        name: "Planejador".into(),
+    };
+    hub.root
+        .update(true, |data| {
+            data.turns.last_mut().unwrap().turn.bot_speaker = Some(speaker.clone());
+        })
+        .unwrap();
+    let mut child = job(&hub, Role::Builder, ".");
+    child.status = Status::Running;
+    hub.mutate(|state| {
+        state.jobs.insert(child.id.clone(), child.clone());
+        Ok(())
+    })
+    .unwrap();
+    let registry = Registry::default();
+    registry
+        .0
+        .lock()
+        .unwrap()
+        .insert(hub.root.id.clone(), hub.clone());
+    let mut bridge = fixture_bridge(
+        &hub.root,
+        crate::agent::TurnRuntime {
+            grants: &hub.env.grants,
+            state: &hub.env.state,
+            oauth: &hub.env.oauth,
+            mcp: &hub.env.mcp,
+            home: &hub.env.home,
+        },
+        crate::agent::tests::options(ApprovalMode::Yolo),
+        hub.root_signal.clone(),
+    );
+    bridge.execution = Some(Execution {
+        hub: hub.clone(),
+        id: "main".into(),
+        role: Role::Builder,
+        flow: Flow::Standard,
+        scope: vec![".".into()],
+    });
+    assert!(!pending_input(&hub.root, &mut bridge.delivered_wire)
+        .unwrap()
+        .is_empty());
+    let question = "Planejador, apenas me responda agora.";
+    let send = async {
+        while hub.manifest.lock().unwrap().root_status != Status::Waiting {
+            tokio::task::yield_now().await;
+        }
+        assert!(steer_active_bot(&registry, &hub.root, &speaker, question, &[]).unwrap());
+    };
+    let (feedback, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(bridge.completion_feedback(&[]), send)
+    })
+    .await
+    .unwrap();
+    assert!(feedback.unwrap().is_none());
+    assert!(pending_input(&hub.root, &mut bridge.delivered_wire)
+        .unwrap()
+        .iter()
+        .any(|message| message.ends_with(question)));
+    assert!(hub.job(&child.id).unwrap().status.active());
 }
 
 #[tokio::test]

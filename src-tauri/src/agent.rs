@@ -3,7 +3,6 @@ pub(crate) mod attachments;
 pub(crate) mod authoring;
 pub(crate) mod bot_model;
 mod bot_runtime;
-pub(crate) mod reactions;
 pub(crate) mod browser;
 mod claude_executor;
 pub(crate) mod cleanup;
@@ -38,7 +37,6 @@ mod lsp;
 pub(crate) mod maintenance;
 pub(crate) mod message_prediction;
 mod model_fallback;
-mod model_instructions;
 mod muse_executor;
 mod parallel_tools;
 mod patch;
@@ -51,6 +49,7 @@ pub(crate) mod provider_links;
 pub(crate) mod publication;
 pub(crate) mod questions;
 pub(crate) mod queue;
+pub(crate) mod reactions;
 mod read_ahead;
 pub(crate) mod remote;
 pub(crate) mod resource_updates;
@@ -1641,6 +1640,16 @@ impl AgentState {
         home: &std::path::Path,
         target: &library::deletion::DeleteTarget,
     ) -> Result<library::LibrarySnapshot, library::LibraryError> {
+        self.delete_checked_library_item(state, home, target, |_| Ok(()))
+    }
+
+    fn delete_checked_library_item(
+        &self,
+        state: &AppState,
+        home: &std::path::Path,
+        target: &library::deletion::DeleteTarget,
+        authorize: impl Fn(&rusqlite::Connection) -> Result<(), library::LibraryError>,
+    ) -> Result<library::LibrarySnapshot, library::LibraryError> {
         let internal = || {
             library::LibraryError::new(
                 "agent_state",
@@ -1648,6 +1657,7 @@ impl AgentState {
             )
         };
         let ids = state.with_connection(home, |connection| {
+            authorize(connection)?;
             library::deletion::conversation_ids(connection, target)
         })?;
         let gates = self
@@ -1661,6 +1671,7 @@ impl AgentState {
         // Holding each idle session lock also prevents an acquired Arc from reserving a late turn.
         let mut sessions = self.sessions.lock().map_err(|_| internal())?;
         state.with_connection(home, |connection| {
+            authorize(connection)?;
             if matches!(target, library::deletion::DeleteTarget::Bot(_))
                 && library::deletion::conversation_ids(connection, target)? != ids
             {
@@ -2416,6 +2427,12 @@ async fn start_agent_turn_admitted(
             };
             let address = bot_runtime::address(&route, &content)?;
             if options.automatic_publication.is_some()
+                && !app
+                    .state::<crate::system::SystemState>()
+                    .preferences()
+                    .is_ok_and(|preferences| {
+                        preferences.operation_mode == crate::system::OperationMode::Yolo
+                    })
                 && address.bot.tool_scope.as_ref().is_some_and(|scope| {
                     !bot_runtime::scope_allows(scope, "jarvis_propose_publication")
                 })
@@ -2425,9 +2442,25 @@ async fn start_agent_turn_admitted(
                     "Este bot não tem permissão para publicação.",
                 ));
             }
-            Ok(Some((address.bot.clone(), address.explicit)))
+            Ok(Some((address.bot.clone(), address.group)))
         })?;
-        let addressed = if let Some((bot, explicit)) = addressed {
+        let mut parts = parts.unwrap_or_default();
+        attachments::validate_parts(&home, &conversation_id, &mut parts)?;
+        let (content, parts) = skill_input::normalize(&home, &session.root, content, parts)?;
+        let addressed = if let Some((bot, group)) = addressed {
+            let speaker = bot_runtime::Speaker::from(&bot);
+            let steer = group && use_saved_selection && options.automatic_publication.is_none();
+            if steer
+                && workflow::steer_active_bot(
+                    &agent.workflows,
+                    &session,
+                    &speaker,
+                    &content,
+                    &parts,
+                )?
+            {
+                return Ok((session, None));
+            }
             let choice = bot_model::resolve(&bot, Some(&app))?;
             bot_model::validate_for_turn(&state, &validation_oauth, &home, &choice)?;
             bot_model::apply(&choice, &mut options);
@@ -2442,7 +2475,19 @@ async fn start_agent_turn_admitted(
                 &options,
                 &conversation_id,
             )?;
-            Some((bot_runtime::Speaker::from(&bot), explicit))
+            if steer
+                && workflow::dispatch_addressed_bot(
+                    &agent.workflows,
+                    &session,
+                    &bot,
+                    &content,
+                    &options,
+                    &parts,
+                )?
+            {
+                return Ok((session, None));
+            }
+            Some((speaker, steer))
         } else {
             workflow::validate_options(
                 &state,
@@ -2453,9 +2498,6 @@ async fn start_agent_turn_admitted(
             )?;
             None
         };
-        let mut parts = parts.unwrap_or_default();
-        attachments::validate_parts(&home, &conversation_id, &mut parts)?;
-        let (content, parts) = skill_input::normalize(&home, &session.root, content, parts)?;
         if !session.global_companion() && addressed.is_none() {
             workflow::settings::chat::remember(&state, &home, &conversation_id, &options)?;
             let _ = app.emit(
@@ -2464,19 +2506,13 @@ async fn start_agent_turn_admitted(
             );
         }
         let signal = if use_saved_selection {
-            let submitted = if let Some((speaker, correction)) = addressed {
-                if correction
-                    && workflow::steer_active_bot(
-                        &agent.workflows,
-                        &session,
-                        &speaker,
-                        &content,
-                        &parts,
-                    )?
-                {
-                    return Ok((session, None));
+            let submitted = if let Some((speaker, steer)) = addressed {
+                let submitted =
+                    session.submit_bot_message(content, options, parts, speaker, steer)?;
+                if steer {
+                    workflow::wake_group_inbox(&agent.workflows, &session);
                 }
-                session.submit_bot_message(content, options, parts, speaker, correction)?
+                submitted
             } else {
                 session.submit_message(content, options, parts)?
             };
@@ -3183,7 +3219,8 @@ async fn authorize_declared(
     if *request.signal.borrow() {
         return Err(AgentError::cancelled());
     }
-    if request.options.unattended() {
+    let driver_input = computer::driver::mutating(&request.tool.name);
+    if request.options.unattended() && !driver_input {
         return Ok(true);
     }
     let computer_input = computer::mutating(&request.tool.name);
@@ -3193,7 +3230,7 @@ async fn authorize_declared(
             .as_ref()
             .is_some_and(|state| state.mode() == computer::ComputerMode::Yolo);
     // Missing OS access is explained by the computer preflight, before asking to review an action.
-    if computer_input
+    if computer_input && !driver_input
         && request
             .computer
             .as_ref()
@@ -3511,42 +3548,30 @@ fn append_direct_task_instructions(instructions: &mut String) {
 
 const MCP_REGISTRATION_INSTRUCTIONS: &str = "\nWhen asked to configure an MCP, inspect public mcpServers metadata in jarvis_catalog and submit jarvis_propose_mcp. In Supervised mode, the native panel handles approval and private envKeys/headerKeys. In global YOLO mode, Jarvis applies a valid public configuration directly and reports any missing private values. Never include credentials in proposals, commands, URLs or summaries. Registration saves a global server; use MCP discovery and exact loaded schemas to connect and operate it. Respect rejection and do not resubmit an unchanged proposal.\n";
 
-fn authoring_tools_for_turn(mode: Mode, publication: bool) -> Vec<Value> {
+fn authoring_tools_for_turn(mode: Mode, publication: bool, bot: bool) -> Vec<Value> {
     authoring::definitions()
         .into_iter()
         .filter(|definition| {
             let name = definition["name"].as_str().unwrap_or_default();
-            (mode == Mode::Build
-                || !matches!(
-                    name,
-                    "jarvis_propose_mcp"
-                        | "jarvis_propose_hook"
-                        | "jarvis_propose_plugin"
-                        | "jarvis_propose_project_instructions"
-                ))
+            !(bot && matches!(name, "jarvis_propose_agent" | "jarvis_propose_flow"))
+                && (mode == Mode::Build
+                    || !matches!(
+                        name,
+                        "jarvis_propose_mcp"
+                            | "jarvis_propose_hook"
+                            | "jarvis_propose_plugin"
+                            | "jarvis_propose_project_instructions"
+                    ))
                 && (!publication || matches!(name, "jarvis_catalog" | "jarvis_propose_mcp"))
         })
+        .map(|definition| {
+            if bot && definition["name"] == "jarvis_catalog" {
+                authoring::bot_catalog_definition()
+            } else {
+                definition
+            }
+        })
         .collect()
-}
-
-async fn remind_antigravity_final_output(
-    session: &Arc<Session>,
-    reminded: &mut bool,
-) -> Result<(), AgentError> {
-    if *reminded {
-        return Err(AgentError::new(
-            "provider_retry_exhausted",
-            "O Antigravity concluiu duas respostas apenas com raciocínio, sem entregar o resultado nem solicitar uma ferramenta. O progresso confirmado foi preservado.",
-        ));
-    }
-    session.update_async(|data| {
-        data.turns.last_mut().unwrap().wire.push(json!({
-            "role":"user", "_jarvis_runtime":true,
-            "content":"Your completed response contained only internal reasoning. Deliver the requested final result or the required structured workflow result now, or call the next tool necessary to complete the task. Continue from confirmed results and tool receipts; do not repeat completed actions.",
-        }));
-    }).await?;
-    *reminded = true;
-    Ok(())
 }
 
 fn run_turn<'a>(
@@ -3713,10 +3738,12 @@ fn run_turn_once<'a>(
         let image_specialist = execution
             .as_ref()
             .is_some_and(workflow::Execution::image_generator);
-        let global_companion = execution
+        let managed_subagent = execution
             .as_ref()
-            .map_or(session, |exec| exec.root())
-            .global_companion();
+            .is_some_and(workflow::Execution::is_managed_subagent);
+        let owner = execution.as_ref().map_or(session, |exec| exec.root());
+        let global_companion = owner.global_companion();
+        let mcp_available = !global_companion || !image_specialist;
         let (turn_id, options, initial_items, initial_bytes, bot_has_reserve) = {
             let data = session.data.lock().map_err(|_| AgentError::internal())?;
             let current = data.turns.last().ok_or_else(AgentError::internal)?;
@@ -3864,14 +3891,15 @@ fn run_turn_once<'a>(
                 data.turns.last_mut().unwrap().turn.context_window = model.context_window;
             })
             .await?;
-        let mut mcp_clients = if global_companion {
-            crate::mcp::runtime::TurnClients::default()
-        } else {
+        let mut mcp_clients = if mcp_available {
             let discovery_signal = signal.clone();
+            let project = (!owner.global()).then_some(session.root.as_path());
             tokio::select! {
                 _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
-                clients = crate::mcp::runtime::TurnClients::discover_for_intent(mcp, state, home, &session.root, &mcp_intent, discovery_signal) => clients.map_err(AgentError::from)?,
+                clients = crate::mcp::runtime::TurnClients::discover_in_scope(mcp, state, home, &session.root, project, &mcp_intent, discovery_signal) => clients.map_err(AgentError::from)?,
             }
+        } else {
+            crate::mcp::runtime::TurnClients::default()
         };
         let mut context = if global_companion {
             crate::core::context::ContextMode::without_project(&session.root, &session.id)
@@ -3884,14 +3912,13 @@ fn run_turn_once<'a>(
             )
             .await?
         };
-        let owner = execution.as_ref().map_or(session, |exec| exec.root());
         let project_id = owner.project_id()?.to_owned();
         let design_repository_paths = if owner.global() {
             Vec::new()
         } else {
             crate::library::repositories::configured_paths(state, home, &project_id)?
         };
-        let mut graft = if global_companion {
+        let mut graft = if owner.global() {
             crate::core::graft::Graft::inactive()
         } else {
             crate::core::graft::Graft::open(
@@ -3909,6 +3936,10 @@ fn run_turn_once<'a>(
             crate::library::repositories::prompt(state, home, &project_id)?
         };
         let bot = bot_runtime::Context::load(session, state, home, execution.as_ref())?;
+        let group_bot = bot.as_ref().is_some_and(bot_runtime::Context::group);
+        let computer_driver = computer::driver::TurnDriver::open(
+            bot.as_ref(), execution.as_ref(), signal.clone(),
+        ).await?;
         let allows_mcp = |name: &str| {
             execution.as_ref().is_none_or(|exec| exec.allowed(name))
                 && bot.as_ref().is_none_or(|bot| bot.allows(name))
@@ -3922,17 +3953,17 @@ fn run_turn_once<'a>(
             .map_or(options.mode == Mode::Plan, |exec| {
                 exec.role_mode() == Mode::Plan
             });
-        let beads = if (direct_tasks && !image_specialist) || publication_agent || owner.global() {
-            None
-        } else {
-            Some(crate::core::beads::Beads::new(
-                home,
-                owner.project_id()?,
-                &owner.id,
-                image_specialist || options.mode == Mode::Plan,
-            )?)
-        };
-        let project_beads = if !owner.global() && (direct_tasks || image_specialist) {
+        let beads_read_only =
+            image_specialist || options.mode == Mode::Plan || (group_bot && restricted);
+        let beads = core_runtime::beads_for_turn(
+            home,
+            owner,
+            bot.is_some(),
+            direct_tasks && !image_specialist,
+            publication_agent,
+            beads_read_only,
+        )?;
+        let project_beads = if !owner.global() && (direct_tasks || image_specialist || managed_subagent) {
             crate::core::beads::ProjectBeads::open(home, &session.root)?
         } else {
             None
@@ -3942,11 +3973,12 @@ fn run_turn_once<'a>(
                 .map(|_| ())
                 .map_err(|_| crate::core::error("Projeto ou conversa indisponível."))
         };
-        let mut beads_snapshot = match &beads {
+        let snapshot_beads = beads.as_ref().filter(|_| bot.is_none() && !managed_subagent);
+        let mut beads_snapshot = match snapshot_beads {
             Some(beads) => beads.resume(signal.clone(), check_beads_project).await?,
             None => String::new(),
         };
-        if beads.is_some() {
+        if snapshot_beads.is_some() {
             core_activities.push(core_runtime::beads_activity());
         }
         use crate::core::hooks::Event;
@@ -3993,7 +4025,6 @@ fn run_turn_once<'a>(
         let mut mcp_reminded = false;
         let mut mcp_name_recovery = None;
         let mut mcp_name_reminded = false;
-        let mut antigravity_final_reminded = false;
         let mut repeated_tools = tool_loop::Guard::default();
         let mut progress_watchdog = progress::Watchdog::default();
         let mut read_reuse = tool_loop::ReadReuseCache::default();
@@ -4012,8 +4043,10 @@ fn run_turn_once<'a>(
         {
             let state_reference = if publication_agent {
                 "Publication worker: inspect the current Git working trees and use the supervised publication proposal; Beads is outside this isolated task.".into()
+            } else if group_bot {
+                task_snapshot.clone()
             } else if direct_tasks {
-                format!("{task_snapshot}\nUse update_tasks to keep this list current; Beads is not used in direct flows.")
+                format!("{task_snapshot}\nUse update_tasks to keep this visible plan current and follow the repository's work-tracking instructions when applicable.")
             } else {
                 format!("Beads project snapshot:\n{beads_snapshot}\nUse beads_show/ready to refresh before acting.")
             };
@@ -4030,7 +4063,7 @@ fn run_turn_once<'a>(
             // correction that is still only queued in memory.
             session.flush_async().await?;
             queue::inject_pending_auxiliary(session, home).await?;
-            if !global_companion {
+            if mcp_available {
                 refresh_user_mcp_intent(
                     session,
                     TurnRuntime {
@@ -4090,11 +4123,16 @@ fn run_turn_once<'a>(
             instructions.push_str(context.instructions());
             instructions.push_str(graft.instructions());
             if direct_tasks {
-                append_direct_task_instructions(&mut instructions);
+                if bot.is_some() {
+                    instructions.push_str(tasks::bot_instructions(group_bot));
+                } else {
+                    append_direct_task_instructions(&mut instructions);
+                }
                 if project_beads.is_some() {
                     instructions.push_str(crate::core::beads::PROJECT_INSTRUCTIONS);
                 }
-            } else if !publication_agent && !owner.global() {
+            }
+            if beads.is_some() {
                 instructions.push_str(crate::core::beads::INSTRUCTIONS);
             }
             if !publication_agent {
@@ -4117,17 +4155,13 @@ fn run_turn_once<'a>(
                     &options,
                 ));
             }
-            model_instructions::append(
-                &mut instructions,
-                credential.project_id.is_some(),
-                &options.model,
-            );
             let mut definitions = tools::definitions(options.mode);
             if !global_companion {
                 definitions.push(publication::inspection::definition());
                 definitions.extend(authoring_tools_for_turn(
                     if restricted { Mode::Plan } else { options.mode },
                     publication_agent,
+                    bot.is_some(),
                 ));
                 if !publication_agent
                     && self_development::available(state, home, &session.root, owner.project_id()?)
@@ -4162,9 +4196,7 @@ fn run_turn_once<'a>(
                     definitions.extend(crate::core::beads::project_definitions());
                 }
                 if beads.is_some() {
-                    definitions.extend(crate::core::beads::definitions(
-                        image_specialist || options.mode == Mode::Plan,
-                    ));
+                    definitions.extend(crate::core::beads::definitions(beads_read_only));
                 }
                 if !publication_agent {
                     frozen_skills = tokio::select! {
@@ -4187,20 +4219,14 @@ fn run_turn_once<'a>(
                         ]);
                     }
                 }
-                let mcp_definitions = tokio::select! {
-                    _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
-                    definitions = mcp_clients.definitions_with(mcp, state, home, restricted, allows_mcp) => definitions,
-                };
-                if !mcp_definitions.is_empty() {
-                    instructions.push_str(&mcp_clients.instructions());
-                    definitions.extend(mcp_definitions);
-                }
                 if search_enabled {
                     definitions.push(web_search::definition());
                 }
-                if execution.is_some() && image_generation::enabled(state, home) {
-                    definitions.push(workflow::image_definition(image_specialist));
-                    instructions.push_str(" Use generate_image for requested image creation or editing. Unless you are the immutable Gerador de imagens specialist, this delegates to that managed subagent, which uses the independently configured image-generation account/model and required ComfyUI pipeline. The final verified images appear directly in this chat; do not embed base64 or duplicate previews in Markdown. Never claim completion without a successful tool result.");
+                if !restricted && image_generation::enabled(state, home) {
+                    definitions.push(workflow::image_definition(
+                        image_specialist || bot.is_some() || execution.is_none(),
+                    ));
+                    instructions.push_str(" Use generate_image for requested image creation or editing using the independently configured ChatGPT image account. The returned attachments appear directly in this chat. Report the actual tool result.");
                 }
                 if image_specialist {
                     definitions.extend(image_tasks::definitions());
@@ -4209,7 +4235,7 @@ fn run_turn_once<'a>(
                     definitions.push(definition);
                 }
             } else {
-                instructions = if image_specialist {
+                instructions = if image_specialist || managed_subagent {
                     execution
                         .as_ref()
                         .ok_or_else(AgentError::internal)?
@@ -4234,17 +4260,30 @@ fn run_turn_once<'a>(
                     }
                 } else {
                     definitions.push(questions::definition());
+                    instructions.push_str(MCP_REGISTRATION_INSTRUCTIONS);
                     instructions.push_str(web_search::instructions(search_enabled));
                     if search_enabled {
                         definitions.push(web_search::definition());
                     }
                     if image_generation::enabled(state, home) {
-                        definitions.push(workflow::image_definition(false));
+                        definitions.push(workflow::image_definition(
+                            bot.is_some() || execution.is_none(),
+                        ));
                     }
                 }
             }
+            if mcp_available {
+                let mcp_definitions = tokio::select! {
+                    _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
+                    definitions = mcp_clients.definitions_with(mcp, state, home, restricted, allows_mcp) => definitions,
+                };
+                if !mcp_definitions.is_empty() {
+                    instructions.push_str(&mcp_clients.instructions());
+                    definitions.extend(mcp_definitions);
+                }
+            }
             if !image_specialist && !publication_agent && (!global_companion || bot.is_some()) {
-                definitions.extend(if owner.global() {
+                definitions.extend(if owner.global() && bot.is_none() {
                     artifact_tool::personal_definitions()
                 } else {
                     artifact_tool::definitions()
@@ -4261,6 +4300,10 @@ fn run_turn_once<'a>(
                     options.mode
                 }));
                 bot.filter(&mut definitions);
+                if let Some(driver) = &computer_driver {
+                    driver.extend_definitions(runtime, bot, restricted, &mut definitions)?;
+                    driver.append_prompt(&mut instructions);
+                }
             }
             options.filter_interactive_tools(&mut definitions, bot.is_some());
             if owner.global() {
@@ -4310,11 +4353,11 @@ fn run_turn_once<'a>(
             .await?;
             if compacted {
                 read_reuse.clear();
-                beads_snapshot = match &beads {
+                beads_snapshot = match snapshot_beads {
                     Some(beads) => beads.resume(signal.clone(), check_beads_project).await?,
                     None => String::new(),
                 };
-                if beads.is_some() {
+                if snapshot_beads.is_some() {
                     core_activities.push(core_runtime::beads_activity());
                 }
                 let recall = context.recall_resilient(&user, signal.clone()).await?;
@@ -4480,11 +4523,11 @@ fn run_turn_once<'a>(
                     )
                     .await?;
                     read_reuse.clear();
-                    beads_snapshot = match &beads {
+                    beads_snapshot = match snapshot_beads {
                         Some(beads) => beads.resume(signal.clone(), check_beads_project).await?,
                         None => String::new(),
                     };
-                    if beads.is_some() {
+                    if snapshot_beads.is_some() {
                         core_activities.push(core_runtime::beads_activity());
                     }
                     let recall = context.recall_resilient(&user, signal.clone()).await?;
@@ -4503,10 +4546,6 @@ fn run_turn_once<'a>(
                 Err(error) => return Err(error),
             };
             let calls = response.tool_calls().to_vec();
-            let antigravity_thought_only = telemetry::provider_kind(&credential)
-                == telemetry::ProviderKind::Antigravity
-                && response.text.trim().is_empty()
-                && calls.is_empty();
             let previous: HashSet<String> = session
                 .data
                 .lock()
@@ -4552,9 +4591,7 @@ fn run_turn_once<'a>(
             session.flush_async().await?;
             compaction::record_usage(session, usage.as_ref()).await?;
             if calls.is_empty() {
-                if antigravity_thought_only {
-                    remind_antigravity_final_output(session, &mut antigravity_final_reminded)
-                        .await?;
+                if session.has_pending_bot_correction()? {
                     continue;
                 }
                 let running = command_sessions.running_ids();
@@ -4595,7 +4632,8 @@ fn run_turn_once<'a>(
                         .await?;
                     continue;
                 }
-                if direct_tasks && session.has_unfinished_tasks()? && !tasks_reminded {
+                if direct_tasks && !group_bot && session.has_unfinished_tasks()? && !tasks_reminded
+                {
                     tasks_reminded = true;
                     session.update_async(|data| {
                         data.turns.last_mut().unwrap().wire.push(json!({"role":"user", "_jarvis_runtime":true, "content":tasks::FINISH_REMINDER}));
@@ -4969,6 +5007,9 @@ fn run_turn_once<'a>(
                     tasks::requires_active_task_for(&tool)
                 };
                 let task_preflight = if direct_tasks
+                    && !group_bot
+                    && !(bot.is_some() && tool.name == "generate_image")
+                    && !options.unattended()
                     && requires_task
                     && !session.has_active_task()?
                 {
@@ -5120,11 +5161,15 @@ fn run_turn_once<'a>(
                         }
                         Some(tool_contract::Handler::Bot) => bot.as_ref().ok_or_else(AgentError::internal)?
                             .call(TurnRuntime { grants, state, oauth, mcp, home }, execution.as_ref(), &tool, signal.clone()).await,
+                        Some(tool_contract::Handler::ManagedSubagent) => workflow::managed::execute(bot.as_ref(), session, execution.as_ref(), &tool, &definitions, signal.clone()).await,
+                        Some(tool_contract::Handler::ComputerDriver) => {
+                            computer_driver.as_ref().ok_or_else(AgentError::internal)?
+                                .execute(runtime, &owner.id, &tool, signal.clone()).await
+                        }
                         Some(tool_contract::Handler::Companion) => {
-                            let app = execution.as_ref()
-                                .and_then(workflow::Execution::native_app)
-                                .ok_or_else(AgentError::internal)?;
-                            companion_chat::execute(app, state, home, session, &tool, signal.clone()).await.map(|value| value.to_string())
+                            let app = execution.as_ref().and_then(workflow::Execution::native_app);
+                            companion_chat::execute(app, runtime, session, &tool, &definitions, signal.clone())
+                                .await.map(|value| value.to_string())
                         }
                         Some(tool_contract::Handler::Knowledge) => learning::retrieve(state, home, owner, &tool.args),
                         Some(tool_contract::Handler::Learning) => learning::remember(state, home, owner, &tool.args),
@@ -5323,7 +5368,7 @@ fn run_turn_once<'a>(
                             .await
                         }
                         Some(tool_contract::Handler::ImageGeneration) => {
-                            if image_specialist {
+                            if image_specialist || bot.is_some() || execution.is_none() {
                                 image_generation::execute_pipeline(
                                     state, oauth, home, &owner.id, owner,
                                     &mut command_sessions, sandbox_plan.as_ref(),

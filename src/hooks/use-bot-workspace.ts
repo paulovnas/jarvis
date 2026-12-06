@@ -4,9 +4,10 @@ import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 import { moveBotSidebarEntry, moveBotSidebarSection, mutateBots, readBots, type BotMove, type BotsSnapshot, type BotTarget } from "@/core/bots";
 import { libraryError } from "@/core/library";
+import { updateChatSnapshot } from "@/core/chat-store";
 import type { LibraryController } from "./use-library";
 
-type Editor = { kind: BotTarget["kind"] | "section"; id?: string; sectionId?: string };
+type Editor = { kind: BotTarget["kind"] | "section"; id?: string; sectionId?: string; projectId?: string };
 
 export function useBotWorkspace(initial: BotsSnapshot | undefined, library: Pick<LibraryController, "snapshot" | "pending" | "select" | "deleteItem">) {
   const [snapshot, setSnapshot] = useState(initial);
@@ -17,7 +18,7 @@ export function useBotWorkspace(initial: BotsSnapshot | undefined, library: Pick
   const [openingError, setOpeningError] = useState<{ target: BotTarget; message: string } | null>(null);
   const mutation = useRef(false);
   const navigation = useRef(false);
-  const nextTarget = useRef<BotTarget | null>(null);
+  const nextTarget = useRef<{ target: BotTarget; projectBotId?: string } | null>(null);
   const version = useRef(0);
   const active = initial !== undefined;
   const refresh = useCallback(async () => {
@@ -39,27 +40,39 @@ export function useBotWorkspace(initial: BotsSnapshot | undefined, library: Pick
   }, [active, refresh]);
 
   const conversationId = library.snapshot?.selection.conversationId;
-  const selectedGroup = conversationId ? snapshot?.groups.find(group => group.conversationId === conversationId) : undefined;
-  const selectedBot = conversationId ? snapshot?.bots.find(bot => bot.conversationId === conversationId) : undefined;
+  const selectedGroup = conversationId ? snapshot?.groups.find(group => group.conversationId === conversationId
+    || group.botChats?.some(chat => chat.conversationId === conversationId)) : undefined;
+  const selectedProjectChat = selectedGroup?.botChats?.find(chat => chat.conversationId === conversationId);
+  const selectedBot = conversationId ? snapshot?.bots.find(bot => selectedProjectChat
+    ? bot.id === selectedProjectChat.botId : !bot.scopeProjectId && bot.conversationId === conversationId) : undefined;
   const selected: BotTarget | null = selectedGroup ? { kind: "group", id: selectedGroup.id } : selectedBot ? { kind: "bot", id: selectedBot.id } : null;
   const jarvito = snapshot?.bots.find(bot => bot.isDefault);
 
-  const open = async (target: BotTarget) => {
+  const open = async (target: BotTarget, projectBotId?: string) => {
     if (library.pending && !navigation.current) return;
-    nextTarget.current = target;
+    nextTarget.current = { target, projectBotId };
     setOpening(target);
     setOpeningError(null);
     if (navigation.current) return;
     navigation.current = true;
     try {
       while (nextTarget.current) {
-        const requested = nextTarget.current;
+        const { target: requested, projectBotId: botId } = nextTarget.current;
         nextTarget.current = null;
         try {
-          const id = await invoke<string>("open_bot_conversation", { target: requested });
+          let id: string | undefined;
+          if (botId) {
+            const projectId = requested.id;
+            const updated = await mutateBots("open_project_bot_chat", { projectId, botId });
+            version.current += 1;
+            setSnapshot(updated);
+            id = updated.groups.find(group => group.id === projectId)?.botChats?.find(chat => chat.botId === botId)?.conversationId;
+          } else {
+            id = await invoke<string>("open_bot_conversation", { target: requested });
+          }
           if (nextTarget.current) continue;
-          if (!await library.select({ kind: "conversation", id })) throw new Error("A conversa não pôde ser selecionada.");
-          if (!nextTarget.current) await refresh();
+          if (!id || !await library.select({ kind: "conversation", id })) throw new Error("A conversa não pôde ser selecionada.");
+          if (!botId && !nextTarget.current) await refresh();
         } catch (cause) {
           if (nextTarget.current) continue;
           const message = libraryError(cause, "Não foi possível abrir a conversa.");
@@ -70,6 +83,22 @@ export function useBotWorkspace(initial: BotsSnapshot | undefined, library: Pick
     } finally {
       navigation.current = false;
       setOpening(null);
+    }
+  };
+
+  const closeProjectChat = async (id: string) => {
+    if (!selectedGroup?.botChats?.some(chat => chat.conversationId === id)
+      || mutation.current || navigation.current || library.pending) return false;
+    mutation.current = true;
+    setPending(true);
+    try {
+      if (!await library.deleteItem({ kind: "conversation", id }, true)) return false;
+      updateChatSnapshot(id, () => null);
+      await refresh();
+      return true;
+    } finally {
+      mutation.current = false;
+      setPending(false);
     }
   };
 
@@ -85,10 +114,18 @@ export function useBotWorkspace(initial: BotsSnapshot | undefined, library: Pick
       version.current += 1;
       setSnapshot(updated);
       closeEditor();
-      if (kind && !editor?.id) {
-        const list = kind === "bot" ? "bots" : "groups";
-        const created = updated[list].find(item => !snapshot?.[list].some(previous => previous.id === item.id));
-        if (created) await open({ kind, id: created.id });
+      const destination = command === "save_bot" && selected?.kind === "bot"
+        ? updated.bots.find(item => item.id === selected.id)?.scopeProjectId : undefined;
+      if (destination && !navigation.current) {
+        await open({ kind: "group", id: destination });
+      } else if (kind && !editor?.id) {
+        if (kind === "bot") {
+          const created = updated.bots.find(item => !snapshot?.bots.some(previous => previous.id === item.id));
+          if (created && !created.scopeProjectId) await open({ kind, id: created.id });
+        } else {
+          const created = updated.groups.find(item => !snapshot?.groups.some(previous => previous.id === item.id));
+          if (created) await open({ kind, id: created.id });
+        }
       }
       return true;
     } catch (cause) {
@@ -138,6 +175,7 @@ export function useBotWorkspace(initial: BotsSnapshot | undefined, library: Pick
 
   const move = (placement: BotMove) => performMove(() => moveBotSidebarEntry(placement));
   const moveSection = (sectionId: string, beforeSectionId: string | null) => performMove(() => moveBotSidebarSection(sectionId, beforeSectionId));
+  const collapseSection = (sectionId: string, collapsed: boolean) => performMove(() => mutateBots("collapse_bot_section", { sectionId, collapsed }));
 
-  return { snapshot, selected, selectedBot, selectedGroup, jarvito, opening, openingError, open, editor, pending, error, showEditor, closeEditor, save, deleteGroup, move, moveSection };
+  return { snapshot, selected, selectedBot, selectedGroup, selectedProjectChat, jarvito, opening, openingError, open, closeProjectChat, editor, pending, error, showEditor, closeEditor, save, deleteGroup, move, moveSection, collapseSection };
 }

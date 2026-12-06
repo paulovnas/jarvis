@@ -1,11 +1,8 @@
-//! Antigravity image generation is independent of the conversational model.
+//! ChatGPT Images uses a signed-in Codex account independently of the chat model.
 //! Binary output lives in attachment storage; only metadata enters the journal.
-use super::{attachments, cancelled, provider::Sse, web_search::Config, AgentError};
+use super::{attachments, cancelled, web_search::Config, AgentError};
 use crate::{
-    openai_codex::{
-        antigravity::{user_agent, ENDPOINTS},
-        CodexCredential, OpenAiCodexState,
-    },
+    openai_codex::{CodexCredential, OpenAiCodexState, OPENAI_CODEX_BASE_URL},
     persistence::AppState,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -16,9 +13,8 @@ use std::{path::Path, time::Duration};
 use tauri::Manager;
 use tokio::sync::watch;
 
-pub(super) const MODEL: &str = "gemini-3.1-flash-image";
-const EVENT_LIMIT: usize = 28 * 1024 * 1024;
-const STREAM_LIMIT: usize = 64 * 1024 * 1024;
+pub(super) const MODEL: &str = "gpt-image-2";
+const RESPONSE_LIMIT: usize = 64 * 1024 * 1024;
 fn invalid(message: &str) -> AgentError {
     AgentError::new("image_generation", message)
 }
@@ -26,7 +22,7 @@ fn invalid(message: &str) -> AgentError {
 fn compatible(state: &AppState, home: &Path, alias: &str) -> bool {
     state.list_provider_accounts(home).is_ok_and(|accounts| {
         accounts.iter().any(|account| {
-            account.alias == alias && account.enabled && account.provider_kind == "antigravity"
+            account.alias == alias && account.enabled && account.provider_kind == "openai-codex"
         })
     })
 }
@@ -81,7 +77,7 @@ fn save(state: &AppState, home: &Path, alias: Option<String>) -> Result<Config, 
         .as_deref()
         .is_some_and(|alias| !compatible(state, home, alias))
     {
-        return Err(invalid("Selecione uma conta Antigravity ativa."));
+        return Err(invalid("Selecione uma conta ChatGPT ativa."));
     }
     state.with_connection(home, |db| {
         store_selection(db, alias.as_deref()).map_err(|_| AgentError::storage())
@@ -121,7 +117,7 @@ pub async fn set_image_generation_config(
         .map_err(|_| AgentError::internal())?
 }
 pub(super) fn definition() -> Value {
-    json!({"type":"function","name":"generate_image","description":"Create or edit images using the independently configured image account/model and required ComfyUI workflow. Optional image_ids reference owned attachments; variants requests up to four independent alternatives. Processing controls resize, background removal, interpolation upscale and verified exports. UI displays final images automatically. Returns metadata and paths, never base64. Only use for requested visual creation/editing; preserve successful sourceImageIds on errors and retry image_process instead of generating again.","parameters":{"type":"object","properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000},"aspect_ratio":{"type":"string","enum":["1:1","2:3","3:2","3:4","4:3","4:5","5:4","9:16","16:9","21:9"]},"image_ids":{"type":"array","items":{"type":"string"},"maxItems":4},"variants":{"type":"integer","minimum":1,"maximum":4,"default":1},"processing":super::image_tasks::processing_schema()},"required":["prompt"],"additionalProperties":false}})
+    json!({"type":"function","name":"generate_image","description":"Create or edit images using the independently configured image account/model and optional local processing. Optional image_ids reference owned attachments; variants requests up to four independent alternatives. Processing controls resize, background removal, interpolation upscale and verified exports. UI displays final images automatically. Returns metadata and paths, never base64. Only use for requested visual creation/editing; preserve successful sourceImageIds on errors and retry image_process instead of generating again.","parameters":{"type":"object","properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000},"aspect_ratio":{"type":"string","enum":["1:1","2:3","3:2","3:4","4:3","4:5","5:4","9:16","16:9","21:9"]},"image_ids":{"type":"array","items":{"type":"string"},"maxItems":4},"variants":{"type":"integer","minimum":1,"maximum":4,"default":1},"processing":super::image_tasks::processing_schema()},"required":["prompt"],"additionalProperties":false}})
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -160,181 +156,163 @@ fn arguments(args: &Value) -> Result<Arguments, AgentError> {
     Ok(args)
 }
 fn request_body(
-    credential: &CodexCredential,
     home: &Path,
     conversation: &str,
     args: &Arguments,
-) -> Result<Value, AgentError> {
-    let project = credential
-        .project_id
-        .as_ref()
-        .ok_or_else(|| invalid("Reconecte a conta Antigravity."))?;
-    let mut parts = vec![];
+) -> Result<(&'static str, Value), AgentError> {
+    let mut references = Vec::with_capacity(args.image_ids.len());
     for id in &args.image_ids {
         let item = attachments::metadata(home, conversation, id)?;
-        if item.kind != "image" {
-            return Err(invalid("A referência precisa ser uma imagem."));
+        if item.kind != "image"
+            || !matches!(
+                item.mime.as_str(),
+                "image/png" | "image/jpeg" | "image/webp"
+            )
+        {
+            return Err(invalid("Use imagens de referência em PNG, JPG ou WEBP."));
         }
         let bytes = attachments::bounded_read(
             &attachments::location(home, conversation, id)?.join("content"),
             attachments::MAX_BYTES,
         )?;
-        parts.push(json!({"inlineData":{"mimeType":"image/png","data":STANDARD.encode(bytes)}}));
+        references.push(
+            json!({"image_url":format!("data:{};base64,{}", item.mime, STANDARD.encode(bytes))}),
+        );
     }
-    parts.push(json!({"text":args.prompt}));
-    let mut config = json!({"responseModalities":["IMAGE"],"candidateCount":1});
-    if let Some(ratio) = &args.aspect_ratio {
-        config["imageConfig"] = json!({"aspectRatio":ratio});
+    let (prompt, size) = match args.aspect_ratio.as_deref() {
+        Some("1:1") => (args.prompt.clone(), "1024x1024"),
+        Some("2:3") => (args.prompt.clone(), "1024x1536"),
+        Some("3:2") => (args.prompt.clone(), "1536x1024"),
+        Some(ratio) => (
+            format!("{}\nPreferred aspect ratio: {ratio}.", args.prompt),
+            "auto",
+        ),
+        None => (args.prompt.clone(), "auto"),
+    };
+    let mut body =
+        json!({"model":MODEL,"prompt":prompt,"size":size,"quality":"auto","background":"opaque"});
+    if references.is_empty() {
+        Ok(("generations", body))
+    } else {
+        body["images"] = json!(references);
+        Ok(("edits", body))
     }
-    Ok(
-        json!({"project":project,"model":MODEL,"userAgent":"antigravity","requestType":"agent","requestId":format!("agent-{}",crate::library::new_id()?),"request":{"contents":[{"role":"user","parts":parts}],"generationConfig":config}}),
-    )
 }
 
-#[derive(Default)]
-struct Output {
-    images: Vec<Vec<u8>>,
-    text: String,
-    finished: bool,
-    bytes: usize,
+#[derive(Deserialize)]
+struct ImageResponse {
+    data: Vec<ImageData>,
 }
-impl Output {
-    fn event(&mut self, event: &Value) -> Result<(), AgentError> {
-        let response = event.get("response").unwrap_or(event);
-        if !event["error"].is_null() || !response["error"].is_null() {
-            return Err(invalid("O Antigravity não conseguiu gerar a imagem."));
-        }
-        if response["promptFeedback"]["blockReason"].is_string() {
-            return Err(invalid(
-                "O provedor bloqueou a geração desta imagem. Revise o pedido.",
-            ));
-        }
-        let candidate = &response["candidates"][0];
-        if let Some(reason) = candidate["finishReason"].as_str() {
-            if reason != "STOP" {
+
+#[derive(Deserialize)]
+struct ImageData {
+    b64_json: String,
+}
+
+fn image_extension(bytes: &[u8]) -> Option<&'static str> {
+    match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Png) => Some("png"),
+        Ok(image::ImageFormat::Jpeg) => Some("jpg"),
+        Ok(image::ImageFormat::WebP) => Some("webp"),
+        _ => None,
+    }
+}
+
+fn decode_response(bytes: &[u8]) -> Result<Vec<Vec<u8>>, AgentError> {
+    let response: ImageResponse = serde_json::from_slice(bytes)
+        .map_err(|_| invalid("O ChatGPT retornou uma resposta de imagem inválida."))?;
+    if response.data.is_empty() || response.data.len() > 4 {
+        return Err(invalid("O ChatGPT não retornou um lote de imagens válido."));
+    }
+    response
+        .data
+        .into_iter()
+        .map(|image| {
+            let bytes = STANDARD
+                .decode(image.b64_json)
+                .map_err(|_| invalid("O ChatGPT retornou uma imagem inválida."))?;
+            if bytes.len() > attachments::MAX_BYTES || image_extension(&bytes).is_none() {
                 return Err(invalid(
-                    "O provedor interrompeu a geração. Revise o pedido e tente novamente.",
+                    "A imagem retornada é inválida ou excede o limite de tamanho.",
                 ));
             }
-            self.finished = true;
-        }
-        if let Some(parts) = candidate["content"]["parts"].as_array() {
-            for part in parts {
-                // Thought parts and signatures are not generated artifacts.
-                if part["thought"] == true {
-                    continue;
-                }
-                if let Some(text) = part["text"].as_str() {
-                    self.text.extend(
-                        text.chars()
-                            .take(4000usize.saturating_sub(self.text.chars().count())),
-                    );
-                }
-                if let Some(inline) = part.get("inlineData").or_else(|| part.get("inline_data")) {
-                    let mime = inline["mimeType"]
-                        .as_str()
-                        .or_else(|| inline["mime_type"].as_str())
-                        .unwrap_or("");
-                    if !["image/png", "image/jpeg", "image/webp"].contains(&mime) {
-                        return Err(invalid(
-                            "O provedor retornou um formato de imagem não suportado.",
-                        ));
-                    }
-                    let encoded = inline["data"]
-                        .as_str()
-                        .filter(|data| data.len() <= EVENT_LIMIT)
-                        .ok_or_else(|| invalid("Imagem inválida ou muito grande."))?;
-                    let bytes = STANDARD
-                        .decode(encoded)
-                        .map_err(|_| invalid("O provedor retornou uma imagem inválida."))?;
-                    if bytes.is_empty() || image::guess_format(&bytes).is_err() {
-                        return Err(invalid("O provedor retornou uma imagem inválida."));
-                    }
-                    // Some streams repeat the final candidate; avoid duplicate attachments.
-                    if self.images.contains(&bytes) {
-                        continue;
-                    }
-                    self.bytes += bytes.len();
-                    if bytes.len() > attachments::MAX_BYTES
-                        || self.bytes > 40 * 1024 * 1024
-                        || self.images.len() >= 4
-                    {
-                        return Err(invalid("As imagens geradas excederam o limite de tamanho."));
-                    }
-                    self.images.push(bytes);
-                }
-            }
-        }
-        Ok(())
-    }
-    fn validate(&self) -> Result<(), AgentError> {
-        if !self.finished {
-            return Err(invalid(
-                "A geração foi interrompida antes de concluir. Tente novamente.",
-            ));
-        }
-        if self.images.is_empty() {
-            return Err(invalid(
-                "O modelo não retornou uma imagem. Revise o pedido e tente novamente.",
-            ));
-        }
-        Ok(())
-    }
+            Ok(bytes)
+        })
+        .collect()
 }
+
 async fn receive(
     mut response: reqwest::Response,
     mut signal: watch::Receiver<bool>,
-) -> Result<Output, AgentError> {
+) -> Result<Vec<Vec<u8>>, AgentError> {
     if !response.status().is_success() {
         return Err(invalid(match response.status().as_u16() {
-            401 | 403 => {
-                "O Antigravity recusou o acesso. Reconecte a conta e confira o acesso ao modelo."
-            }
-            404 => "Gemini 3.1 Flash Image não está disponível nesta conta.",
+            401 => "Reconecte a conta ChatGPT nas configurações de provedores.",
+            403 | 404 => "O ChatGPT não liberou o GPT Image 2 para esta conta.",
             429 => "O limite de geração de imagens foi atingido. Tente mais tarde.",
-            _ => "Não foi possível gerar a imagem no Antigravity. Tente novamente.",
+            400 | 422 => "O ChatGPT recusou o pedido de imagem. Revise a descrição e as referências.",
+            _ => "Não foi possível gerar a imagem no ChatGPT. Confira a conexão antes de tentar de novo.",
         }));
     }
-    let mut parser = Sse::default();
-    let mut output = Output::default();
-    let mut size = 0;
+    let mut body = Vec::new();
     loop {
-        let chunk = tokio::select! { biased; _ = cancelled(&mut signal) => return Err(AgentError::cancelled()), chunk = response.chunk() => chunk.map_err(|_| invalid("A conexão foi interrompida durante a geração."))? };
-        let eof = chunk.is_none();
-        let bytes = chunk.as_deref().unwrap_or(b"\n\n");
-        size += bytes.len();
-        if size > STREAM_LIMIT {
-            return Err(invalid("A resposta da imagem excedeu o limite de tamanho."));
+        let chunk = tokio::select! {
+            biased;
+            _ = cancelled(&mut signal) => return Err(AgentError::cancelled()),
+            chunk = response.chunk() => chunk.map_err(|_| invalid("A conexão foi interrompida durante a geração."))?,
+        };
+        let Some(bytes) = chunk else {
+            break;
+        };
+        if body.len() + bytes.len() > RESPONSE_LIMIT {
+            return Err(invalid("A resposta de imagem excedeu o limite de tamanho."));
         }
-        for event in parser.push_bounded(bytes, EVENT_LIMIT)? {
-            output.event(&event)?;
-        }
-        if eof {
-            output.validate()?;
-            return Ok(output);
-        }
+        body.extend_from_slice(&bytes);
     }
+    decode_response(&body)
 }
+
+async fn send_images(
+    client: &reqwest::Client,
+    base_url: &str,
+    action: &str,
+    body: &Value,
+    credential: &CodexCredential,
+    signal: watch::Receiver<bool>,
+) -> Result<Vec<Vec<u8>>, AgentError> {
+    let response = client
+        .post(format!("{base_url}/codex/images/{action}"))
+        .bearer_auth(&credential.access)
+        .header("chatgpt-account-id", &credential.account_id)
+        .header("originator", "jarvis")
+        .header("x-codex-image-turn-id", crate::library::new_id()?)
+        .header("accept", "application/json")
+        .json(body)
+        .send()
+        .await
+        .map_err(|_| invalid("Não foi possível conectar ao ChatGPT para gerar a imagem."))?;
+    receive(response, signal).await
+}
+
 fn persist(
     home: &Path,
     conversation: &str,
     alias: &str,
-    output: Output,
+    output: Vec<Vec<u8>>,
 ) -> Result<String, AgentError> {
-    output.validate()?;
     let mut images: Vec<attachments::Attachment> = vec![];
-    for (index, bytes) in output.images.iter().enumerate() {
-        let extension = match image::guess_format(bytes) {
-            Ok(image::ImageFormat::Jpeg) => "jpg",
-            Ok(image::ImageFormat::WebP) => "webp",
-            _ => "png",
-        };
-        match attachments::store(
-            home,
-            conversation,
-            &format!("imagem-{}.{}", index + 1, extension),
-            bytes,
-        ) {
+    for (index, bytes) in output.iter().enumerate() {
+        let saved = image_extension(bytes)
+            .ok_or_else(|| invalid("O ChatGPT retornou uma imagem inválida."))
+            .and_then(|extension| {
+                attachments::store(
+                    home,
+                    conversation,
+                    &format!("imagem-{}.{}", index + 1, extension),
+                    bytes,
+                )
+            });
+        match saved {
             Ok(item) => images.push(item),
             Err(error) => {
                 return Err(preserve_sources(
@@ -353,7 +331,7 @@ fn persist(
             attachments::location(home, conversation, &item.id).map(|path| path.join("source"))
         })
         .collect::<Result<_, _>>()?;
-    Ok(json!({"kind":"generated_image","accountAlias":alias,"model":MODEL,"images":images,"sourcePaths":paths,"text":output.text}).to_string())
+    Ok(json!({"kind":"generated_image","accountAlias":alias,"model":MODEL,"images":images,"sourcePaths":paths,"text":""}).to_string())
 }
 pub(super) async fn execute(
     state: &AppState,
@@ -367,22 +345,21 @@ pub(super) async fn execute(
     let operation = async {
         let args = arguments(args)?;
         let config = load(state, home)?;
-        let alias = config.account_alias.filter(|alias| config.model.as_deref() == Some(MODEL) && compatible(state, home, alias)).ok_or_else(|| invalid("Geração de imagens indisponível. Selecione uma conta Antigravity nas configurações."))?;
+        let alias = config.account_alias.filter(|alias| config.model.as_deref() == Some(MODEL) && compatible(state, home, alias)).ok_or_else(|| invalid("Geração de imagens indisponível. Selecione uma conta ChatGPT em Configurações → Provedores → Gerar imagens."))?;
         let (auth_state, auth_oauth, auth_home, auth_alias) = (
             state.clone(),
             oauth.clone(),
             home.to_path_buf(),
             alias.clone(),
         );
-        let (credential, _) = tauri::async_runtime::spawn_blocking(move || {
-            auth_oauth.inference_model(&auth_state, &auth_home, &auth_alias, MODEL, None)
+        let credential = tauri::async_runtime::spawn_blocking(move || {
+            auth_oauth.image_credential(&auth_state, &auth_home, &auth_alias)
         })
         .await
         .map_err(|_| AgentError::internal())??;
         let (body_home, body_conversation) = (home.to_path_buf(), conversation.to_owned());
-        let body_credential = credential.clone();
-        let body = tauri::async_runtime::spawn_blocking(move || {
-            request_body(&body_credential, &body_home, &body_conversation, &args)
+        let (action, body) = tauri::async_runtime::spawn_blocking(move || {
+            request_body(&body_home, &body_conversation, &args)
         })
         .await
         .map_err(|_| AgentError::internal())??;
@@ -393,31 +370,22 @@ pub(super) async fn execute(
         {
             return Err(invalid("A configuração de imagens mudou. Tente novamente."));
         }
-        let endpoint = credential
-            .antigravity_endpoint
-            .as_deref()
-            .filter(|endpoint| ENDPOINTS.contains(endpoint))
-            .unwrap_or(ENDPOINTS[0]);
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(20))
             .timeout(Duration::from_secs(300))
             .build()
             .map_err(|_| AgentError::internal())?;
-        let response = client
-            .post(format!(
-                "{endpoint}/v1internal:streamGenerateContent?alt=sse"
-            ))
-            .bearer_auth(&credential.access)
-            .header("user-agent", user_agent())
-            .header("accept", "text/event-stream")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| invalid("Não foi possível conectar ao Antigravity."))?;
-        receive(response, signal.clone())
-            .await
-            .map(|output| (alias, output))
+        send_images(
+            &client,
+            OPENAI_CODEX_BASE_URL,
+            action,
+            &body,
+            &credential,
+            signal.clone(),
+        )
+        .await
+        .map(|output| (alias, output))
     };
     let (alias, output) = tokio::select! { biased; _ = cancelled(&mut cancel_signal) => return Err(AgentError::cancelled()), result = tokio::time::timeout(Duration::from_secs(300), operation) => result.map_err(|_| invalid("A geração excedeu 5 minutos. Tente novamente."))?? };
     if *signal.borrow_and_update() {
@@ -443,12 +411,26 @@ pub(super) async fn execute_pipeline(
     signal: watch::Receiver<bool>,
 ) -> Result<String, AgentError> {
     let request = arguments(args)?;
-    // Missing local dependencies or invalid exports must fail before a paid call.
-    crate::core::comfyui::runtime(home).map_err(AgentError::from)?;
-    super::image_tasks::validate_export(
-        &session.root,
-        request.processing.output_directory.as_deref(),
-    )?;
+    let processing = request.processing.width.is_some()
+        || request.processing.height.is_some()
+        || request.processing.upscale
+        || request.processing.remove_background
+        || request.processing.format != "png"
+        || request.processing.output_directory.is_some();
+    if processing {
+        if session.global() && request.processing.output_directory.is_some() {
+            return Err(invalid(
+                "Na conversa pessoal, as imagens são entregues como anexos.",
+            ));
+        }
+        crate::core::comfyui::runtime(home).map_err(AgentError::from)?;
+        super::image_tasks::validate_export(
+            &session.root,
+            request.processing.output_directory.as_deref(),
+        )?;
+    }
+    let mut images = Vec::new();
+    let mut source_paths = Vec::new();
     let mut ids = Vec::new();
     let mut original = json!({});
     for _ in 0..request.variants {
@@ -462,12 +444,25 @@ pub(super) async fn execute_pipeline(
                         .flatten()
                         .filter_map(|image| image["id"].as_str().map(str::to_owned)),
                 );
+                images.extend(original["images"].as_array().into_iter().flatten().cloned());
+                source_paths.extend(
+                    original["sourcePaths"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .cloned(),
+                );
                 if ids.len() > 4 {
                     return Err(preserve_sources(invalid("O provedor entregou mais de quatro imagens. As originais foram preservadas; processe-as em lotes de até quatro."), &ids));
                 }
             }
             Err(cause) => return Err(preserve_sources(cause, &ids)),
         }
+    }
+    if !processing {
+        original["images"] = json!(images);
+        original["sourcePaths"] = json!(source_paths);
+        return Ok(original.to_string());
     }
     let processed = super::image_tasks::execute(
         state,

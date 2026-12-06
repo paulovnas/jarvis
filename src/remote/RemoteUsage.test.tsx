@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { RemoteUsage, type RemoteUsageAccount } from "./RemoteUsage";
+import { remoteUsageSchema, type RemoteUsageAccount } from "./client";
+import { RemoteUsage } from "./RemoteUsage";
 
 afterEach(() => vi.restoreAllMocks());
 const now = 1_800_000_000_000;
@@ -19,6 +20,18 @@ it("identifies Muse subscription quotas with their reported windows", async () =
   const region = await screen.findByRole("region", { name: "Limites de Muse Code" });
   expect(within(region).getByRole("img", { name: "Muse Code" })).toBeVisible();
   expect(within(region).getByRole("progressbar", { name: "Codex 5h restante" })).toHaveAttribute("aria-valuenow", "70");
+});
+
+it("accepts the Grok quota from the remote usage API and shows its renewal", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const user = userEvent.setup();
+  const grok = account({ alias: "xai-oauth-pessoal", displayName: "Grok", providerKind: "xai-oauth", plan: null, windows: [{ ...account().windows[1], group: "Grok", remainingPercent: 82 }] });
+  render(<RemoteUsage load={() => Promise.resolve(remoteUsageSchema.parse([grok]))} />);
+  await user.click(screen.getByRole("button", { name: "Limites dos provedores" }));
+  const region = await screen.findByRole("region", { name: "Limites de Grok" });
+  expect(within(region).getByRole("img", { name: "xAI OAuth" })).toBeVisible();
+  expect(within(region).getByRole("progressbar", { name: "Grok Semanal restante" })).toHaveAttribute("aria-valuenow", "82");
+  expect(within(region).getByText("Renova em 3d 12h")).toBeVisible();
 });
 
 it("identifies Go by its display name and displays its monthly 30-day pace marker and reserve", async () => {

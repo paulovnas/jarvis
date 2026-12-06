@@ -4,9 +4,20 @@ export const JARVITO_CHAT_ID = "00000000000000000000000000000003";
 import { pendingQuestionSchema } from "./questions";
 import { directTaskSchema, readChat, turnOptionsSchema } from "./chat";
 
+export const companionReplyEvent = "companion:bot-reply";
+export const companionConversationReadEvent = "companion:conversation-read";
+export const companionReadReceiptSchema = z.object({ conversationId: z.string(), revision: z.number().int().nonnegative() });
+export const companionReplyNoticeSchema = companionReadReceiptSchema.extend({
+  sender: z.object({ id: z.string(), name: z.string() }).optional(),
+  preview: z.string().optional(),
+  delivery: z.boolean().default(false),
+});
+export type CompanionReplyNotice = z.infer<typeof companionReplyNoticeSchema>;
+
 export const companionStatusSchema = z.enum(["running", "waiting", "reconnecting", "completed", "failed", "idle"]);
 export const companionItemSchema = z.object({
   conversationId: z.string(), agentId: z.string().nullable(), projectId: z.string(), projectName: z.string(),
+  botId: z.string().optional(), botReplying: z.boolean().default(false),
   global: z.boolean().default(false),
   title: z.string(), role: z.string(), status: companionStatusSchema,
   tasks: z.array(directTaskSchema).default([]),

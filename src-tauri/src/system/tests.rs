@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn brand_accent_defaults_for_old_preferences_and_persists_custom_color() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("system.json");
+    std::fs::write(&path, r#"{"preventSleep":"active"}"#).unwrap();
+    let mut store = Store::open(path.clone()).unwrap();
+    assert_eq!(store.preferences.accent_color, "#c5de78");
+    let mut selected = store.preferences.clone();
+    selected.accent_color = "#c7a5ee".into();
+    store.save(selected.clone()).unwrap();
+    assert_eq!(Store::open(path).unwrap().preferences, selected);
+    selected.accent_color = "url(file:///invalid)".into();
+    assert!(selected.validate().is_err());
+}
+
+#[test]
 fn missing_operation_mode_defaults_to_yolo_and_explicit_supervision_survives_reload() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("system.json");
@@ -420,6 +435,8 @@ fn preferences_restore_all_modes_without_touching_layout() {
     for mode in [SleepMode::Active, SleepMode::Open, SleepMode::Off] {
         let preferences = Preferences {
             operation_mode: OperationMode::Supervised,
+            accent_color: "#79b5fa".into(),
+            user_display_name: "Paulo".into(),
             prevent_sleep: mode,
             close_behavior: CloseBehavior::default(),
             notifications: mode != SleepMode::Off,
@@ -466,6 +483,8 @@ fn unreadable_preferences_are_preserved_and_failed_saves_do_not_change_runtime()
     assert!(store
         .save(Preferences {
             operation_mode: OperationMode::Supervised,
+            accent_color: DEFAULT_ACCENT_COLOR.into(),
+            user_display_name: String::new(),
             prevent_sleep: SleepMode::Open,
             close_behavior: CloseBehavior::default(),
             notifications: true,

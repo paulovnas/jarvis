@@ -78,6 +78,7 @@ export function useLibrary() {
     command: string,
     args: Record<string, unknown>,
     success?: string,
+    notifyFailure = false,
   ): Promise<boolean> => {
     if (mutation.current) return false;
     mutation.current = true;
@@ -92,13 +93,11 @@ export function useLibrary() {
       if (success) toast.success(success);
       return true;
     } catch (cause) {
-      if (generation.current === request)
-        setError(
-          libraryError(
-            cause,
-            "Não foi possível concluir a operação. Tente novamente.",
-          ),
-        );
+      if (generation.current === request) {
+        const message = libraryError(cause, "Não foi possível concluir a operação. Tente novamente.");
+        setError(message);
+        if (notifyFailure) toast.error(message);
+      }
       return false;
     } finally {
       mutation.current = false;
@@ -120,10 +119,7 @@ export function useLibrary() {
     error,
     refresh,
     clearError: () => setError(null),
-    createWorkspace: (name: string) =>
-      perform("create_workspace", { name }, "Espaço criado"),
-    addProject: (workspaceId: string) =>
-      perform("add_project", { workspaceId }, "Projeto adicionado"),
+    addProject: () => perform("add_project", {}, "Projeto adicionado"),
     createConversation: (projectId: string) =>
       perform("create_conversation", { projectId }, "Conversa criada"),
     createGlobalConversation: () =>
@@ -134,12 +130,10 @@ export function useLibrary() {
       perform("change_global_directory", {}, "Pasta de trabalho global atualizada"),
     updateProject: (id: string, update: ProjectUpdate) =>
       perform("update_project", { id, ...update }, "Projeto atualizado"),
-    moveProject: (id: string, workspaceId: string) =>
-      perform("move_project_workspace", { id, workspaceId }, "Projeto movido"),
     renameConversation: (id: string, title: string) =>
       perform("rename_conversation", { id, title }, "Conversa atualizada"),
-    deleteItem: (target: LibraryDeleteTarget) =>
-      perform("delete_library_item", { target, confirmed: true }, target.kind === "workspace" ? "Espaço e históricos excluídos" : target.kind === "project" ? "Projeto e históricos excluídos" : "Conversa excluída"),
+    deleteItem: (target: LibraryDeleteTarget, notifyFailure = false) =>
+      perform("delete_library_item", { target, confirmed: true }, target.kind === "project" ? "Projeto e históricos excluídos" : "Conversa excluída", notifyFailure),
     select: (target: LibraryTarget) =>
       perform("select_library_item", { target }),
   };

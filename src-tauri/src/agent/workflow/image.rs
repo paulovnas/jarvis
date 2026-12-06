@@ -4,7 +4,7 @@ use super::*;
 pub(in crate::agent) fn definition(specialist: bool) -> Value {
     let mut definition = super::super::image_generation::definition();
     if !specialist {
-        definition["description"] = json!("Delegate requested image creation or editing to Jarvis's managed Gerador de imagens specialist. Pass the user's visual intent, reference attachment IDs and requested processing controls. It uses the independently configured image account/model and required ComfyUI pipeline, with its own durable history and cancellation. Waits for final results and displays verified image attachments automatically; never produces images directly through the conversational provider. Do not duplicate the returned previews in Markdown.");
+        definition["description"] = json!("Delegate requested image creation or editing to Jarvis's managed Gerador de imagens specialist. Pass the user's visual intent, reference attachment IDs and requested processing controls. It uses the independently configured image account/model and optional ComfyUI processing, with its own durable history and cancellation. Waits for final results and displays verified image attachments automatically; never produces images directly through the conversational provider. Do not duplicate the returned previews in Markdown.");
     }
     definition
 }

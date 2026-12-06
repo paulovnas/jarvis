@@ -137,7 +137,7 @@ async fn check(app: &tauri::AppHandle, preferences: &std::path::Path) -> Result<
         "Recentes",
         "Conversa recente\tGlobal",
         "---",
-        "Abrir Jarvis",
+        "Abrir Mutira",
         "---",
         "Configurações",
         "Sobre",

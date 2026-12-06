@@ -30,7 +30,7 @@ function formatConnectionDate(timestamp: number): string {
   });
 }
 
-export function ProviderAccountCard({ account, onDisconnect, onEnabledChange, onDisplayNameChange, onUsageChange, onUsageAlertChange, onModelEnabledChange, onRefreshModels, refreshing = false, onReviewAgents, onEdit, onReauthorize, saving = false }: {
+export function ProviderAccountCard({ account, onDisconnect, onEnabledChange, onDisplayNameChange, onUsageChange, onUsageAlertChange, onModelEnabledChange, onRefreshModels, refreshing = false, onEdit, onReauthorize, saving = false }: {
   account: ProviderAccount;
   onDisconnect: (alias: string) => void;
   onEnabledChange: (alias: string, enabled: boolean) => void;
@@ -40,7 +40,6 @@ export function ProviderAccountCard({ account, onDisconnect, onEnabledChange, on
   onModelEnabledChange?: (alias: string, modelId: string, enabled: boolean) => void;
   onRefreshModels?: (alias: string) => void;
   refreshing?: boolean;
-  onReviewAgents?: (tab: "flows" | "agents") => void;
   saving?: boolean;
   onEdit?: (account: ProviderAccount) => void;
   onReauthorize?: (account: ProviderAccount) => void;
@@ -61,15 +60,16 @@ export function ProviderAccountCard({ account, onDisconnect, onEnabledChange, on
   }, [open]);
   const custom = account.providerKind === "custom";
   const keyProvider = account.providerKind === "opencode-go";
+  const xai = account.providerKind === "xai-oauth";
   const summaryId = useId();
   const activeModels = enabledModels(account);
   const activeModelIds = new Set(activeModels.map(model => model.id));
   const disabledModelIds = new Set(account.disabledModels);
-  const affectedAgents = account.modelsAvailable ? (references ?? []).filter(reference =>
+  const affectedBots = account.modelsAvailable ? (references ?? []).filter(reference =>
     reference.choice.account === account.alias
-    && (reference.kind === "builtin_agent" || reference.kind === "custom_agent")
+    && reference.kind === "bot"
     && !activeModelIds.has(reference.choice.model)
-    && (!account.modelsStale || disabledModelIds.has(reference.choice.model)),
+    && ((!account.modelsStale && !account.modelsReference) || disabledModelIds.has(reference.choice.model)),
   ) : [];
   const modelSummary = !account.enabled ? "Desativada" : !account.modelsAvailable
     ? "Modelos indisponíveis"
@@ -141,22 +141,18 @@ export function ProviderAccountCard({ account, onDisconnect, onEnabledChange, on
               <span aria-hidden="true">Limites na statusbar</span>
               <Switch aria-label={`Limites de ${displayName} na statusbar`} checked={account.showUsage !== false} disabled={saving} onCheckedChange={show => onUsageChange?.(account.alias, show, account.showThirdPartyUsage === true)} className="cursor-pointer" />
             </label>
-            {account.providerKind !== "antigravity" && <ProviderUsageWindowSettings
+            {!xai && <ProviderUsageWindowSettings
               providerName={displayName}
               showFiveHourUsage={account.showFiveHourUsage}
               showWeeklyUsage={account.showWeeklyUsage}
               disabled={saving || !account.enabled || account.showUsage === false || !onUsageChange}
               onChange={(showFiveHourUsage, showWeeklyUsage) => onUsageChange?.(account.alias, account.showUsage !== false, account.showThirdPartyUsage === true, showFiveHourUsage, showWeeklyUsage)}
             />}
-            {account.providerKind === "antigravity" && <label className="flex cursor-pointer items-center justify-between gap-3 text-xs">
-              <span aria-hidden="true">Incluir modelos de terceiros</span>
-              <Switch aria-label={`Incluir modelos de terceiros de ${displayName}`} checked={account.showThirdPartyUsage === true} disabled={saving} onCheckedChange={show => onUsageChange?.(account.alias, account.showUsage !== false, show)} className="cursor-pointer" />
-            </label>}
-          </div><ProviderUsageAlertSettings key={`${account.usageAlert?.window ?? "off"}/${account.usageAlert?.remainingPercent ?? 20}`} account={account} saving={saving || !onUsageAlertChange} onChange={(alias, alert) => onUsageAlertChange?.(alias, alert)} /></>}
+          </div>{!xai && <ProviderUsageAlertSettings key={`${account.usageAlert?.window ?? "off"}/${account.usageAlert?.remainingPercent ?? 20}`} account={account} saving={saving || !onUsageAlertChange} onChange={(alias, alert) => onUsageAlertChange?.(alias, alert)} />}</>}
           <Separator />
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><span className="text-xs font-medium text-muted-foreground">Modelos para seleção</span><Badge variant="secondary">{activeModels.length}/{account.models.length}</Badge></div>{!custom && <Button type="button" size="sm" variant="outline" disabled={saving || refreshing || !account.enabled || !onRefreshModels} onClick={() => onRefreshModels?.(account.alias)} className="cursor-pointer"><RefreshCw aria-hidden="true" data-icon="inline-start" className={refreshing ? "animate-spin" : undefined} />{refreshing ? "Consultando…" : "Atualizar modelos"}</Button>}</div>
-            <p className="text-xs leading-5 text-muted-foreground">{custom ? "Escolha quais modelos cadastrados neste endpoint poderão ser usados. Para mudar o catálogo, edite a conta Custom." : "A consulta pode demorar. Modelos novos são ativados automaticamente. Modelos retirados pelo provedor deixam de aparecer; agentes que ainda os usam precisam de outro modelo."}</p>
+            <p className="text-xs leading-5 text-muted-foreground">{account.modelsReference ? "Lista de referência do Grok. A disponibilidade para sua conta é confirmada ao usar cada modelo." : custom ? "Escolha quais modelos cadastrados neste endpoint poderão ser usados. Para mudar o catálogo, edite a conta Custom." : "A consulta pode demorar. Modelos novos são ativados automaticamente. Modelos retirados pelo provedor deixam de aparecer; bots que ainda os usam precisam de outro modelo."}</p>
             {!account.enabled ? <p className="text-muted-foreground">Ative a conta para disponibilizar seus modelos.</p> : !account.modelsAvailable ? (
               <p className="text-muted-foreground">Não foi possível consultar os modelos agora.</p>
             ) : account.models.length === 0 ? (
@@ -172,8 +168,8 @@ export function ProviderAccountCard({ account, onDisconnect, onEnabledChange, on
               </div>
             )}
           </div>
-          {affectedAgents.length > 0 && <div role="alert" className="space-y-2 rounded-md border border-onedark-yellow/30 bg-onedark-yellow/5 p-3 text-xs"><p className="font-medium text-foreground">{affectedAgents.length} {affectedAgents.length === 1 ? "agente precisa" : "agentes precisam"} revisar o modelo</p><ul className="space-y-1 text-muted-foreground">{affectedAgents.map(reference => <li key={reference.id}><span className="text-foreground">{reference.label}</span>{reference.details[0] && <span> ({reference.details[0]})</span>} · <span className="font-mono">{reference.choice.model}</span> {disabledModelIds.has(reference.choice.model) ? "desativado" : "retirado do catálogo"}</li>)}</ul>{onReviewAgents && <Button type="button" variant="outline" size="sm" onClick={() => { setOpen(false); onReviewAgents(affectedAgents.some(reference => reference.kind === "custom_agent") ? "agents" : "flows"); }} className="cursor-pointer">Revisar nos Fluxos</Button>}</div>}
-          {referenceError && <p role="status" className="text-xs text-muted-foreground">Não foi possível verificar os agentes vinculados agora.</p>}
+          {affectedBots.length > 0 && <div role="alert" className="space-y-2 rounded-md border border-onedark-yellow/30 bg-onedark-yellow/5 p-3 text-xs"><p className="font-medium text-foreground">{affectedBots.length} {affectedBots.length === 1 ? "bot precisa" : "bots precisam"} revisar o modelo</p><ul className="space-y-1 text-muted-foreground">{affectedBots.map(reference => <li key={reference.id}><span className="text-foreground">{reference.label}</span>{reference.details.includes("Modelo secundário") && <span> (reserva)</span>} · <span className="font-mono">{reference.choice.model}</span> {disabledModelIds.has(reference.choice.model) ? "desativado" : "retirado do catálogo"}</li>)}</ul></div>}
+          {referenceError && <p role="status" className="text-xs text-muted-foreground">Não foi possível verificar os bots vinculados agora.</p>}
         </div>
         <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-between gap-3 sm:justify-between">
           <label className="flex cursor-pointer items-center gap-2 text-xs">

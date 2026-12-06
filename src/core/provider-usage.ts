@@ -29,7 +29,7 @@ export function availableUsageAlertWindows(windows: UsageWindow[], includeThirdP
   const order: UsageAlertWindow[] = ["five_hour", "weekly"];
   return order.filter(window => available.has(window));
 }
-export function aliasSuffix(alias: string) { return alias.replace(/^(openai-codex|antigravity|opencode-go)-/, ""); }
+export function aliasSuffix(alias: string) { return alias.replace(/^(openai-codex|opencode-go)-/, ""); }
 export function planLabel(plan: string | null | undefined, accountType: string) {
   if (plan) {
     const value = plan.toLowerCase();

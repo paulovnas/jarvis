@@ -305,7 +305,7 @@ async fn drive(
                 exec.deliver(session)?;
             }
             let mut continuation = pending_input(session, &mut bridge.delivered_wire)?;
-            if let Some(feedback) = bridge.completion_feedback().await? {
+            if let Some(feedback) = bridge.completion_feedback(&continuation).await? {
                 if !reminders.insert(feedback.clone()) {
                     return Err(AgentError::new(
                         "claude_incomplete",
@@ -748,6 +748,13 @@ fn with_native_images(
                 response["isError"] = json!(true);
                 response["content"] = json!([{"type":"text","text":error.message}]);
             }
+        }
+    } else if computer::driver::captures(name) && response["isError"] != true {
+        let blocks = response["content"].as_array_mut().ok_or_else(AgentError::internal)?;
+        if let Some(images) = blocks.first().and_then(|block| block["text"].as_str())
+            .and_then(|output| bridge.computer_capture(output))
+        {
+            blocks.extend(images);
         }
     }
     Ok(response)

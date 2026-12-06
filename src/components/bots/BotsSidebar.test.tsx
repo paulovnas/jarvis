@@ -19,11 +19,31 @@ describe("bot sidebar organization", () => {
     render(<BotsSidebar {...shared} order={[groupTarget, { kind: "bot", id: jarvito.id }, botTarget]} onMove={vi.fn()} />);
     const orderedButtons = screen.getAllByRole("button", { name: /^(Jarvito|Equipe|Aurora)/ });
     expect(orderedButtons.map(button => button.textContent)).toEqual([
-      "JarvitoSeu assistente principal", "Equipe1 participante · Admin Aurora", "Aurora",
+      "JarvitoBot principal", "Equipe1 participante · Admin Aurora", "Aurora",
     ]);
     expect(screen.queryByRole("button", { name: "Mover Jarvito" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Editar Equipe" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Editar seção Trabalho" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Editar seção Trabalho" })).not.toBeInTheDocument();
+  });
+
+  it("restores a folded section, renames it from its context menu and hides project bots", async () => {
+    const user = userEvent.setup();
+    const onCollapse = vi.fn().mockResolvedValue(true);
+    const onEdit = vi.fn();
+    const projectBot = { ...aurora, id: "writer", name: "Redator", scopeProjectId: team.id };
+    const roster = { ...shared, bots: [jarvito, { ...aurora, sectionId: "work" }, projectBot], onCollapse, onEdit };
+    const view = render(<BotsSidebar {...roster} sections={[{ ...sections[0], collapsed: true }]} />);
+    const section = screen.getByRole("button", { name: "Trabalho" });
+    expect(section).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Aurora" })).not.toBeInTheDocument();
+    fireEvent.contextMenu(section);
+    await user.click(await screen.findByRole("menuitem", { name: "Renomear seção" }));
+    expect(onEdit).toHaveBeenCalledWith("section", "work");
+    await user.click(section);
+    expect(onCollapse).toHaveBeenCalledWith("work", false);
+    view.rerender(<BotsSidebar {...roster} sections={[{ ...sections[0], collapsed: false }]} />);
+    expect(screen.getByRole("button", { name: "Aurora" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Redator" })).not.toBeInTheDocument();
   });
 
   it("reorders a group and moves it into and out of collapsed and empty sections by keyboard", async () => {

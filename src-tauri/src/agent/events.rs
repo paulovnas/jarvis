@@ -1,13 +1,13 @@
 //! Compact, typed protocol between the Rust harness and the renderer.
 use super::{
     authoring,
-    bot_runtime::GroupMessageKind,
+    bot_runtime::{self, GroupMessageKind},
     compaction, diffs, history,
     protocol::chat::{ChatSnapshot, Step, ToolCall, Turn, Usage},
     questions, queue, tasks, TurnStatus,
 };
 use serde::Serialize;
-use std::{collections::VecDeque, sync::Mutex};
+use std::{borrow::Cow, collections::VecDeque, sync::Mutex};
 use tauri::Emitter;
 
 pub(super) const EVENT_NAME: &str = "agent:event";
@@ -278,19 +278,27 @@ impl ProtocolEmitter {
         let reply = state
             .previous
             .as_ref()
-            .is_some_and(|previous| has_new_bot_reply(previous, snapshot));
+            .and_then(|previous| new_bot_reply(previous, snapshot));
         let batch = state.record(snapshot);
         drop(state);
         let _ = self.app.emit(EVENT_NAME, batch);
-        if reply {
-            let _ = self.app.emit_to(
-                "companion",
-                "companion:bot-reply",
-                serde_json::json!({
-                    "conversationId": snapshot.conversation_id,
-                    "revision": snapshot.revision,
-                }),
-            );
+        if let Some(reply) = reply {
+            let excerpt: String = reply.preview.chars().take(160).collect();
+            let mut preview = excerpt.split_whitespace().collect::<Vec<_>>().join(" ");
+            if excerpt.len() < reply.preview.len() {
+                preview.push('…');
+            }
+            let notice = serde_json::json!({
+                "conversationId": snapshot.conversation_id,
+                "revision": snapshot.revision,
+                "sender": reply.sender,
+                "preview": preview,
+                "delivery": reply.delivery,
+            });
+            let _ = self
+                .app
+                .emit_to("companion", "companion:bot-reply", &notice);
+            let _ = self.app.emit_to("main", "companion:bot-reply", &notice);
         }
     }
 
@@ -312,32 +320,91 @@ impl ProtocolEmitter {
     }
 }
 
-fn has_new_bot_reply(previous: &ChatSnapshot, current: &ChatSnapshot) -> bool {
-    let (Some(before), Some(after)) = (previous.turns.last(), current.turns.last()) else {
-        return false;
-    };
-    if before.id != after.id || after.bot_speaker.is_none() {
-        return false;
+struct DockReply<'a> {
+    sender: &'a bot_runtime::Speaker,
+    preview: Cow<'a, str>,
+    delivery: bool,
+}
+
+fn new_bot_reply<'a>(previous: &ChatSnapshot, current: &'a ChatSnapshot) -> Option<DockReply<'a>> {
+    let (before, after) = (previous.turns.last()?, current.turns.last()?);
+    let speaker = after.bot_speaker.as_ref()?;
+    if before.id != after.id {
+        return None;
     }
-    let new_group_reply = after
+    if let Some(message) = after
         .bot_messages
         .iter()
         .skip(before.bot_messages.len())
-        .any(|message| {
-            message.kind == GroupMessageKind::Reply && !message.content.trim().is_empty()
+        .rfind(|message| {
+            (message.kind == GroupMessageKind::Reply
+                || (message.kind == GroupMessageKind::Message
+                    && message.recipient.id == bot_runtime::HUMAN))
+                && !message.content.trim().is_empty()
+        })
+    {
+        return Some(DockReply {
+            sender: &message.sender,
+            preview: message.content.as_str().into(),
+            delivery: false,
         });
-    let completed_reply = before.status != TurnStatus::Completed
-        && after.status == TurnStatus::Completed
-        && after.lsp_final_response().map_or_else(
-            || {
-                after
-                    .steps
-                    .last()
-                    .is_some_and(|step| !step.text.trim().is_empty())
-            },
-            |text| !text.trim().is_empty(),
-        );
-    new_group_reply || completed_reply
+    }
+    if before.status == TurnStatus::Completed || after.status != TurnStatus::Completed {
+        return None;
+    }
+    let text = after.lsp_final_response().map(Cow::Owned).or_else(|| {
+        after
+            .steps
+            .last()
+            .map(|step| Cow::Borrowed(step.text.as_str()))
+    });
+    if let Some(preview) = text.filter(|text| !text.trim().is_empty()) {
+        return Some(DockReply {
+            sender: speaker,
+            preview,
+            delivery: false,
+        });
+    }
+    let preview = after
+        .steps
+        .iter()
+        .rev()
+        .flat_map(|step| step.tools.iter().rev())
+        .find_map(delivery_preview)?;
+    Some(DockReply {
+        sender: speaker,
+        preview,
+        delivery: true,
+    })
+}
+
+fn delivery_preview(tool: &ToolCall) -> Option<Cow<'static, str>> {
+    if tool.status != "completed"
+        || !matches!(
+            tool.name.as_str(),
+            "artifact_publish" | "generate_image" | "image_process"
+        )
+    {
+        return None;
+    }
+    let receipt: serde_json::Value = serde_json::from_str(&tool.output).ok()?;
+    if tool.name == "artifact_publish" {
+        receipt["artifact"]["id"].as_str()?;
+        let title = receipt["artifact"]["title"].as_str()?;
+        return Some(format!("Artefato pronto · {title}").into());
+    }
+    let images = receipt["images"].as_array()?;
+    if receipt["kind"] != "generated_image" || !images.iter().any(|image| image["id"].is_string()) {
+        return None;
+    }
+    Some(
+        if images.len() == 1 {
+            "Imagem pronta"
+        } else {
+            "Imagens prontas"
+        }
+        .into(),
+    )
 }
 
 fn batch(previous: Option<&ChatSnapshot>, current: &ChatSnapshot) -> EventBatch {
@@ -673,27 +740,95 @@ mod tests {
             "Confira o projeto.".into(),
             GroupMessageKind::Assignment,
         ));
-        assert!(!has_new_bot_reply(&before, &assigned));
+        assert!(new_bot_reply(&before, &assigned).is_none());
         let mut replied = assigned.clone();
         replied.turns[0].bot_messages.push(GroupMessage::new(
             "reply".into(),
             member,
-            admin,
+            admin.clone(),
             "O projeto está pronto.".into(),
             GroupMessageKind::Reply,
         ));
-        assert!(has_new_bot_reply(&assigned, &replied));
-        assert!(!has_new_bot_reply(&replied, &replied));
+        let notice = new_bot_reply(&assigned, &replied).unwrap();
+        assert_eq!(notice.sender.name, "Construtor");
+        assert_eq!(notice.preview, "O projeto está pronto.");
+        assert!(!notice.delivery);
+        assert!(new_bot_reply(&replied, &replied).is_none());
+
+        let mut interim = assigned.clone();
+        interim.turns[0].bot_messages.push(GroupMessage::new(
+            "interim".into(),
+            admin,
+            Speaker {
+                id: bot_runtime::HUMAN.into(),
+                name: "Você".into(),
+            },
+            "Já conferi o primeiro ponto.".into(),
+            GroupMessageKind::Message,
+        ));
+        assert_eq!(
+            new_bot_reply(&assigned, &interim).unwrap().preview,
+            "Já conferi o primeiro ponto."
+        );
+        assert!(new_bot_reply(&interim, &interim).is_none());
 
         let mut completed = before.clone();
         completed.turns[0].status = TurnStatus::Completed;
-        assert!(!has_new_bot_reply(&before, &completed));
+        assert!(new_bot_reply(&before, &completed).is_none());
         completed.turns[0].steps.push(Step {
             text: "Concluí a revisão.".into(),
             ..Default::default()
         });
-        assert!(has_new_bot_reply(&before, &completed));
-        assert!(!has_new_bot_reply(&completed, &completed));
+        assert!(new_bot_reply(&before, &completed).is_some());
+        assert!(new_bot_reply(&completed, &completed).is_none());
+    }
+
+    #[test]
+    fn dock_notices_signal_confirmed_deliverables_without_text() {
+        let fixture = Fixture::new();
+        let session = session(&fixture);
+        session
+            .reserve("Crie um cartão postal.".into(), options(ApprovalMode::Yolo))
+            .unwrap();
+        let mut before = session.snapshot().unwrap();
+        before.turns[0].bot_speaker = Some(bot_runtime::Speaker {
+            id: "bot".into(),
+            name: "Jarvinho".into(),
+        });
+        let mut after = before.clone();
+        after.turns[0].steps.push(Step {
+            tools: vec![ToolCall {
+                id: "publish".into(),
+                name: "artifact_publish".into(),
+                args: serde_json::json!({}),
+                status: "completed".into(),
+                output: serde_json::json!({"artifact":{"id":"postcard","title":"Cartão postal"}})
+                    .to_string(),
+                duration_ms: 10,
+            }],
+            ..Default::default()
+        });
+        assert!(new_bot_reply(&before, &after).is_none());
+        after.turns[0].status = TurnStatus::Completed;
+        let notice = new_bot_reply(&before, &after).unwrap();
+        assert_eq!(notice.sender.name, "Jarvinho");
+        assert_eq!(notice.preview, "Artefato pronto · Cartão postal");
+        assert!(notice.delivery);
+        assert!(new_bot_reply(&after, &after).is_none());
+
+        let tool = &mut after.turns[0].steps[0].tools[0];
+        tool.name = "generate_image".into();
+        tool.output =
+            serde_json::json!({"kind":"generated_image","images":[{"id":"photo"}]}).to_string();
+        assert_eq!(
+            new_bot_reply(&before, &after).unwrap().preview,
+            "Imagem pronta"
+        );
+        after.turns[0].steps[0].tools[0].status = "error".into();
+        assert!(new_bot_reply(&before, &after).is_none());
+        after.turns[0].steps[0].tools[0].name = "bot_react".into();
+        after.turns[0].steps[0].tools[0].status = "completed".into();
+        assert!(new_bot_reply(&before, &after).is_none());
     }
 
     #[test]

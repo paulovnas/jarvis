@@ -84,6 +84,30 @@ it("imports through the active library and exports the exact displayed version",
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("export_project_artifact", { conversationId: "conversation", artifactId: report.id, revision: 1 }));
 });
 
+it("previews the embedded image and shows its editable reference in the source", async () => {
+  const source = '<img alt="Praia" src="jarvis-image:original">';
+  const rendered = '<img alt="Praia" src="data:image/png;jarvis-id=original;base64,AAAA">';
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_project_artifacts") return { items: [dashboard], hasMore: false };
+    if (command === "read_project_artifact") return { artifact: dashboard, versions: [dashboard], preview: { kind: "html", value: { rendered, source } } };
+    throw new Error(`Unexpected command ${command}`);
+  });
+  const createObjectURL = vi.fn(() => "blob:image-preview");
+  vi.stubGlobal("URL", class extends URL { static createObjectURL = createObjectURL; static revokeObjectURL = vi.fn(); });
+  const user = userEvent.setup();
+  render(<Workspace />);
+  const library = within(screen.getByRole("complementary", { name: "Lateral direita" }));
+  await user.click(await library.findByRole("button", { name: /Painel de estoque/ }));
+  const preview = await screen.findByTitle(`Prévia de ${dashboard.title}`);
+  expect(preview).toHaveAttribute("sandbox", "allow-scripts");
+  expect(preview).toHaveAttribute("src", "blob:image-preview");
+  expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+  await user.click(screen.getByRole("button", { name: "Código-fonte" }));
+  const code = screen.getByLabelText("Conteúdo do artefato");
+  expect(code).toHaveTextContent(source);
+  expect(code).not.toHaveTextContent("base64");
+});
+
 it("reopens a saved artifact from its chat card", async () => {
   const onOpenArtifact = vi.fn();
   const user = userEvent.setup();

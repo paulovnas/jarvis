@@ -2,6 +2,7 @@
 
 pub(crate) mod commands;
 mod controller;
+pub(super) mod driver;
 #[cfg(target_os = "macos")]
 mod cursor;
 #[cfg(target_os = "macos")]

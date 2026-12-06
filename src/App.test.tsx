@@ -220,18 +220,18 @@ describe("App bootstrap and onboarding", () => {
 
     render(<App />);
 
-    expect(screen.getByRole("status", { name: "Iniciando o Jarvis" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "Iniciando o Mutira" })).toBeVisible();
     expect(screen.queryByText("Carregando configuração…")).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("heading", { name: /bem-vindo ao jarvis/i }),
+      screen.queryByRole("heading", { name: /bem-vindo ao mutira/i }),
     ).not.toBeInTheDocument();
-    expect(within(titleBar()).getByRole("img", { name: "Jarvis" })).toHaveAttribute("src", "/v2/png/jarvis-horizontal@2x.png");
+    expect(within(titleBar()).getByRole("img", { name: "Mutira" })).toHaveTextContent("Mutira");
 
     config.resolve({ onboardingCompleted: false });
     await waitFor(() =>
       expect(
-        screen.getByRole("heading", { name: /bem-vindo ao jarvis/i }),
+        screen.getByRole("heading", { name: /bem-vindo ao mutira/i }),
       ).toBeInTheDocument(),
     );
   });
@@ -260,9 +260,9 @@ describe("App bootstrap and onboarding", () => {
     render(<App />);
 
     expect(
-      await screen.findByRole("heading", { name: /bem-vindo ao jarvis/i }),
+      await screen.findByRole("heading", { name: /bem-vindo ao mutira/i }),
     ).toBeInTheDocument();
-    expect(within(titleBar()).getByRole("img", { name: "Jarvis" })).toHaveAttribute("src", "/v2/png/jarvis-horizontal@2x.png");
+    expect(within(titleBar()).getByRole("img", { name: "Mutira" })).toHaveTextContent("Mutira");
     expect(screen.getByRole("button", { name: "Avançar" })).toBeEnabled();
     expect(screen.queryByTestId("home-shell")).not.toBeInTheDocument();
   });
@@ -280,9 +280,9 @@ describe("App bootstrap and onboarding", () => {
     expect(
       await screen.findByTestId("home-shell", {}, { timeout: 5_000 }),
     ).toBeInTheDocument();
-    expect(within(titleBar()).getByRole("img", { name: "Jarvis" })).toHaveAttribute("src", "/v2/png/jarvis-horizontal@2x.png");
+    expect(within(titleBar()).getByRole("img", { name: "Mutira" })).toHaveTextContent("Mutira");
     expect(
-      screen.queryByRole("heading", { name: /bem-vindo ao jarvis/i }),
+      screen.queryByRole("heading", { name: /bem-vindo ao mutira/i }),
     ).not.toBeInTheDocument();
     expect(invokeMock.mock.calls.filter(([command]) => command === "check_core_updates")).toHaveLength(1);
     expect(invokeMock.mock.calls.filter(([command]) => command === "get_core_status")).toHaveLength(1);
@@ -322,16 +322,16 @@ describe("App bootstrap and onboarding", () => {
     render(<App />);
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(within(titleBar()).getByRole("img", { name: "Jarvis" })).toHaveAttribute("src", "/v2/png/jarvis-horizontal@2x.png");
+    expect(within(titleBar()).getByRole("img", { name: "Mutira" })).toHaveTextContent("Mutira");
     expect(
-      screen.queryByRole("heading", { name: /bem-vindo ao jarvis/i }),
+      screen.queryByRole("heading", { name: /bem-vindo ao mutira/i }),
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Tentar novamente" }));
     retryConfig.resolve({ onboardingCompleted: false });
     expect(screen.getByRole("status")).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { name: /bem-vindo ao jarvis/i }),
+      await screen.findByRole("heading", { name: /bem-vindo ao mutira/i }),
     ).toBeInTheDocument();
     expect(invokeMock.mock.calls.filter(([command]) => command === "get_app_config")).toHaveLength(2);
   });
@@ -349,13 +349,13 @@ describe("App bootstrap and onboarding", () => {
 
     expect(screen.getByRole("button", { name: /preparando/i })).toBeDisabled();
     expect(screen.queryByTestId("home-shell")).not.toBeInTheDocument();
-    expect(invokeMock).toHaveBeenCalledWith("complete_onboarding", { workspaceName: "" });
+    expect(invokeMock).toHaveBeenCalledWith("complete_onboarding", { choice: expect.objectContaining({ executor: "jarvis", account: expect.any(String), model: expect.any(String) }) });
 
     completion.resolve({ onboardingCompleted: true });
     expect(
       await screen.findByTestId("home-shell", {}, { timeout: 5_000 }),
     ).toBeInTheDocument();
-    expect(within(titleBar()).getByRole("img", { name: "Jarvis" })).toHaveAttribute("src", "/v2/png/jarvis-horizontal@2x.png");
+    expect(within(titleBar()).getByRole("img", { name: "Mutira" })).toHaveTextContent("Mutira");
   });
 
   it("permanece no onboarding, reabilita Finalizar e mostra erro quando conclusão falha", async () => {
@@ -375,7 +375,7 @@ describe("App bootstrap and onboarding", () => {
       ),
     );
     expect(screen.getByRole("button", { name: "Começar" })).toBeEnabled();
-    expect(within(titleBar()).getByRole("img", { name: "Jarvis" })).toHaveAttribute("src", "/v2/png/jarvis-horizontal@2x.png");
+    expect(within(titleBar()).getByRole("img", { name: "Mutira" })).toHaveTextContent("Mutira");
     expect(screen.queryByTestId("home-shell")).not.toBeInTheDocument();
   });
 

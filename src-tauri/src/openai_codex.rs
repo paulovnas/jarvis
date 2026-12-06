@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::persistence::{self, PersistenceError, ProviderAccountRecord};
 
-pub(crate) mod antigravity;
 mod catalog_cache;
 pub(crate) mod custom;
 pub(crate) mod display_name;
@@ -12,12 +11,18 @@ mod macos_keychain;
 pub(crate) mod opencode_go;
 mod reauthorization;
 pub(crate) mod usage;
+pub(crate) mod xai;
 
 pub(crate) const OPENAI_CODEX_ALIAS_PREFIX: &str = "openai-codex-";
+pub(crate) const XAI_OAUTH_ALIAS_PREFIX: &str = "xai-oauth-";
 #[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "com.foxtag.jarvis.openai-codex";
 #[cfg(target_os = "macos")]
 const DEVELOPMENT_KEYCHAIN_SERVICE: &str = "com.foxtag.jarvis.dev.openai-codex";
+#[cfg(target_os = "macos")]
+const XAI_KEYCHAIN_SERVICE: &str = "com.foxtag.jarvis.xai-oauth";
+#[cfg(target_os = "macos")]
+const DEVELOPMENT_XAI_KEYCHAIN_SERVICE: &str = "com.foxtag.jarvis.dev.xai-oauth";
 #[cfg(target_os = "macos")]
 const ANTIGRAVITY_KEYCHAIN_SERVICE: &str = "com.foxtag.jarvis.antigravity";
 #[cfg(target_os = "macos")]
@@ -56,7 +61,7 @@ pub(crate) fn validate_service_tier(
     tier: Option<crate::agent::workflow::settings::ServiceTier>,
 ) -> Result<(), ProviderError> {
     validate_catalog_service_tier(
-        credential.custom.is_none() && credential.project_id.is_none(),
+        credential.custom.is_none() && credential.project_id.is_none() && !credential.is_xai(),
         model,
         tier,
     )
@@ -218,6 +223,8 @@ pub(crate) struct ProviderAccount {
     pub(crate) models_available: bool,
     #[serde(default, rename = "modelsStale")]
     pub(crate) models_stale: bool,
+    #[serde(default, rename = "modelsReference")]
+    pub(crate) models_reference: bool,
     #[serde(default, rename = "disabledModels")]
     pub(crate) disabled_models: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,6 +243,15 @@ impl ProviderAccount {
         models_available: bool,
     ) -> Self {
         let usage_alert = UsageAlert::from_record(&record);
+        let vision_models = if record.provider_kind == xai::KIND {
+            models
+                .iter()
+                .filter(|model| xai::supports_images(&model.id))
+                .map(|model| model.id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         Self {
             alias: record.alias,
             display_name: record.display_name,
@@ -252,9 +268,10 @@ impl ProviderAccount {
                 .and_then(|value| value.plan_type.as_deref())
                 .map_or(ProviderAccountType::Unknown, classify_account_type),
             models,
-            vision_models: vec![],
+            vision_models,
             models_available,
             models_stale: false,
+            models_reference: false,
             disabled_models: Vec::new(),
             custom: None,
         }
@@ -276,10 +293,6 @@ pub(crate) struct CodexCredential {
     #[serde(default, rename = "projectId", skip_serializing_if = "Option::is_none")]
     pub(crate) project_id: Option<String>,
     #[serde(skip)]
-    pub(crate) antigravity_models: std::collections::BTreeMap<String, serde_json::Value>,
-    #[serde(skip)]
-    pub(crate) antigravity_endpoint: Option<String>,
-    #[serde(skip)]
     pub(crate) custom: Option<custom::Config>,
     #[serde(skip)]
     pub(crate) inference_model: Option<ProviderModel>,
@@ -289,6 +302,10 @@ pub(crate) struct CodexCredential {
 }
 
 impl CodexCredential {
+    pub(crate) fn is_xai(&self) -> bool {
+        self.account_id.starts_with(xai::ACCOUNT_PREFIX)
+    }
+
     pub(crate) fn new(
         access: impl Into<String>,
         refresh: impl Into<String>,
@@ -306,8 +323,6 @@ impl CodexCredential {
             email,
             plan_type,
             project_id: None,
-            antigravity_models: Default::default(),
-            antigravity_endpoint: None,
             custom: None,
             inference_model: None,
             #[cfg(test)]
@@ -384,7 +399,7 @@ pub(crate) fn validate_alias_suffix(suffix: &str) -> Result<(), AliasValidationE
 pub(crate) fn validate_provider_alias(alias: &str) -> Result<(), AliasValidationError> {
     let suffix = alias
         .strip_prefix(OPENAI_CODEX_ALIAS_PREFIX)
-        .or_else(|| alias.strip_prefix("antigravity-"))
+        .or_else(|| alias.strip_prefix(XAI_OAUTH_ALIAS_PREFIX))
         .or_else(|| alias.strip_prefix("opencode-go-"))
         .ok_or(AliasValidationError::InvalidAlias)?;
     validate_alias_suffix(suffix).map_err(|_| AliasValidationError::InvalidAlias)
@@ -446,7 +461,7 @@ pub(crate) fn commit_provider_account(
     if credential.account_id.is_empty() {
         return Err(ProviderAccountError::InvalidAccountId);
     }
-    if alias.starts_with("antigravity-") != credential.project_id.is_some() {
+    if credential.project_id.is_some() || !oauth_alias_matches(alias, credential) {
         return Err(ProviderAccountError::InvalidAccountId);
     }
     if persistence::provider_account_exists(connection, alias, &credential.account_id)? {
@@ -475,6 +490,14 @@ pub(crate) fn commit_provider_account(
         Vec::new(),
         false,
     ))
+}
+
+fn oauth_alias_matches(alias: &str, credential: &CodexCredential) -> bool {
+    if credential.is_xai() {
+        alias.starts_with(XAI_OAUTH_ALIAS_PREFIX)
+    } else {
+        alias.starts_with(OPENAI_CODEX_ALIAS_PREFIX)
+    }
 }
 
 #[cfg(test)]
@@ -559,7 +582,9 @@ impl SecretStore for KeychainSecretStore {
 
 #[cfg(target_os = "macos")]
 fn secret_service(alias: &str) -> &'static str {
-    if alias.starts_with("antigravity-") {
+    if alias.starts_with(XAI_OAUTH_ALIAS_PREFIX) {
+        crate::data_dir::keychain_service(XAI_KEYCHAIN_SERVICE, DEVELOPMENT_XAI_KEYCHAIN_SERVICE)
+    } else if alias.starts_with("antigravity-") {
         crate::data_dir::keychain_service(
             ANTIGRAVITY_KEYCHAIN_SERVICE,
             DEVELOPMENT_ANTIGRAVITY_KEYCHAIN_SERVICE,
@@ -1054,6 +1079,7 @@ mod tests {
             vision_models: vec![],
             models_available: false,
             models_stale: false,
+            models_reference: false,
             disabled_models: Vec::new(),
             custom: None,
         };
@@ -1531,6 +1557,8 @@ pub struct OpenAiCodexConnectionStart {
     pub flow_id: String,
     #[serde(rename = "authorizationUrl")]
     pub authorization_url: String,
+    #[serde(rename = "userCode", skip_serializing_if = "Option::is_none")]
+    pub user_code: Option<String>,
 }
 
 pub(crate) const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -1573,9 +1601,6 @@ struct OAuthFlow {
     alias: String,
     display_name: Option<String>,
     replacing: Option<ProviderAccountRecord>,
-    state: String,
-    verifier: String,
-    redirect_uri: String,
     cancelled: std::sync::atomic::AtomicBool,
     wait_started: std::sync::atomic::AtomicBool,
     commit_guard: std::sync::Mutex<()>,
@@ -1583,7 +1608,28 @@ struct OAuthFlow {
     result_ready: std::sync::Condvar,
 }
 
+enum OAuthMethod {
+    Browser {
+        listener: std::net::TcpListener,
+        state: String,
+        verifier: String,
+        redirect_uri: String,
+    },
+    Xai(xai::DeviceLogin),
+}
+
 impl OAuthFlow {
+    fn new(id: String, alias: String, display_name: Option<String>, replacing: Option<ProviderAccountRecord>) -> Self {
+        Self {
+            id, alias, display_name, replacing,
+            cancelled: std::sync::atomic::AtomicBool::new(false),
+            wait_started: std::sync::atomic::AtomicBool::new(false),
+            commit_guard: std::sync::Mutex::new(()),
+            result: std::sync::Mutex::new(None),
+            result_ready: std::sync::Condvar::new(),
+        }
+    }
+
     fn complete(&self, result: Result<ProviderAccount, ProviderError>) {
         let Ok(mut stored) = self.result.lock() else {
             return;
@@ -1680,27 +1726,14 @@ impl OAuthManager {
                 } else if record.provider_kind == "custom" {
                     custom::account(app_state, home_dir, record)?
                 } else {
-                    account_details(record, self.secret_store.as_ref(), &self.endpoints, client)
+                    account_details(record.clone(), self.secret_store.as_ref(), &self.endpoints, client)
+                        .unwrap_or_else(|_| ProviderAccount::from_record(record, None, Vec::new(), false))
                 };
-                attach_model_exclusions(app_state, home_dir, account)
+                attach_model_exclusions(app_state, home_dir, retain_catalog(account, &cached))
             })
             .collect::<Result<_, _>>()?;
         catalog_cache::remember(home_dir, &records, &accounts);
-        Ok(accounts
-            .into_iter()
-            .map(|mut account| {
-                if account.enabled && !account.models_available {
-                    if let Some(previous) = cached.iter().find(|previous| {
-                        previous.alias == account.alias && previous.models_available
-                    }) {
-                        account.models = previous.models.clone();
-                        account.models_available = true;
-                        account.models_stale = true;
-                    }
-                }
-                account
-            })
-            .collect())
+        Ok(accounts)
     }
 
     fn refresh_models(
@@ -1743,7 +1776,7 @@ impl OAuthManager {
                     && record.enabled
                     && matches!(
                         record.provider_kind.as_str(),
-                        "openai-codex" | "antigravity" | "opencode-go"
+                        "openai-codex" | "opencode-go" | xai::KIND
                     )
             })
         }) {
@@ -1753,13 +1786,14 @@ impl OAuthManager {
             ));
         }
         let client = build_codex_client().ok();
+        let cached = catalog_cache::list(app_state, home_dir).unwrap_or_default();
         let accounts = records
             .iter()
             .filter(|record| {
                 record.enabled
                     && matches!(
                         record.provider_kind.as_str(),
-                        "openai-codex" | "antigravity" | "opencode-go"
+                        "openai-codex" | "opencode-go" | xai::KIND
                     )
                     && alias.is_none_or(|selected| record.alias == selected)
             })
@@ -1773,12 +1807,17 @@ impl OAuthManager {
                     account.models_stale = go_catalog.is_none();
                     return attach_model_exclusions(app_state, home_dir, account);
                 }
-                let account = account_details(
-                    record,
+                let account = match account_details(
+                    record.clone(),
                     self.secret_store.as_ref(),
                     &self.endpoints,
                     client.as_ref(),
-                );
+                ) {
+                    Ok(account) if account.models_reference => retain_catalog(account, &cached),
+                    Ok(account) => account,
+                    Err(error) if alias.is_some() => return Err(error),
+                    Err(_) => ProviderAccount::from_record(record, None, Vec::new(), false),
+                };
                 attach_model_exclusions(app_state, home_dir, account)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -1824,7 +1863,8 @@ impl OAuthManager {
         display_name: Option<&str>,
     ) -> Result<OpenAiCodexConnectionStart, ProviderError> {
         validate_provider_alias(alias).map_err(|_| ProviderError::invalid_alias())?;
-        if !alias.starts_with(OPENAI_CODEX_ALIAS_PREFIX) && !alias.starts_with("antigravity-") {
+        let xai = alias.starts_with(XAI_OAUTH_ALIAS_PREFIX);
+        if !xai && !alias.starts_with(OPENAI_CODEX_ALIAS_PREFIX) {
             return Err(ProviderError::invalid_alias());
         }
         let display_name = display_name
@@ -1857,52 +1897,44 @@ impl OAuthManager {
             ));
         }
 
-        let google = alias.starts_with("antigravity-");
-        let (listener, port) = bind_callback_listener(if google {
-            &[51121]
-        } else {
-            &self.callback_ports
-        })?;
-        listener.set_nonblocking(true).map_err(|_| {
-            ProviderError::new(
-                "port_unavailable",
-                "As portas de retorno não estão disponíveis.",
-            )
-        })?;
-
-        let (verifier, challenge) = create_pkce()?;
-        let state = random_token(32)?;
         let flow_id = random_token(16)?;
-        let redirect_uri = if google {
-            format!("http://127.0.0.1:{port}/oauth-callback")
+        let (method, authorization_url, user_code) = if xai {
+            let device = xai::DeviceLogin::start()?;
+            let url = device.authorization_url.clone();
+            let code = device.user_code.clone();
+            (OAuthMethod::Xai(device), url, Some(code))
         } else {
-            format!("http://localhost:{port}{OPENAI_CODEX_CALLBACK_ROUTE}")
-        };
-        let authorization_url = if google {
-            antigravity::authorization_url(&redirect_uri, &challenge, &state)?
-        } else {
-            build_authorization_url(
+            let (listener, port) = bind_callback_listener(&self.callback_ports)?;
+            listener.set_nonblocking(true).map_err(|_| {
+                ProviderError::new("port_unavailable", "As portas de retorno não estão disponíveis.")
+            })?;
+            let (verifier, challenge) = create_pkce()?;
+            let state = random_token(32)?;
+            let redirect_uri = format!("http://localhost:{port}{OPENAI_CODEX_CALLBACK_ROUTE}");
+            let url = build_authorization_url(
                 &self.endpoints.authorize_url,
                 &redirect_uri,
                 &challenge,
                 &state,
-            )?
+            )?;
+            (
+                OAuthMethod::Browser {
+                    listener,
+                    state,
+                    verifier,
+                    redirect_uri,
+                },
+                url,
+                None,
+            )
         };
 
-        let flow = std::sync::Arc::new(OAuthFlow {
-            id: flow_id.clone(),
-            alias: alias.to_owned(),
+        let flow = std::sync::Arc::new(OAuthFlow::new(
+            flow_id.clone(),
+            alias.to_owned(),
             display_name,
             replacing,
-            state,
-            verifier,
-            redirect_uri,
-            cancelled: std::sync::atomic::AtomicBool::new(false),
-            wait_started: std::sync::atomic::AtomicBool::new(false),
-            commit_guard: std::sync::Mutex::new(()),
-            result: std::sync::Mutex::new(None),
-            result_ready: std::sync::Condvar::new(),
-        });
+        ));
 
         self.flows
             .lock()
@@ -1915,8 +1947,8 @@ impl OAuthManager {
         let app_state = app_state.clone();
         let home_dir = home_dir.to_path_buf();
         if std::thread::Builder::new()
-            .name("jarvis-openai-codex-oauth".to_owned())
-            .spawn(move || run_oauth_flow(manager, flow, listener, app_state, home_dir))
+            .name("jarvis-provider-oauth".to_owned())
+            .spawn(move || run_oauth_flow(manager, flow, method, app_state, home_dir))
             .is_err()
         {
             self.clear_active(&flow_id);
@@ -1929,6 +1961,7 @@ impl OAuthManager {
         Ok(OpenAiCodexConnectionStart {
             flow_id,
             authorization_url,
+            user_code,
         })
     }
 
@@ -2010,7 +2043,27 @@ impl Default for OpenAiCodexState {
 }
 
 impl OpenAiCodexState {
-    #[cfg(all(feature = "browser-probe", target_os = "linux"))]
+    pub(crate) fn remove_retired_credentials(&self, state: &persistence::AppState, home: &std::path::Path) -> Result<(), PersistenceError> {
+        let _guard = self.manager.credentials_guard.lock()
+            .map_err(|_| PersistenceError::new("Unable to lock provider credentials"))?;
+        let retired = state.with_connection(home, |db| -> Result<Vec<String>, PersistenceError> {
+            let mut query = db.prepare("SELECT alias FROM retired_antigravity_credentials")?;
+            let rows = query.query_map([], |record| record.get(0))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })?;
+        for alias in retired {
+            let valid = alias.strip_prefix("antigravity-").is_some_and(|suffix| validate_alias_suffix(suffix).is_ok());
+            if !valid || self.manager.secret_store.remove(&alias).is_ok() {
+                state.with_connection(home, |db| -> Result<(), PersistenceError> {
+                    db.execute("DELETE FROM retired_antigravity_credentials WHERE alias=?1", [&alias])?;
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(any(test, all(feature = "browser-probe", target_os = "linux")))]
     pub(crate) fn probe(
         state: &persistence::AppState,
         home: &std::path::Path,
@@ -2175,6 +2228,52 @@ impl OpenAiCodexState {
         Ok((credential, selected.clone()))
     }
 
+    // Images uses its own API; it does not resolve the model through the chat catalog.
+    pub(crate) fn image_credential(
+        &self,
+        state: &persistence::AppState,
+        home: &std::path::Path,
+        alias: &str,
+    ) -> Result<CodexCredential, ProviderError> {
+        let _guard = self.manager.credentials_guard.lock().map_err(|_| ProviderError::internal())?;
+        let record = state.list_provider_accounts(home).map_err(|_| ProviderError::database())?
+            .into_iter()
+            .find(|account| account.alias == alias && account.enabled && account.provider_kind == "openai-codex")
+            .ok_or_else(|| ProviderError::new("account_missing", "Selecione uma conta ChatGPT ativa para gerar imagens."))?;
+        let credential = self.manager.secret_store.load(alias).map_err(|_| {
+            ProviderError::new("credential_missing", "Reconecte a conta ChatGPT para gerar imagens.")
+        })?;
+        self.refresh_account_credential(&record, credential)
+    }
+
+    fn refresh_account_credential(
+        &self,
+        record: &ProviderAccountRecord,
+        mut credential: CodexCredential,
+    ) -> Result<CodexCredential, ProviderError> {
+        if !credential.matches_account(record) {
+            return Err(ProviderError::new(
+                "account_mismatch",
+                "Reconecte a conta selecionada nas configurações.",
+            ));
+        }
+        if credential.needs_refresh()? {
+            let refreshed = refresh_credential(&self.manager.endpoints, &credential)?;
+            if !refreshed.matches_account(record) || refreshed.project_id != credential.project_id {
+                return Err(ProviderError::new(
+                    "account_mismatch",
+                    "A renovação retornou outra conta. Reconecte a conta desejada.",
+                ));
+            }
+            credential = refreshed;
+            self.manager
+                .secret_store
+                .store(&record.alias, &credential)
+                .map_err(|_| ProviderError::internal())?;
+        }
+        Ok(credential)
+    }
+
     pub(crate) fn credential_and_models(
         &self,
         state: &persistence::AppState,
@@ -2240,53 +2339,35 @@ impl OpenAiCodexState {
             credential.custom = Some(config);
             return Ok((credential, models));
         }
-        if !credential.matches_account(record) {
-            return Err(ProviderError::new(
-                "account_mismatch",
-                "Reconecte a conta selecionada nas configurações.",
-            ));
-        }
-        if credential.expires <= current_time_millis()? + 60_000 {
-            let refreshed = refresh_credential(&self.manager.endpoints, &credential)?;
-            if !refreshed.matches_account(record) || refreshed.project_id != credential.project_id {
-                return Err(ProviderError::new(
-                    "account_mismatch",
-                    "A renovação retornou outra conta. Reconecte a conta desejada.",
-                ));
-            }
-            credential = refreshed;
-            self.manager
-                .secret_store
-                .store(alias, &credential)
-                .map_err(|_| ProviderError::internal())?;
-        }
+        let credential = self.refresh_account_credential(record, credential)?;
         // OpenAI discovery must not gate inference for a previously known model.
-        // Antigravity discovery also resolves transport routes and must still run.
         let models = match catalog_cache::list(state, home)?
             .into_iter()
             .find(|account| {
                 account.alias == alias
-                    && account.provider_kind == "openai-codex"
+                    && account.provider_kind == record.provider_kind
                     && account.models_available
             }) {
             Some(account) => account.models,
             None => {
                 let client = build_codex_client().map_err(|_| ProviderError::internal())?;
-                let models = fetch_provider_models(&client, &mut credential).ok_or_else(|| {
-                    ProviderError::new(
-                        "catalog_unavailable",
-                        "Não foi possível verificar os modelos da conta. Tente novamente.",
-                    )
-                })?;
+                let (models, reference) = if credential.is_xai() {
+                    let catalog = xai::fetch_models(&client, &credential)?;
+                    (catalog.models, catalog.reference)
+                } else {
+                    (fetch_codex_models(&client, OPENAI_CODEX_BASE_URL, &credential).ok_or_else(|| {
+                        ProviderError::new(
+                            "catalog_unavailable",
+                            "Não foi possível verificar os modelos da conta. Tente novamente.",
+                        )
+                    })?, false)
+                };
+                let mut account = ProviderAccount::from_record(record.clone(), Some(&credential), models.clone(), true);
+                account.models_reference = reference;
                 catalog_cache::remember(
                     home,
                     &records,
-                    &[ProviderAccount::from_record(
-                        record.clone(),
-                        Some(&credential),
-                        models.clone(),
-                        true,
-                    )],
+                    &[account],
                 );
                 models
             }
@@ -2358,11 +2439,11 @@ fn build_authorization_url(
 fn run_oauth_flow(
     manager: std::sync::Arc<OAuthManager>,
     flow: std::sync::Arc<OAuthFlow>,
-    listener: std::net::TcpListener,
+    method: OAuthMethod,
     app_state: persistence::AppState,
     home_dir: std::path::PathBuf,
 ) {
-    let result = run_oauth_flow_inner(&manager, &flow, listener, &app_state, &home_dir);
+    let result = run_oauth_flow_inner(&manager, &flow, method, &app_state, &home_dir);
     manager.clear_active(&flow.id);
     flow.complete(result);
 }
@@ -2370,46 +2451,39 @@ fn run_oauth_flow(
 fn run_oauth_flow_inner(
     manager: &OAuthManager,
     flow: &OAuthFlow,
-    listener: std::net::TcpListener,
+    method: OAuthMethod,
     app_state: &persistence::AppState,
     home_dir: &std::path::Path,
 ) -> Result<ProviderAccount, ProviderError> {
-    let google = flow.alias.starts_with("antigravity-");
-    let code = wait_for_callback_route(
-        listener,
-        &flow.state,
-        &flow.cancelled,
-        manager.timeout,
-        if google {
-            "/oauth-callback"
-        } else {
-            OPENAI_CODEX_CALLBACK_ROUTE
-        },
-    )?;
-    if flow.cancelled.load(std::sync::atomic::Ordering::Acquire) {
-        return Err(ProviderError::new("cancelled", "A conexão foi cancelada."));
-    }
-
-    let credential = if google {
-        antigravity::exchange(&code, &flow.verifier, &flow.redirect_uri, &flow.cancelled)?
-    } else {
-        let token = exchange_authorization_code(
-            &manager.endpoints,
-            &code,
-            &flow.verifier,
-            &flow.redirect_uri,
-        )?;
-        if flow.cancelled.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(ProviderError::new("cancelled", "A conexão foi cancelada."));
+    let credential = match method {
+        OAuthMethod::Browser {
+            listener,
+            state,
+            verifier,
+            redirect_uri,
+        } => {
+            let code = wait_for_callback_route(
+                listener,
+                &state,
+                &flow.cancelled,
+                manager.timeout,
+                OPENAI_CODEX_CALLBACK_ROUTE,
+            )?;
+            if flow.cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(ProviderError::new("cancelled", "A conexão foi cancelada."));
+            }
+            let token =
+                exchange_authorization_code(&manager.endpoints, &code, &verifier, &redirect_uri)?;
+            CodexCredential::new(
+                token.access,
+                token.refresh,
+                token.expires,
+                token.account_id,
+                token.email,
+                token.plan_type,
+            )
         }
-        CodexCredential::new(
-            token.access,
-            token.refresh,
-            token.expires,
-            token.account_id,
-            token.email,
-            token.plan_type,
-        )
+        OAuthMethod::Xai(device) => device.finish(flow)?,
     };
     let _commit_guard = flow
         .commit_guard
@@ -2424,6 +2498,9 @@ fn run_oauth_flow_inner(
         .credentials_guard
         .lock()
         .map_err(|_| ProviderError::internal())?;
+    if flow.cancelled.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(ProviderError::new("cancelled", "A conexão foi cancelada."));
+    }
     let result = if let Some(expected) = &flow.replacing {
         app_state.with_connection(home_dir, |connection| {
             reauthorization::replace_account(
@@ -3061,8 +3138,11 @@ fn refresh_credential(
     endpoints: &OAuthEndpoints,
     credential: &CodexCredential,
 ) -> Result<CodexCredential, ProviderError> {
+    if credential.is_xai() {
+        return xai::refresh(credential);
+    }
     if credential.project_id.is_some() {
-        return antigravity::refresh(credential);
+        return Err(ProviderError::new("account_missing", "A conta antiga do Antigravity foi removida."));
     }
     let mut form = url::form_urlencoded::Serializer::new(String::new());
     form.append_pair("grant_type", "refresh_token")
@@ -3303,20 +3383,91 @@ fn visible_models(mut models: Vec<ProviderModel>, disabled: &[String]) -> Vec<Pr
     models
 }
 
+fn retain_catalog(mut account: ProviderAccount, cached: &[ProviderAccount]) -> ProviderAccount {
+    if account.enabled && (!account.models_available || account.models_reference) {
+        if let Some(previous) = cached.iter().find(|previous| {
+            previous.alias == account.alias
+                && previous.models_available
+                && (!account.models_reference || !previous.models_reference)
+        }) {
+            account.models.clone_from(&previous.models);
+            account.vision_models.clone_from(&previous.vision_models);
+            account.models_available = true;
+            account.models_reference = previous.models_reference;
+            account.models_stale = true;
+            if account.email.is_none() {
+                account.email.clone_from(&previous.email);
+                account.account_type = previous.account_type;
+            }
+        }
+    }
+    account
+}
+
 fn account_details(
     record: ProviderAccountRecord,
     secret_store: &dyn SecretStore,
     endpoints: &OAuthEndpoints,
     client: Option<&reqwest::blocking::Client>,
-) -> ProviderAccount {
+) -> Result<ProviderAccount, ProviderError> {
+    let xai = record.provider_kind == xai::KIND;
     let Ok(mut credential) = secret_store.load(&record.alias) else {
-        return ProviderAccount::from_record(record, None, Vec::new(), false);
+        if xai && record.enabled && client.is_some() {
+            return Err(ProviderError::new(
+                "credential_missing",
+                "Reautorize a conta xAI nas configurações.",
+            ));
+        }
+        return Ok(ProviderAccount::from_record(
+            record,
+            None,
+            Vec::new(),
+            false,
+        ));
     };
     if !credential.matches_account(&record) {
-        return ProviderAccount::from_record(record, None, Vec::new(), false);
+        if xai && record.enabled && client.is_some() {
+            return Err(ProviderError::new(
+                "account_mismatch",
+                "Reautorize a conta xAI selecionada.",
+            ));
+        }
+        return Ok(ProviderAccount::from_record(
+            record,
+            None,
+            Vec::new(),
+            false,
+        ));
     }
     if !record.enabled {
-        return ProviderAccount::from_record(record, Some(&credential), Vec::new(), false);
+        return Ok(ProviderAccount::from_record(
+            record,
+            Some(&credential),
+            Vec::new(),
+            false,
+        ));
+    }
+    if xai {
+        let Some(client) = client else {
+            return Ok(ProviderAccount::from_record(
+                record,
+                Some(&credential),
+                Vec::new(),
+                false,
+            ));
+        };
+        if credential.needs_refresh()? {
+            let renewed = xai::refresh(&credential)?;
+            secret_store
+                .store(&record.alias, &renewed)
+                .map_err(|_| ProviderError::internal())?;
+            credential = renewed;
+        }
+        let catalog = xai::fetch_models(client, &credential)?;
+        let mut account =
+            ProviderAccount::from_record(record, Some(&credential), catalog.models, true);
+        account.models_reference = catalog.reference;
+        return Ok(account);
     }
     let original = serde_json::to_vec(&credential).ok();
     let profile = token_profile(&credential.access, None);
@@ -3340,29 +3491,18 @@ fn account_details(
         if credential.project_id.is_none() && credential.plan_type.is_none() {
             credential.plan_type = fetch_plan_type(client, OPENAI_CODEX_BASE_URL, &credential);
         }
-        fetch_provider_models(client, &mut credential)
+        fetch_codex_models(client, OPENAI_CODEX_BASE_URL, &credential)
     });
     if serde_json::to_vec(&credential).ok() != original {
         let _ = secret_store.store(&record.alias, &credential);
     }
     let models_available = models.is_some();
-    ProviderAccount::from_record(
+    Ok(ProviderAccount::from_record(
         record,
         Some(&credential),
         models.unwrap_or_default(),
         models_available,
-    )
-}
-
-fn fetch_provider_models(
-    client: &reqwest::blocking::Client,
-    credential: &mut CodexCredential,
-) -> Option<Vec<ProviderModel>> {
-    if credential.project_id.is_some() {
-        antigravity::fetch_models(client, credential)
-    } else {
-        fetch_codex_models(client, OPENAI_CODEX_BASE_URL, credential)
-    }
+    ))
 }
 
 fn commit_provider_account_with_state(
@@ -3514,6 +3654,9 @@ pub async fn begin_openai_codex_connection(
     alias: String,
     display_name: Option<String>,
 ) -> Result<OpenAiCodexConnectionStart, ProviderError> {
+    if !alias.starts_with(OPENAI_CODEX_ALIAS_PREFIX) {
+        return Err(ProviderError::invalid_alias());
+    }
     let home_dir = home_dir(&app)?;
     let persistence_state = persistence_state.inner().clone();
     let manager = oauth_state.manager.clone();
@@ -3525,6 +3668,27 @@ pub async fn begin_openai_codex_connection(
             false,
             display_name.as_deref(),
         )
+    })
+    .await
+    .map_err(|_| ProviderError::internal())?
+}
+
+#[tauri::command]
+pub async fn begin_xai_oauth_connection(
+    app: tauri::AppHandle,
+    persistence_state: tauri::State<'_, persistence::AppState>,
+    oauth_state: tauri::State<'_, OpenAiCodexState>,
+    alias: String,
+    display_name: Option<String>,
+) -> Result<OpenAiCodexConnectionStart, ProviderError> {
+    if !alias.starts_with(XAI_OAUTH_ALIAS_PREFIX) {
+        return Err(ProviderError::invalid_alias());
+    }
+    let home = home_dir(&app)?;
+    let state = persistence_state.inner().clone();
+    let manager = oauth_state.manager.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        manager.begin_connection(&state, &home, &alias, false, display_name.as_deref())
     })
     .await
     .map_err(|_| ProviderError::internal())?
@@ -4234,57 +4398,6 @@ pub(crate) mod oauth_tests {
         }
     }
 
-    #[test]
-    fn running_inference_preserves_antigravity_metadata_and_rejects_account_replacement() {
-        let home = tempfile::tempdir().unwrap();
-        let state = persistence::AppState::default();
-        let store = Arc::new(InMemorySecretStore::default());
-        let mut current = CodexCredential::new("old", "refresh", 0, "google:same", None, None);
-        current.project_id = Some("project".into());
-        current.antigravity_endpoint = Some("https://example.invalid".into());
-        current
-            .antigravity_models
-            .insert("model".into(), serde_json::json!({"id":"wire-model"}));
-        let mut fresh = current.clone();
-        fresh.access = "new".into();
-        fresh.expires = i64::MAX;
-        state
-            .with_connection(home.path(), |db| {
-                commit_provider_account(db, store.as_ref(), "antigravity-test", &fresh, None)
-                    .unwrap();
-                Ok::<_, PersistenceError>(())
-            })
-            .unwrap();
-        let oauth = OpenAiCodexState {
-            manager: Arc::new(OAuthManager::production(store.clone())),
-        };
-        let next = oauth
-            .renew_inference_credential(&state, home.path(), "antigravity-test", &current, true)
-            .unwrap();
-        assert_eq!(next.access, "new");
-        assert_eq!(next.antigravity_models, current.antigravity_models);
-        assert_eq!(next.antigravity_endpoint, current.antigravity_endpoint);
-        fresh.account_id = "google:other".into();
-        store.store("antigravity-test", &fresh).unwrap();
-        assert_eq!(
-            oauth
-                .renew_inference_credential(&state, home.path(), "antigravity-test", &current, true)
-                .err()
-                .unwrap()
-                .code,
-            "account_mismatch"
-        );
-        store.remove("antigravity-test").unwrap();
-        assert_eq!(
-            oauth
-                .renew_inference_credential(&state, home.path(), "antigravity-test", &current, true)
-                .err()
-                .unwrap()
-                .code,
-            "credential_missing"
-        );
-        state.close();
-    }
 
     pub(crate) fn fake_token_server(
         response_body: String,

@@ -414,7 +414,7 @@ async fn drive(
             exec.deliver(session)?;
         }
         let mut continuation = claude_executor::pending_input(session, &mut bridge.delivered_wire)?;
-        if let Some(feedback) = bridge.completion_feedback().await? {
+        if let Some(feedback) = bridge.completion_feedback(&continuation).await? {
             if !feedback_seen.insert(feedback.clone()) {
                 return Err(error(
                     "O Muse encerrou sem cumprir o contrato da tarefa. O progresso foi preservado.",

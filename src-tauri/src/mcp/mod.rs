@@ -310,15 +310,15 @@ impl McpState {
         home: &Path,
         project: &Path,
     ) -> Result<std::collections::HashMap<String, (Server, Config)>, McpError> {
-        self.plugin_configs_with_owners(home, project)
+        self.plugin_configs_with_owners(home, Some(project))
             .map(|(configs, _)| configs)
     }
     pub(crate) fn plugin_configs_with_owners(
         &self,
         home: &Path,
-        project: &Path,
+        project: Option<&Path>,
     ) -> Result<(PluginConfigs, PluginOwners), McpError> {
-        let overlay = crate::plugins::load_active_for_project(home, Some(project))
+        let overlay = crate::plugins::load_active_for_project(home, project)
             .map_err(|_| storage_error())?;
         let mut owners: std::collections::HashMap<_, _> = overlay
             .mcp_servers
@@ -347,7 +347,7 @@ impl McpState {
             })
             .collect();
         configs.extend(
-            crate::plugins::apps::servers(home, Some(project))?
+            crate::plugins::apps::servers(home, project)?
                 .into_iter()
                 .map(|(server, config)| (server.id.clone(), (server, config))),
         );
@@ -675,12 +675,12 @@ impl McpState {
         &self,
         state: &AppState,
         home: &Path,
-        project: &Path,
+        project: Option<&Path>,
         server: &Server,
     ) -> bool {
         if server.id.starts_with("plugin-") {
             return self
-                .list_for_project(state, home, Some(project))
+                .list_for_project(state, home, project)
                 .is_ok_and(|servers| {
                     servers
                         .iter()
@@ -707,7 +707,7 @@ impl McpState {
         &self,
         state: &AppState,
         home: &Path,
-        project: &Path,
+        project: Option<&Path>,
         server: &Server,
         config: &Config,
     ) -> bool {
@@ -737,7 +737,7 @@ impl McpState {
         plugin_server_id(plugin, &component) == server.id
             && crate::plugins::frozen_component_authorized(
                 home,
-                Some(project),
+                project,
                 plugin,
                 &component,
                 hash,

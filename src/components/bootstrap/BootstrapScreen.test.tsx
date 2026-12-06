@@ -12,7 +12,7 @@ describe("BootstrapScreen", () => {
     render(<BootstrapScreen steps={steps} />);
 
     expect(screen.getByRole("heading", { name: "Preparando seu ambiente" })).toBeVisible();
-    expect(screen.getByRole("status", { name: "Iniciando o Jarvis" })).toHaveTextContent("24%");
+    expect(screen.getByRole("status", { name: "Iniciando o Mutira" })).toHaveTextContent("24%");
     expect(screen.getAllByText("Validando instalações e versões")).toHaveLength(2);
     expect(screen.getByRole("progressbar", { name: "Progresso da inicialização" })).toHaveAttribute("aria-valuenow", "24");
   });

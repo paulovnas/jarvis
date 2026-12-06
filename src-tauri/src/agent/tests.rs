@@ -468,7 +468,7 @@ fn publication_authoring_catalog_exposes_only_metadata_and_build_mcp_registratio
         (Mode::Build, vec!["jarvis_catalog", "jarvis_propose_mcp"]),
         (Mode::Plan, vec!["jarvis_catalog"]),
     ] {
-        let definitions = authoring_tools_for_turn(mode, true);
+        let definitions = authoring_tools_for_turn(mode, true, false);
         let names: Vec<_> = definitions
             .iter()
             .map(|definition| definition["name"].as_str().unwrap())
@@ -480,7 +480,7 @@ fn publication_authoring_catalog_exposes_only_metadata_and_build_mcp_registratio
 #[test]
 fn normal_authoring_preserves_agent_and_flow_tools_with_build_only_mcp_registration() {
     for mode in [Mode::Plan, Mode::Build] {
-        let definitions = authoring_tools_for_turn(mode, false);
+        let definitions = authoring_tools_for_turn(mode, false, false);
         for name in [
             "jarvis_catalog",
             "jarvis_propose_agent",
@@ -906,61 +906,6 @@ fn title_generation_guard_deduplicates_and_allows_retry_after_completion() {
         .is_some());
 }
 
-#[tokio::test]
-async fn antigravity_thought_only_recovery_is_bounded_and_journals_after_confirmed_output() {
-    let fixture = Fixture::new();
-    let session = session(&fixture);
-    session
-        .reserve("Explique o resultado".into(), options(ApprovalMode::Yolo))
-        .unwrap();
-    let thought = json!({
-        "type":"reasoning", "summary":[{"text":"The result is ready"}],
-        "_antigravity_model":"gemini-3.8-flash",
-        "_antigravity_part":{"thought":true,"text":"The result is ready","thoughtSignature":"signed-thought"},
-    });
-    session
-        .update_async(|data| {
-            data.turns.last_mut().unwrap().wire.push(thought.clone());
-        })
-        .await
-        .unwrap();
-    session.flush_async().await.unwrap();
-    let mut reminded = false;
-    remind_antigravity_final_output(&session, &mut reminded)
-        .await
-        .unwrap();
-    session.flush_async().await.unwrap();
-    let replay = history::HistoryState::default()
-        .load_replay(&session.journal, &fixture.root)
-        .unwrap();
-    let input = &replay.turns.last().unwrap().wire;
-    assert_eq!(input[input.len() - 2], thought);
-    assert_eq!(input.last().unwrap()["_jarvis_runtime"], true);
-    assert!(input.last().unwrap()["content"]
-        .as_str()
-        .unwrap()
-        .contains("do not repeat completed actions"));
-    let before = input.len();
-    assert_eq!(
-        remind_antigravity_final_output(&session, &mut reminded)
-            .await
-            .unwrap_err()
-            .code,
-        "provider_retry_exhausted"
-    );
-    assert_eq!(
-        session
-            .data
-            .lock()
-            .unwrap()
-            .turns
-            .last()
-            .unwrap()
-            .wire
-            .len(),
-        before
-    );
-}
 
 pub(super) fn session(fixture: &Fixture) -> Arc<Session> {
     session_with_id(fixture, "conversation")

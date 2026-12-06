@@ -1183,7 +1183,11 @@ impl HistoryState {
         matches: impl FnOnce(&Turn) -> bool,
     ) -> Result<bool, AgentError> {
         self.with_persistence(path, false, |index| {
-            let Some(offset) = index.entries.iter().position(|entry| entry.excerpt.id == id) else {
+            let Some(offset) = index
+                .entries
+                .iter()
+                .position(|entry| entry.excerpt.id == id)
+            else {
                 return Ok(false);
             };
             Ok(matches(&index.stored_turn(path, offset)?.turn))
@@ -1194,9 +1198,14 @@ impl HistoryState {
         &self,
         path: &Path,
         turn_index: Option<usize>,
+        turn_id: Option<&str>,
     ) -> Result<Option<(usize, Turn)>, AgentError> {
         self.with_persistence(path, false, |index| {
-            let Some(position) = turn_index.or_else(|| index.entries.len().checked_sub(1)) else {
+            let position = match turn_id {
+                Some(id) => index.entries.iter().position(|entry| entry.excerpt.id == id),
+                None => turn_index.or_else(|| index.entries.len().checked_sub(1)),
+            };
+            let Some(position) = position else {
                 return Ok(None);
             };
             if position >= index.entries.len() {

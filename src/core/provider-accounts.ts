@@ -1,8 +1,8 @@
 import { customConfigSchema, type CustomConfig } from "./custom-provider";
 
 export const providerKindLabels: Record<string, string> = {
-  "openai-codex": "OpenAI Codex", antigravity: "Antigravity", custom: "Custom",
-  "opencode-go": "OpenCode Go", "claude-code": "Claude Code", "muse-code": "Muse Code",
+  "openai-codex": "OpenAI Codex", custom: "Custom",
+  "opencode-go": "OpenCode Go", "xai-oauth": "xAI OAuth", "claude-code": "Claude Code", "muse-code": "Muse Code",
 };
 
 export type ProviderModel = {
@@ -36,6 +36,7 @@ export type ProviderAccount = {
   visionModels?: string[];
   modelsAvailable: boolean;
   modelsStale?: boolean;
+  modelsReference?: boolean;
   disabledModels?: string[];
   custom?: CustomConfig;
 };
@@ -104,6 +105,7 @@ function isProviderAccount(value: unknown): value is ProviderAccount {
     (account.visionModels === undefined || (Array.isArray(account.visionModels) && account.visionModels.every((id: unknown) => typeof id === "string" && id.length > 0))) &&
     typeof account.modelsAvailable === "boolean"
     && (account.modelsStale === undefined || typeof account.modelsStale === "boolean")
+    && (account.modelsReference === undefined || typeof account.modelsReference === "boolean")
   );
 }
 
@@ -122,19 +124,23 @@ export type ModelCatalogRefresh = {
   failed: string[];
 };
 
+export function canRefreshProviderModels(account: ProviderAccount): boolean {
+  return account.enabled && ["openai-codex", "opencode-go", "xai-oauth"].includes(account.providerKind);
+}
+
 export function mergeModelCatalogRefresh(current: ProviderAccount[], fetched: ProviderAccount[]): ModelCatalogRefresh {
   const byAlias = new Map(fetched.map(account => [account.alias, account]));
   const refreshed: string[] = [];
   const failed: string[] = [];
   const accounts = current.map(account => {
-    if (!account.enabled || !["openai-codex", "antigravity", "opencode-go"].includes(account.providerKind)) return account;
+    if (!canRefreshProviderModels(account)) return account;
     const next = byAlias.get(account.alias);
     if (!next || next.providerKind !== account.providerKind || !next.modelsAvailable || next.modelsStale) {
       failed.push(account.alias);
       return account;
     }
     refreshed.push(account.alias);
-    return { ...account, models: next.models, visionModels: next.visionModels, modelsAvailable: true, modelsStale: false, disabledModels: next.disabledModels ?? account.disabledModels ?? [] };
+    return { ...account, models: next.models, visionModels: next.visionModels, modelsAvailable: true, modelsStale: false, modelsReference: next.modelsReference, disabledModels: next.disabledModels ?? account.disabledModels ?? [] };
   });
   return { accounts, refreshed, failed };
 }

@@ -2,7 +2,6 @@ import { useState, type CSSProperties } from "react";
 import {
   LayoutDashboard,
   ChevronRight,
-  Layers,
   FolderPlus,
   MessageSquare,
   Plus,
@@ -18,14 +17,6 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Sidebar,
   SidebarContent,
   SidebarHeader,
@@ -39,7 +30,6 @@ import { SidebarSkeleton } from "./LoadingSkeletons";
 import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { appearanceOfProject, type Conversation, type Project } from "@/core/library";
 import type { LibraryController } from "@/hooks/use-library";
 import { ItemNameDialog } from "./ItemNameDialog";
@@ -48,14 +38,12 @@ import { DeleteItemDialog } from "./DeleteItemDialog";
 import { useDesktopLayout } from "@/hooks/use-desktop-layout";
 import { SortableItem, SortableList } from "./SortableList";
 import { orderedItems } from "@/core/item-order";
-import { MoveProjectDialog } from "./MoveProjectDialog";
 import { MoveGlobalChatDialog } from "./MoveGlobalChatDialog";
 import { Hint } from "@/components/ui/hint";
 import { WorkflowIdentityIcon } from "@/components/agents/WorkflowIdentityIcon";
 import { WORKFLOW_COLORS } from "@/components/agents/workflow-appearance";
 
 type NameDialog =
-  | { kind: "workspace" }
   | { kind: "conversation"; item: Conversation };
 
 type DeletionDialog =
@@ -82,7 +70,6 @@ export function AppSidebar({
   terminalCounts?: ReadonlyMap<string, number>;
 }) {
   const [dialog, setDialog] = useState<NameDialog | null>(null);
-  const [moving, setMoving] = useState<Project | null>(null);
   const [movingChat, setMovingChat] = useState<Conversation | null>(null);
   const [dropProject, setDropProject] = useState<string | null>(null);
   const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({});
@@ -92,11 +79,9 @@ export function AppSidebar({
   const [deletion, setDeletion] = useState<DeletionDialog | null>(null);
   const { snapshot, loading, pending, error } = library;
   const selected = snapshot?.selection;
-  const workspace = snapshot?.workspaces.find(
-    (item) => item.id === selected?.workspaceId,
-  );
-  const projectOrderKey = `projects:${workspace?.id ?? ""}`;
-  const projects = orderedItems(snapshot?.projects.filter((item) => item.workspaceId === workspace?.id) ?? [], layout.itemOrder[projectOrderKey], item => item.id);
+  const savedProjectOrder = layout.itemOrder.projects ?? Object.entries(layout.itemOrder)
+    .flatMap(([key, ids]) => key.startsWith("projects:") ? ids : []);
+  const projects = orderedItems(snapshot?.projects ?? [], savedProjectOrder, item => item.id);
   const saveOrder = (key: string, ids: string[]) => updateLayout(current => ({ itemOrder: { ...current.itemOrder, [key]: ids } }));
   const project = projects.find((item) => item.id === selected?.projectId);
   const busy = loading || pending;
@@ -144,7 +129,7 @@ export function AppSidebar({
 
   return (
     <aside
-      aria-label="Espaço"
+      aria-label="Biblioteca"
       className="native-sidebar h-full min-h-0 w-full overflow-hidden"
     >
       <SidebarProvider
@@ -172,51 +157,7 @@ export function AppSidebar({
               {!busy && !globalChats.length && <p className="px-1 py-2 text-xs text-muted-foreground">Conversas sem projeto ficam aqui.</p>}
               {globalChats.length > globalCount && <Button variant="ghost" size="sm" className="mt-0.5 h-[30px] w-full cursor-pointer justify-start pl-8 text-xs text-muted-foreground" onClick={() => setVisibleCounts(counts => ({ ...counts, global: globalCount + 10 }))}>Ver mais<span className="ml-auto font-mono text-[11px]">+{Math.min(10, globalChats.length - globalCount)}</span></Button>}
             </section>
-            <span className="flex items-center gap-2 px-1 text-xs font-medium text-muted-foreground"><Layers aria-hidden="true" className="size-3.5" />Espaço</span>
-            <div className="flex items-center gap-2">
-              <Select
-                items={(snapshot?.workspaces ?? []).map((item) => ({
-                  value: item.id,
-                  label: item.name,
-                }))}
-                value={workspace?.id ?? null}
-                disabled={busy || !snapshot?.workspaces.length}
-                onValueChange={(id) => {
-                  if (id) void library.select({ kind: "workspace", id });
-                }}
-              >
-                <SelectTrigger
-                  aria-label="Selecionar espaço"
-                  className="h-8 w-full min-w-0 cursor-pointer border-border bg-secondary/50 text-[13px] shadow-none hover:bg-secondary"
-                >
-                  <SelectValue placeholder="Selecione um espaço" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {snapshot?.workspaces.map((item) => (
-                      <SelectItem
-                        key={item.id}
-                        value={item.id}
-                        className="cursor-pointer"
-                      >
-                        {item.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-            </Select>
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Adicionar projeto ou espaço" className="size-8 shrink-0 cursor-pointer" disabled={busy || !snapshot} />}>
-                <Hint content="Adicionar projeto ou espaço"><span className="flex items-center"><Plus /></span></Hint>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64">
-                <DropdownMenuGroup>
-                  <DropdownMenuItem className="cursor-pointer" disabled={!workspace || busy} onClick={() => { if (workspace) void library.addProject(workspace.id); }}><FolderPlus />Adicionar projeto</DropdownMenuItem>
-                  <DropdownMenuItem className="cursor-pointer" disabled={busy} onClick={() => openDialog({ kind: "workspace" })}><Layers />Novo espaço</DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            </div>
+            <Button variant="ghost" size="sm" disabled={busy || !snapshot} className="w-full cursor-pointer justify-start" onClick={() => void library.addProject()}><FolderPlus data-icon="inline-start" />Adicionar projeto</Button>
           </SidebarHeader>
           <SidebarContent className="gap-0">
             {loading && <SidebarSkeleton />}
@@ -240,28 +181,17 @@ export function AppSidebar({
             {!loading && snapshot && (
               <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-4">
                 <div className="mb-2 flex items-center justify-between px-1.5 text-xs font-medium text-muted-foreground"><span>Projetos</span><span className="font-mono text-[11px] tabular-nums">{projects.length}</span></div>
-                  {!workspace ? (
-                    <Empty>
-                      <EmptyHeader>
-                        <EmptyTitle>Organize seus projetos</EmptyTitle>
-                        <EmptyDescription>
-                          Crie um espaço para começar.
-                        </EmptyDescription>
-                      </EmptyHeader>
-                    </Empty>
-                  ) : (
-                    <>
                       {!projects.length && (
                         <Empty>
                           <EmptyHeader>
                             <EmptyTitle>Nenhum projeto</EmptyTitle>
                             <EmptyDescription>
-                              Use Novo → Adicionar projeto para selecionar uma pasta.
+                              Adicione uma pasta para começar.
                             </EmptyDescription>
                           </EmptyHeader>
                         </Empty>
                       )}
-                      <SortableList ids={projects.map(item => item.id)} onReorder={ids => saveOrder(projectOrderKey, ids)}><SidebarMenu aria-label="Projetos do espaço">
+                      <SortableList ids={projects.map(item => item.id)} onReorder={ids => saveOrder("projects", ids)}><SidebarMenu aria-label="Projetos">
                         {projects.map((item) => {
                           const conversations = orderedItems(snapshot.conversations.filter(entry => entry.projectId === item.id)
                             .sort((a, b) => (b.lastActivityAt ?? b.createdAt) - (a.lastActivityAt ?? a.createdAt) || b.createdAt - a.createdAt || a.id.localeCompare(b.id)), layout.itemOrder[`chats:${item.id}`], entry => entry.id, "first");
@@ -276,7 +206,6 @@ export function AppSidebar({
                             <LibraryItemMenu
                               disabled={busy}
                               onDelete={() => { library.clearError(); setDeletion({ kind: "project", item }); }}
-                              onMove={() => { library.clearError(); setMoving(item); }}
                             >
                               <CollapsibleTrigger render={<SidebarMenuButton
                                 ref={sort.setActivatorNodeRef}
@@ -334,8 +263,6 @@ export function AppSidebar({
                           </SidebarMenuItem>}</SortableItem>
                         ); })}
                       </SidebarMenu></SortableList>
-                    </>
-                  )}
               </div>
             )}
           </SidebarContent>
@@ -343,23 +270,14 @@ export function AppSidebar({
       </SidebarProvider>
       {dialog && (
         <ItemNameDialog
-          kind={dialog.kind}
-          initialValue={
-            dialog.kind === "workspace"
-              ? ""
-              : dialog.item.title
-          }
+          initialValue={dialog.item.title}
           pending={pending}
           error={error}
           onClose={() => {
             setDialog(null);
             library.clearError();
           }}
-          onSubmit={(name) =>
-            dialog.kind === "workspace"
-              ? library.createWorkspace(name)
-              : library.renameConversation(dialog.item.id, name)
-          }
+          onSubmit={name => library.renameConversation(dialog.item.id, name)}
         />
       )}
       {deletion && <DeleteItemDialog
@@ -372,7 +290,6 @@ export function AppSidebar({
         onConfirm={() => library.deleteItem({ kind: deletion.kind, id: deletion.item.id })}
       />}
       {movingChat && <MoveGlobalChatDialog conversation={movingChat} library={library} onClose={() => setMovingChat(null)} />}
-      {moving && <MoveProjectDialog project={moving} workspaces={snapshot?.workspaces ?? []} library={library} onClose={() => { setMoving(null); library.clearError(); }} />}
     </aside>
   );
 }

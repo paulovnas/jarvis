@@ -22,7 +22,8 @@ pub(crate) mod deletion;
 pub(crate) mod files;
 pub(crate) mod global;
 pub(crate) mod repositories;
-pub(crate) mod workspaces;
+#[cfg(test)]
+mod workspaces;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -189,7 +190,7 @@ pub(crate) fn new_id() -> Result<String, LibraryError> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 32
         && id
             .bytes()
@@ -360,6 +361,7 @@ fn save_selection(connection: &Connection, selection: &Selection) -> Result<(), 
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn insert_workspace(
     connection: &mut Connection,
     value: &str,
@@ -391,6 +393,20 @@ pub(crate) fn insert_workspace(
     let result = snapshot(&tx)?;
     tx.commit()?;
     Ok(result)
+}
+
+pub(crate) fn ensure_workspace(connection: &Connection) -> Result<String, LibraryError> {
+    let id = connection.query_row(
+        "SELECT id FROM workspaces WHERE id<>?1 ORDER BY created_at,rowid LIMIT 1",
+        [companion::GLOBAL_WORKSPACE_ID],
+        |row| row.get(0),
+    ).optional()?;
+    if let Some(id) = id {
+        return Ok(id);
+    }
+    let id = new_id()?;
+    connection.execute("INSERT INTO workspaces(id,name) VALUES(?1,'Pessoal')", [&id])?;
+    Ok(id)
 }
 
 pub(crate) fn canonical_directory(path: &Path) -> Result<PathBuf, LibraryError> {
@@ -894,6 +910,9 @@ pub(crate) fn agent_location(
         let details = read_conversation(connection, home, id)?;
         let journal = conversation_journal_path(connection, home, id)?;
         let root = if details.project.id == companion::GLOBAL_PROJECT_ID {
+            if let Some(root) = crate::bots::workspace::direct(connection, home, id)? {
+                return Ok((journal, root));
+            }
             let root = canonical_directory(Path::new(&details.project.path))?;
             if root != Path::new(&details.project.path) {
                 return Err(LibraryError::invalid_session());
@@ -925,6 +944,9 @@ pub(crate) fn needs_generated_title(
     id: &str,
 ) -> Result<bool, LibraryError> {
     state.with_connection(home, |connection| {
+        if crate::bots::migration_completed(connection)? {
+            return Ok(false);
+        }
         Ok(connection.query_row(
             "SELECT title_source = 'default' FROM conversations WHERE id = ?1",
             [id],
@@ -1121,28 +1143,10 @@ pub async fn open_conversation_path(
 }
 
 #[tauri::command]
-pub async fn create_workspace(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    name: String,
-) -> Result<LibrarySnapshot, LibraryError> {
-    run(app, state.inner().clone(), move |connection, _| {
-        insert_workspace(connection, &name)
-    })
-    .await
-}
-
-#[tauri::command]
 pub async fn add_project(
     app: AppHandle,
     state: State<'_, AppState>,
-    workspace_id: String,
 ) -> Result<Option<LibrarySnapshot>, LibraryError> {
-    let workspace_check = workspace_id.clone();
-    run(app.clone(), state.inner().clone(), move |connection, _| {
-        workspace(connection, &workspace_check)
-    })
-    .await?;
     let picker_app = app.clone();
     let directory = tauri::async_runtime::spawn_blocking(move || {
         picker_app
@@ -1168,7 +1172,8 @@ pub async fn add_project(
         )
     })?;
     run(app, state.inner().clone(), move |connection, _| {
-        insert_project(connection, &workspace_id, &directory)
+        let workspace = ensure_workspace(connection)?;
+        insert_project(connection, &workspace, &directory)
     })
     .await
     .map(Some)
@@ -1210,6 +1215,12 @@ pub async fn delete_library_item(
     target: deletion::DeleteTarget,
     confirmed: bool,
 ) -> Result<LibrarySnapshot, LibraryError> {
+    if matches!(target, deletion::DeleteTarget::Workspace(_)) {
+        return Err(LibraryError::new(
+            "invalid_target",
+            "Gerencie os projetos individualmente.",
+        ));
+    }
     if !confirmed {
         return Err(LibraryError::new(
             "confirmation_required",
@@ -1224,15 +1235,19 @@ pub async fn delete_library_item(
     })
     .await
     .map_err(|_| LibraryError::storage())?;
+    refresh_after_deletion(&app).await;
+    result
+}
+
+pub(crate) async fn refresh_after_deletion(app: &AppHandle) {
     // Refresh other views even if metadata committed but a cleanup needs retrying.
-    if let Err(cause) = crate::agent::browser::prune(&app).await {
+    if let Err(cause) = crate::agent::browser::prune(app).await {
         eprintln!("Browser cleanup: {cause:?}");
     }
-    if let Err(cause) = crate::http_client::prune(&app).await {
+    if let Err(cause) = crate::http_client::prune(app).await {
         eprintln!("HTTP cleanup: {cause:?}");
     }
     let _ = app.emit("library:changed", ());
-    result
 }
 
 #[tauri::command]

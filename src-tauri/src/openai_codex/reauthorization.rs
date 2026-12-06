@@ -1,6 +1,6 @@
 //! Replace OAuth credentials without replacing the account's alias or preferences.
 use super::{
-    validate_provider_alias, CodexCredential, ProviderAccount, ProviderAccountError, ProviderError,
+    oauth_alias_matches, validate_provider_alias, CodexCredential, ProviderAccount, ProviderAccountError, ProviderError,
     SecretStore,
 };
 use crate::persistence::{self, ProviderAccountRecord};
@@ -21,8 +21,9 @@ pub(super) fn replace_account(
 ) -> Result<ProviderAccount, ProviderError> {
     let alias = &expected.alias;
     validate_provider_alias(alias).map_err(|_| ProviderError::invalid_alias())?;
+    let kind = if credential.is_xai() { super::xai::KIND } else { "openai-codex" };
     if credential.account_id.is_empty()
-        || alias.starts_with("antigravity-") != credential.project_id.is_some()
+        || credential.project_id.is_some() || expected.provider_kind != kind || !oauth_alias_matches(alias, credential)
     {
         return Err(ProviderError::from_account_error(
             ProviderAccountError::InvalidAccountId,

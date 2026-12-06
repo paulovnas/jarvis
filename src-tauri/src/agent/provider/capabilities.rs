@@ -17,7 +17,7 @@ const EFFECTIVE_CONTEXT_PERCENT: u64 = 80;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ProviderFamily {
     OpenAiCodex,
-    Antigravity,
+    XaiOAuth,
     Custom,
 }
 
@@ -27,7 +27,6 @@ pub(crate) enum WireProtocol {
     OpenAiResponses,
     OpenAiCompletions,
     AnthropicMessages,
-    CloudCodeAssist,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -131,59 +130,28 @@ impl ModelCapabilities {
             };
         }
 
-        if credential.project_id.is_some() {
-            let metadata = credential
-                .antigravity_models
-                .get(&model.id)
-                .cloned()
-                .unwrap_or_default();
-            let reasoning =
-                metadata["supportsThinking"] == true || !model.reasoning_levels.is_empty();
-            return Self {
-                family: ProviderFamily::Antigravity,
-                protocol: WireProtocol::CloudCodeAssist,
-                input: Modalities {
-                    text: true,
-                    image: true,
-                },
-                output: Modalities {
-                    text: true,
-                    image: false,
-                },
-                tools: true,
-                parallel_tool_calls: true,
-                reasoning: ReasoningCapabilities {
-                    supported: reasoning,
-                    summaries: reasoning,
-                    ultra_effort: None,
-                },
-                context_window,
-                effective_context_window,
-                compaction,
-                replay: ReplayRequirements {
-                    opaque_state: reasoning,
-                    signed_thinking: reasoning,
-                },
-            };
-        }
-
+        let xai = credential.is_xai();
         Self {
-            family: ProviderFamily::OpenAiCodex,
+            family: if xai {
+                ProviderFamily::XaiOAuth
+            } else {
+                ProviderFamily::OpenAiCodex
+            },
             protocol: WireProtocol::OpenAiResponses,
             input: Modalities {
                 text: true,
-                image: true,
+                image: !xai || crate::openai_codex::xai::supports_images(&model.id),
             },
             output: Modalities {
                 text: true,
                 image: false,
             },
             tools: true,
-            parallel_tool_calls: true,
+            parallel_tool_calls: !xai,
             reasoning: ReasoningCapabilities {
                 supported: !model.reasoning_levels.is_empty(),
-                summaries: !model.reasoning_levels.is_empty(),
-                ultra_effort: Some(model.codex_ultra_effort().to_owned()),
+                summaries: !xai && !model.reasoning_levels.is_empty(),
+                ultra_effort: (!xai).then(|| model.codex_ultra_effort().to_owned()),
             },
             context_window,
             effective_context_window,
@@ -231,24 +199,6 @@ impl ModelCapabilities {
                         context_window: Some(item.context_window),
                     },
                 )
-        } else if credential.project_id.is_some() {
-            let metadata = credential
-                .antigravity_models
-                .get(&options.model)
-                .unwrap_or(&Value::Null);
-            ProviderModel {
-                supports_fast: false,
-                id: options.model.clone(),
-                name: options.model.clone(),
-                reasoning_levels: if metadata["supportsThinking"] == true {
-                    vec!["low".into(), "medium".into(), "high".into()]
-                } else {
-                    Vec::new()
-                },
-                default_reasoning_level: None,
-                multi_agent_reasoning_effort: None,
-                context_window: metadata["maxTokens"].as_u64().filter(|value| *value > 0),
-            }
         } else {
             ProviderModel {
                 supports_fast: false,
@@ -287,7 +237,6 @@ impl ModelCapabilities {
 mod tests {
     use super::*;
     use crate::openai_codex::custom::{AuthMode, Config, Model, TokenField};
-    use serde_json::json;
 
     fn model() -> ProviderModel {
         ProviderModel {
@@ -325,10 +274,6 @@ mod tests {
         let codex = ModelCapabilities::resolve(&credential, &model);
         assert_eq!(codex.wire_reasoning_effort("ultra"), "low");
         assert_eq!(codex.wire_reasoning_effort("off"), "none");
-        credential.project_id = Some("project".into());
-        let antigravity = ModelCapabilities::resolve(&credential, &model);
-        assert_eq!(antigravity.wire_reasoning_effort("ultra"), "ultra");
-        assert!(antigravity.reasoning.ultra_effort.is_none());
         credential.custom = Some(Config {
             base_url: "https://example.com/v1".into(),
             protocol: Protocol::OpenaiResponses,
@@ -340,21 +285,6 @@ mod tests {
         let custom = ModelCapabilities::resolve(&credential, &model);
         assert_eq!(custom.wire_reasoning_effort("ultra"), "ultra");
         assert!(custom.reasoning.ultra_effort.is_none());
-    }
-
-    #[test]
-    fn antigravity_uses_catalog_thinking_and_signed_replay() {
-        let mut credential = credential();
-        credential.project_id = Some("project".into());
-        credential
-            .antigravity_models
-            .insert("model".into(), json!({"supportsThinking":true}));
-        let capabilities = ModelCapabilities::resolve(&credential, &model());
-        assert_eq!(capabilities.family, ProviderFamily::Antigravity);
-        assert_eq!(capabilities.protocol, WireProtocol::CloudCodeAssist);
-        assert!(capabilities.input.image);
-        assert!(capabilities.reasoning.supported);
-        assert!(capabilities.replay.signed_thinking);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { Check, CircleAlert, Cpu, Database, Layers3, Radio, Sparkles } from "lucide-react";
-import { JarvisLogo } from "@/components/JarvisLogo";
+import { MutiraLogo } from "@/components/MutiraLogo";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -30,12 +30,12 @@ export function BootstrapScreen({ steps }: { steps: BootstrapProgressState }) {
               <h1 className="text-lg font-medium tracking-tight text-foreground">Preparando seu ambiente</h1>
               <p aria-live="polite" className="truncate text-xs text-muted-foreground">{detail}</p>
             </div>
-            <JarvisLogo variant="icon" className="bootstrap-mark size-14 shrink-0 sm:size-16" />
+            <MutiraLogo variant="icon" className="bootstrap-mark size-14 shrink-0 sm:size-16" />
           </div>
         </div>
 
         <div className="space-y-6 px-6 py-6 sm:px-8">
-          <div className="space-y-2.5" role="status" aria-label="Iniciando o Jarvis">
+          <div className="space-y-2.5" role="status" aria-label="Iniciando o Mutira">
             <div className="flex items-center justify-between gap-4">
               <span className="text-xs text-muted-foreground">Inicialização</span>
               <span className="font-mono text-xs tabular-nums text-onedark-cyan">{percent}%</span>

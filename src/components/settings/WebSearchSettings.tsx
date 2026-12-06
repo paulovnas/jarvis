@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ProviderAccount } from "@/core/provider-accounts";
 import { webSearchConfigSchema } from "@/core/web-search";
-import { compatibleModels, modelProblem } from "@/core/provider-references";
+import { compatibleModels, imageModel, modelProblem } from "@/core/provider-references";
 import { museModels } from "@/core/executors";
 import { useMuseRuntime } from "@/hooks/use-muse-runtime";
 
@@ -19,7 +19,6 @@ const INHERIT = "inherit";
 const MUSE = "executor:muse";
 export function WebSearchSettings({ accounts, kind = "web_search", onBusyChange }: { accounts: ProviderAccount[]; kind?: "web_search" | "vision" | "image_generation"; onBusyChange?: (busy: boolean) => void }) {
   const imageGeneration = kind === "image_generation";
-  const imageModel = { id: "gemini-3.1-flash-image", name: "Gemini 3.1 Flash Image" };
   const title = imageGeneration ? "Gerar imagens" : kind === "vision" ? "Vision" : "Web Search";
   const [config, setConfig] = useState<Config>({ executor: "jarvis", accountAlias: null, model: null, inheritChat: !imageGeneration });
   const muse = useMuseRuntime(kind === "web_search");
@@ -61,7 +60,7 @@ export function WebSearchSettings({ accounts, kind = "web_search", onBusyChange 
     } catch { toast.error(`Não foi possível salvar ${title}. A seleção anterior foi mantida.`); }
     finally { lock.current = false; if (mounted.current) setSaving(false); }
   }
-  return <Card className="min-w-0 gap-3 py-4">
+  return <Card id={`settings-${kind}`} tabIndex={-1} className="min-w-0 gap-3 py-4">
     <CardHeader className="px-4"><CardTitle className="flex items-center gap-2 text-sm">{imageGeneration ? <ImagePlus className="size-4 text-onedark-green" /> : kind === "vision" ? <Eye className="size-4 text-onedark-purple" /> : <Globe className="size-4 text-primary" />}{title}</CardTitle></CardHeader>
     <CardContent className="px-4">
       {loading ? <Skeleton className="h-8 w-full" role="status" aria-label={`Carregando ${title}`} /> : error ? <div className="flex gap-2"><p role="alert" className="text-xs text-destructive">Não foi possível carregar {title}.</p><Button variant="outline" size="sm" onClick={() => { setLoading(true); setRetry(value => value + 1); }}>Recarregar {title}</Button></div> : <div className="grid min-w-0 gap-3" aria-busy={saving}>

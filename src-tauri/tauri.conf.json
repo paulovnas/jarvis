@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Jarvis",
+  "productName": "Mutira",
   "version": "2.1.0",
   "identifier": "com.foxtag.jarvis",
   "build": {
@@ -13,7 +13,7 @@
     "macOSPrivateApi": true,
     "windows": [
       {
-        "title": "Jarvis",
+        "title": "Mutira",
         "visible": false,
         "width": 1360,
         "height": 768,

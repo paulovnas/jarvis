@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 import { historyPageSchema, queuedMessageSchema, readChat, type AgentTurn, type ApprovalDecision, type ChatDraft, type MessagePart, type ChatSnapshot, type TurnOptions } from "@/core/chat";
-import { hasValidHistoryWindow, historyWindow, mergeChat, mergeHistory, type HistoryDirection } from "@/core/chat-history";
+import { hasValidHistoryWindow, historyWindow, mergeChat, mergeHistory, replacesChatHistory, type HistoryDirection } from "@/core/chat-history";
 import { libraryError } from "@/core/library";
 import type { PendingQuestion, QuestionResponse } from "@/core/questions";
 import { onDesktopResume } from "@/core/desktop-resume";
@@ -54,6 +54,16 @@ export function useChat(conversationId: string | null) {
   const readStore = useCallback(() => getChatSnapshot(conversationId), [conversationId]);
   const snapshot = useSyncExternalStore(subscribeStore, readStore, () => null);
 
+  const invalidateHistoryRequests = useCallback((id: string) => {
+    if (historyLock.current === id) {
+      historyRequest.current += 1;
+      historyLock.current = null;
+    }
+    setHistoryPending(current => current === id ? null : current);
+    setHistoryError(current => current?.id === id ? null : current);
+    setPendingTurn(current => current?.conversationId === id ? null : current);
+  }, []);
+
   const reportModelError = useCallback((next: ChatSnapshot) => {
     const last = next.turns[next.turns.length - 1];
     if (last?.error && /^(account_|provider_|credential_|invalid_model|invalid_reasoning)/.test(last.error.code) && !modelNotices.current.has(last.id)) {
@@ -68,11 +78,13 @@ export function useChat(conversationId: string | null) {
   }, []);
   const accept = useCallback((value: unknown, id: string) => {
     const next = readChat(value, id);
+    const before = getChatSnapshot(id);
+    const merged = updateChatSnapshot(id, current => mergeChat(current, next));
+    if (replacesChatHistory(before, merged)) invalidateHistoryRequests(id);
     reportModelError(next);
     setError(current => current?.id === id ? null : current);
     setPendingTurn(current => current?.conversationId === id && observesPendingTurn(next, current.turn) ? null : current);
-    updateChatSnapshot(id, current => mergeChat(current, next));
-  }, [reportModelError]);
+  }, [invalidateHistoryRequests, reportModelError]);
 
   useEffect(() => {
     const request = ++generation.current;
@@ -88,9 +100,10 @@ export function useChat(conversationId: string | null) {
     let resyncTimer: ReturnType<typeof setTimeout> | undefined;
     const applyBatch = (batch: AgentEventBatch) => {
       let needsResync = false;
+      const before = getChatSnapshot(conversationId);
       const streaming = batch.events.every(event => event.type === "turnTimingUpdated" || (event.type === "itemDelta"
         && event.textReplace === undefined && event.summaryReplace === undefined && event.retry === null));
-      updateChatSnapshot(conversationId, current => {
+      const merged = updateChatSnapshot(conversationId, current => {
         const applied = applyAgentEventBatch(current, batch);
         needsResync = applied.needsResync;
         if (applied.snapshot) {
@@ -99,6 +112,7 @@ export function useChat(conversationId: string | null) {
         }
         return applied.snapshot;
       }, streaming ? "frame" : "immediate");
+      if (replacesChatHistory(before, merged)) invalidateHistoryRequests(conversationId);
       if (!needsResync) {
         const started = batch.events.find(item => item.type === "turnStarted");
         if (started?.type === "turnStarted") setPendingTurn(current => current?.conversationId === conversationId && matchesPendingTurn(started.turn, current.turn) ? null : current);
@@ -204,7 +218,11 @@ export function useChat(conversationId: string | null) {
       if (active) setError({ id: conversationId, message: libraryError(cause, "Não foi possível abrir o histórico desta conversa.") });
     });
     return () => { active = false; queue.dispose(); if (resyncTimer) clearTimeout(resyncTimer); dispose.forEach(unlisten => unlisten()); stopResume?.(); if (generation.current === request) generation.current += 1; };
-  }, [conversationId, attempt, accept, reportModelError]);
+  }, [conversationId, attempt, accept, invalidateHistoryRequests, reportModelError]);
+
+  const acceptClearedHistory = (value: unknown) => {
+    if (conversationId) accept(value, conversationId);
+  };
 
   const loadHistory = async (direction: HistoryDirection): Promise<boolean> => {
     if (!conversationId || !snapshot || historyLock.current === conversationId) return false;
@@ -219,7 +237,7 @@ export function useChat(conversationId: string | null) {
       updateChatSnapshot(id, current => current?.conversationId === id ? mergeHistory(current, page, direction) : current);
       return true;
     } catch (cause) {
-      if (generation.current === request) setHistoryError({ id, message: libraryError(cause, "Não foi possível carregar este trecho.") });
+      if (generation.current === request && sequence === historyRequest.current) setHistoryError({ id, message: libraryError(cause, "Não foi possível carregar este trecho.") });
       return false;
     } finally { if (sequence === historyRequest.current) { historyLock.current = null; setHistoryPending(null); } }
   };
@@ -382,6 +400,6 @@ export function useChat(conversationId: string | null) {
     } catch (cause) { toast.error(libraryError(cause, "Não foi possível compactar o contexto.")); return false; }
     finally { compactLocks.current.delete(id); setCompactingIds(new Set(compactLocks.current)); }
   };
-  return { snapshot, pendingTurn: pendingTurn?.conversationId === conversationId ? pendingTurn.turn : null, loadHistory, historyLoading: historyPending === conversationId && conversationId !== null, historyError: historyError?.id === conversationId ? historyError.message : null, error: error?.id === conversationId ? error.message : null, pending: pendingId === conversationId && conversationId !== null, compacting: (conversationId !== null && compactingIds.has(conversationId)) || snapshot?.context?.compacting === true, retryingTurnIds: new Set([...retryingTurns].filter(key => key.startsWith(`${conversationId}:`)).map(key => key.slice(`${conversationId}:`.length))), send, stop, approve, answerQuestion, pauseQuestion, answerAuthoring, removeQueued, deleteQueued, reorderQueued, sendQueuedNow, resumeQueue, resumeWorkflow, retryTurn, compact, retry: () => setAttempt(value => value + 1) };
+  return { snapshot, pendingTurn: pendingTurn?.conversationId === conversationId ? pendingTurn.turn : null, loadHistory, historyLoading: historyPending === conversationId && conversationId !== null, historyError: historyError?.id === conversationId ? historyError.message : null, error: error?.id === conversationId ? error.message : null, pending: pendingId === conversationId && conversationId !== null, compacting: (conversationId !== null && compactingIds.has(conversationId)) || snapshot?.context?.compacting === true, retryingTurnIds: new Set([...retryingTurns].filter(key => key.startsWith(`${conversationId}:`)).map(key => key.slice(`${conversationId}:`.length))), send, stop, approve, answerQuestion, pauseQuestion, answerAuthoring, removeQueued, deleteQueued, reorderQueued, sendQueuedNow, resumeQueue, resumeWorkflow, retryTurn, compact, acceptClearedHistory, retry: () => setAttempt(value => value + 1) };
 }
 export type ChatController = ReturnType<typeof useChat>;

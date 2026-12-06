@@ -48,51 +48,6 @@ fn saved_credits_exclude_redeemed_expired_and_keep_unknown_expirations_unknown()
 }
 
 #[test]
-fn google_summary_keeps_shared_third_party_separate_from_gemini() {
-    assert_eq!(
-        parse::google_plan(
-            &json!({"paidTier":{"name":"Google AI Pro"},"currentTier":{"id":"free-tier"}})
-        ),
-        Some("Google AI Pro".into())
-    );
-    assert!(parse::google_plan(&json!({})).is_none());
-    let result = parse::google_summary(&json!({"groups":[
-        {"displayName":"Gemini models","buckets":[
-            {"bucketId":"gemini-weekly","window":"weekly","remainingFraction":0.3},
-            {"bucketId":"gemini-5h","window":"5h","remainingFraction":0.76,"resetTime":"2030-01-01T00:00:00Z"},
-            {"bucketId":"disabled","disabled":true,"remainingFraction":1}]},
-        {"displayName":"Claude and GPT models","buckets":[{"bucketId":"3p-5h","window":"5h","remainingFraction":1}]}
-    ],"buckets":[{"bucketId":"duplicate","remainingFraction":1}]}));
-    assert_eq!(result.len(), 3);
-    assert_eq!(result[0].label, "5h");
-    assert_eq!(result[0].remaining_percent, Some(76.0));
-    assert!(!result[0].third_party);
-    assert_eq!(result[1].label, "7d");
-    assert!(result[2].third_party);
-    assert_eq!(result[2].group, "Outros");
-}
-
-#[test]
-fn google_fallback_preserves_model_buckets_without_guessing_window_lengths() {
-    let result = parse::google_models(&json!({"models":{
-        "gemini-pro":{"displayName":"Gemini Pro","quotaInfo":{"remainingFraction":0.4,"resetTime":"2030-01-01T00:00:00Z"},"weeklyQuotaInfo":{"remainingFraction":0.1}},
-        "claude-opus":{"quotaInfo":{"remainingFraction":0.8}},
-        "unknown":{"quotaInfo":{"remainingFraction":null}}
-    }}));
-    assert_eq!(result.len(), 4);
-    assert_eq!(
-        result.iter().filter(|window| !window.third_party).count(),
-        2
-    );
-    assert!(result
-        .iter()
-        .any(|window| window.label == "Cota" && window.duration_seconds.is_none()));
-    assert!(result
-        .iter()
-        .any(|window| window.remaining_percent.is_none()));
-}
-
-#[test]
 fn usage_preferences_migrate_and_remain_isolated_by_alias() {
     let mut connection = rusqlite::Connection::open_in_memory().unwrap();
     crate::persistence::initialize_database(&mut connection).unwrap();
@@ -100,7 +55,7 @@ fn usage_preferences_migrate_and_remain_isolated_by_alias() {
         crate::persistence::insert_provider_account(&connection, "openai-codex-a", "one", None)
             .unwrap();
     let second =
-        crate::persistence::insert_provider_account(&connection, "antigravity-b", "two", None)
+        crate::persistence::insert_provider_account(&connection, "openai-codex-b", "two", None)
             .unwrap();
     assert!(first.show_usage);
     assert!(first.show_five_hour_usage);
@@ -308,7 +263,7 @@ fn concurrent_refreshes_choose_the_most_depleted_bucket_and_notify_once() {
     let mut connection = rusqlite::Connection::open_in_memory().unwrap();
     crate::persistence::initialize_database(&mut connection).unwrap();
     let account =
-        crate::persistence::insert_provider_account(&connection, "antigravity-a", "one", None)
+        crate::persistence::insert_provider_account(&connection, "openai-codex-a", "one", None)
             .unwrap();
     save_alert(
         &connection,
@@ -329,8 +284,8 @@ fn concurrent_refreshes_choose_the_most_depleted_bucket_and_notify_once() {
         plan: None,
         windows: vec![
             UsageWindow {
-                id: "gemini-weekly".into(),
-                group: "Gemini".into(),
+                id: "codex-weekly".into(),
+                group: "Codex".into(),
                 third_party: false,
                 label: "7d".into(),
                 duration_seconds: Some(604_800.0),
@@ -339,8 +294,8 @@ fn concurrent_refreshes_choose_the_most_depleted_bucket_and_notify_once() {
                 next_recovery_at: None,
             },
             UsageWindow {
-                id: "gemini-flash-weekly".into(),
-                group: "Gemini Flash".into(),
+                id: "codex-secondary-weekly".into(),
+                group: "Codex".into(),
                 third_party: false,
                 label: "7d".into(),
                 duration_seconds: Some(604_800.0),
@@ -372,53 +327,8 @@ fn concurrent_refreshes_choose_the_most_depleted_bucket_and_notify_once() {
         .collect();
 
     assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].window_id, "gemini-flash-weekly");
+    assert_eq!(notices[0].window_id, "codex-secondary-weekly");
     assert!(notices[0].body.contains("restam 4%"));
-}
-
-#[test]
-fn antigravity_alerts_respect_third_party_visibility_and_ignore_stale_data() {
-    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
-    crate::persistence::initialize_database(&mut connection).unwrap();
-    let account =
-        crate::persistence::insert_provider_account(&connection, "antigravity-a", "one", None)
-            .unwrap();
-    save_alert(
-        &connection,
-        &account.alias,
-        Some(crate::openai_codex::UsageAlert {
-            window: crate::openai_codex::UsageAlertWindow::FiveHour,
-            remaining_percent: 25,
-        }),
-    )
-    .unwrap();
-    let record = crate::persistence::list_provider_accounts(&connection)
-        .unwrap()
-        .remove(0);
-    let mut usage = AccountUsage {
-        alias: record.alias.clone(),
-        fetched_at: Some(1_000),
-        email: None,
-        plan: None,
-        windows: vec![UsageWindow {
-            id: "third-party".into(),
-            group: "Outros".into(),
-            third_party: true,
-            label: "5h".into(),
-            duration_seconds: Some(18_000.0),
-            remaining_percent: Some(10.0),
-            resets_at: Some(3_000),
-            next_recovery_at: None,
-        }],
-        reset_credits: None,
-        error: None,
-    };
-    assert!(alert_notices(&record, &usage, 1_500).is_empty());
-    let mut visible = record.clone();
-    visible.show_third_party_usage = true;
-    assert_eq!(alert_notices(&visible, &usage, 1_500).len(), 1);
-    usage.error = Some("offline".into());
-    assert!(alert_notices(&visible, &usage, 1_500).is_empty());
 }
 
 #[test]
@@ -490,6 +400,40 @@ fn codex_http_probe_is_read_only_and_scopes_requests_to_the_selected_account() {
     let serialized = serde_json::to_string(&usage).unwrap();
     assert!(!serialized.contains("private"));
     assert!(!serialized.contains("account-one"));
+}
+
+#[test]
+fn account_usage_accepts_active_grok_oauth_accounts() {
+    use crate::openai_codex::{InMemorySecretStore, OAuthManager};
+
+    let temp = tempfile::tempdir().unwrap();
+    let state = AppState::default();
+    let alias = "xai-oauth-pessoal";
+    state
+        .with_connection(temp.path(), |connection| {
+            crate::persistence::insert_provider_account(connection, alias, "xai-oauth:subject", None)
+        })
+        .unwrap();
+    let oauth = OpenAiCodexState {
+        manager: Arc::new(OAuthManager::production(Arc::new(
+            InMemorySecretStore::default(),
+        ))),
+    };
+    let usage = oauth.account_usage(&state, temp.path(), alias).unwrap();
+    assert_eq!(usage.alias, alias);
+    assert_eq!(
+        usage.error.as_deref(),
+        Some("Reconecte a conta para consultar os limites.")
+    );
+
+    state
+        .with_connection(temp.path(), |connection| {
+            connection
+                .execute("UPDATE provider_accounts SET enabled=0 WHERE alias=?1", [alias])
+                .map_err(crate::persistence::PersistenceError::from)
+        })
+        .unwrap();
+    assert!(oauth.account_usage(&state, temp.path(), alias).is_err());
 }
 
 #[test]

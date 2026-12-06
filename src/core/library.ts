@@ -56,12 +56,12 @@ export interface LibrarySnapshot {
 }
 
 export interface LibraryTarget {
-  kind: "workspace" | "project" | "conversation";
+  kind: "project" | "conversation";
   id: string;
 }
 
 export interface LibraryDeleteTarget {
-  kind: "workspace" | "project" | "conversation";
+  kind: "project" | "conversation";
   id: string;
 }
 

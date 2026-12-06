@@ -6,7 +6,7 @@ pub(in crate::agent) fn mutating(name: &str) -> bool {
     matches!(
         name,
         "computer_click" | "computer_type" | "computer_press" | "computer_scroll" | "computer_drag"
-    )
+    ) || super::driver::mutating(name)
 }
 
 pub(in crate::agent) fn definitions(mode: Mode) -> Vec<Value> {

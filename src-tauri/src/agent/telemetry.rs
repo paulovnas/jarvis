@@ -166,6 +166,7 @@ impl TraceContext {
 pub(crate) enum ProviderKind {
     #[serde(rename = "openai_codex")]
     OpenAiCodex,
+    XaiOAuth,
     Antigravity,
     Custom,
     ClaudeCode,
@@ -956,10 +957,10 @@ pub(crate) fn serialized_bytes<T: Serialize>(value: &T) -> u64 {
 }
 
 pub(crate) fn provider_kind(credential: &crate::openai_codex::CodexCredential) -> ProviderKind {
-    if credential.custom.is_some() {
+    if credential.is_xai() {
+        ProviderKind::XaiOAuth
+    } else if credential.custom.is_some() {
         ProviderKind::Custom
-    } else if credential.project_id.is_some() {
-        ProviderKind::Antigravity
     } else {
         ProviderKind::OpenAiCodex
     }
@@ -1036,7 +1037,9 @@ fn tool_result_event(
 pub(crate) fn tool_kind(name: &str) -> ToolKind {
     match name {
         "read" | "read_attachment" | "read_skill" | "artifact_read" => ToolKind::Read,
-        "search" | "list" | "search_skills" | "artifact_list" => ToolKind::Search,
+        "search" | "list" | "search_skills" | "artifact_list" | "artifact_list_images" => {
+            ToolKind::Search
+        }
         "graft_file_api" => ToolKind::Read,
         name if name.starts_with("graft_") => ToolKind::Search,
         "write" | "edit" | "artifact_publish" => ToolKind::Write,
@@ -1078,9 +1081,10 @@ pub(crate) async fn get_harness_report() -> Result<HarnessReport, HarnessTraceEr
     state.report()
 }
 
-fn provider_label(provider: ProviderKind) -> &'static str {
+pub(super) fn provider_label(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::OpenAiCodex => "openai_codex",
+        ProviderKind::XaiOAuth => "xai_oauth",
         ProviderKind::Antigravity => "antigravity",
         ProviderKind::Custom => "custom",
         ProviderKind::ClaudeCode => "claude_code",

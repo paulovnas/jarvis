@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import * as tauriEvents from "@tauri-apps/api/event";
 import type { EventCallback } from "@tauri-apps/api/event";
-import { act, render as renderView, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as renderView, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,7 +53,7 @@ describe("Home shell", () => {
     await import("@/components/dashboard/ProjectDashboard");
   }, 60_000);
 
-  it("keeps navigation available in a narrow empty workspace without reserving an inspector", async () => {
+  it("keeps navigation available in a narrow empty library without reserving an inspector", async () => {
     vi.stubGlobal("innerWidth", 768);
     const snapshot = populatedLibrary();
     snapshot.projects = [];
@@ -63,9 +63,9 @@ describe("Home shell", () => {
     const original = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation((command, args, options) => command === "get_library_snapshot" ? Promise.resolve(snapshot) : original(command, args, options));
     render(<Home />);
-    expect(await screen.findByText("Selecione a pasta do projeto para começar a trabalhar.")).toBeVisible();
+    expect(await screen.findByText("Seu próximo projeto começa aqui")).toBeVisible();
     expect(screen.getByRole("button", { name: "Recolher barra lateral" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: "Inspector" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Inspector" })).not.toBeInTheDocument();
   });
 
   it("opens the group goal above the chat workspace while keeping the tabs and composer mounted", async () => {
@@ -89,6 +89,99 @@ describe("Home shell", () => {
     expect(chat).not.toContainElement(goal);
     expect(within(chat).getByRole("tab", { name: "Chat" })).toBe(tab);
     expect(within(chat).getByRole("textbox", { name: "Mensagem" })).toBe(composer);
+  });
+
+  it("brings edited context to the group and deletes only a confirmed individual session", async () => {
+    const user = userEvent.setup();
+    const original = invokeMock.getMockImplementation()!;
+    const roster = groupRoster();
+    roster.groups[0].memberBotIds = [roster.bots[0].id];
+    roster.bots.push({ ...roster.bots[1], id: "local-reviewer", name: "Revisor local", scopeProjectId: "p1" });
+    roster.bots.push({ ...roster.bots[1], id: "other-writer", name: "Redator de outro grupo", scopeProjectId: roster.groups[1].id });
+    const group = roster.groups[0];
+    const formerChat = { id: "project-builder", projectId: "p1", title: "Nova conversa", createdAt: 2 };
+    let privateChat = formerChat;
+    const turn = savedTurn();
+    let library = populatedLibrary();
+    let hasPrivateTab = false;
+    const botsSnapshot = () => ({ ...roster, groups: [{ ...group, botChats: hasPrivateTab ? [{ botId: "builder", conversationId: privateChat.id, open: true }] : [] }, roster.groups[1]] });
+    invokeMock.mockImplementation(async (command, args, options) => {
+      if (command === "get_library_snapshot") return library;
+      if (command === "get_bots_snapshot") return botsSnapshot();
+      if (command === "open_project_bot_chat") {
+        if (!library.conversations.some(item => item.id === privateChat.id)) library = { ...library, conversations: [...library.conversations, privateChat] };
+        hasPrivateTab = true;
+        return botsSnapshot();
+      }
+      if (command === "delete_library_item") {
+        hasPrivateTab = false;
+        library = { ...library, conversations: library.conversations.filter(item => item.id !== privateChat.id), selection: { ...library.selection, conversationId: "c1" } };
+        privateChat = { ...formerChat, id: "new-project-builder" };
+        return library;
+      }
+      if (command === "select_library_item") {
+        const { id } = (args as { target: { id: string } }).target;
+        library = { ...library, selection: { ...library.selection, conversationId: id } };
+        return library;
+      }
+      if (command === "subscribe_chat") {
+        const { conversationId } = args as { conversationId: string };
+        return conversationId === formerChat.id ? { ...emptyChat(conversationId), turns: [turn] } : emptyChat(conversationId);
+      }
+      return original(command, args, options);
+    });
+    render(<Home initialBots={roster} />);
+
+    const groupComposer = await screen.findByRole("textbox", { name: "Mensagem" });
+    groupComposer.focus();
+    await user.paste("Meu rascunho do grupo");
+    const openBuilder = async () => {
+      const open = screen.getByRole("button", { name: "Abrir chat individual" });
+      expect(open).toBeEnabled();
+      open.focus();
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("menuitem", { name: "Revisor local" })).toBeVisible();
+      expect(screen.queryByRole("menuitem", { name: "Redator de outro grupo" })).not.toBeInTheDocument();
+      await user.click(await screen.findByRole("menuitem", { name: "Construtor" }));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Construtor" })).toHaveAttribute("aria-selected", "true"));
+    };
+    await openBuilder();
+    expect(invokeMock).toHaveBeenCalledWith("open_project_bot_chat", { projectId: "p1", botId: "builder" });
+    expect(await screen.findByText("Leia o README")).toBeVisible();
+    expect(await screen.findByRole("textbox", { name: "Mensagem" })).not.toHaveTextContent("Meu rascunho do grupo");
+    expect(screen.getByRole("tab", { name: "Kanban" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Abrir terminais" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Continuar no grupo" }));
+    const summary = await screen.findByRole("textbox", { name: "Contexto para o grupo" });
+    expect((summary as HTMLTextAreaElement).value).toContain("O projeto usa **Tauri**.");
+    await user.clear(summary);
+    await user.paste("Vamos continuar a revisão do README.");
+    await user.click(screen.getByRole("button", { name: "Abrir chat do grupo" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true"));
+    const draft = await screen.findByRole("textbox", { name: "Mensagem" });
+    expect(draft).toHaveTextContent("Meu rascunho do grupo");
+    expect(draft).toHaveTextContent("Vamos continuar a revisão do README.");
+    expect(screen.queryByText("Leia o README")).not.toBeInTheDocument();
+    expect(invokeMock.mock.calls.some(([command]) => command === "start_agent_turn")).toBe(false);
+
+    await user.click(screen.getByRole("tab", { name: "Construtor" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Construtor" })).toHaveAttribute("aria-selected", "true"));
+    await user.click(screen.getByRole("button", { name: "Fechar chat com Construtor" }));
+    let confirmation = await screen.findByRole("alertdialog", { name: "Fechar chat com Construtor?" });
+    expect(confirmation).toHaveTextContent("a sessão e o histórico desta conversa serão excluídos");
+    await user.click(within(confirmation).getByRole("button", { name: "Cancelar" }));
+    expect(screen.getByRole("tab", { name: "Construtor" })).toHaveAttribute("aria-selected", "true");
+    expect(invokeMock.mock.calls.some(([command]) => command === "delete_library_item")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Fechar chat com Construtor" }));
+    confirmation = await screen.findByRole("alertdialog", { name: "Fechar chat com Construtor?" });
+    await user.click(within(confirmation).getByRole("button", { name: "Excluir sessão" }));
+    expect(invokeMock).toHaveBeenCalledWith("delete_library_item", { target: { kind: "conversation", id: formerChat.id }, confirmed: true });
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Construtor" })).not.toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+    await openBuilder();
+    expect(await screen.findByRole("region", { name: "Nova conversa" })).toBeVisible();
+    expect(screen.queryByText("Leia o README")).not.toBeInTheDocument();
   });
 
   it("keeps Kanban beside Chat and opens the options without loading the old group dashboard", async () => {
@@ -193,21 +286,43 @@ describe("Home shell", () => {
     expect(invokeMock.mock.calls.some(([command]) => command === "start_agent_turn")).toBe(false);
   });
 
+  it("keeps the wordmark beside the sidebar toggle and reserves the sidebar for bots and groups", async () => {
+    const user = userEvent.setup();
+    render(<Home initialBots={groupRoster()} />);
+
+    const sidebar = await screen.findByRole("navigation", { name: "Bots e grupos" });
+    const bar = within(screen.getByRole("banner", { name: "Barra superior" }));
+    const toggle = bar.getByRole("button", { name: "Recolher barra lateral" });
+    const logo = bar.getByRole("img", { name: "Mutira" });
+    expect(toggle.compareDocumentPosition(logo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(logo).toBeVisible();
+    expect(within(sidebar).queryByRole("img", { name: "Mutira" })).not.toBeInTheDocument();
+    expect(within(sidebar).getAllByRole("button")[0]).toHaveTextContent("Bot principal");
+
+    await user.click(toggle);
+    expect(bar.getByRole("button", { name: "Abrir barra lateral" })).toBe(toggle);
+    expect(logo).toBeVisible();
+
+    await user.click(toggle);
+    expect(sidebar).toBeVisible();
+    expect(bar.getByRole("img", { name: "Mutira" })).toBe(logo);
+  });
+
   it("moves navigation into the titlebar and closes the current panel before opening another", async () => {
     const user = userEvent.setup();
     render(<Home />);
     const composer = await screen.findByRole("textbox", { name: "Mensagem" });
     const bar = screen.getByRole("banner", { name: "Barra superior" });
     const left = within(bar).getByRole("button", { name: "Recolher barra lateral" });
-    const logo = within(bar).getByRole("img", { name: "Jarvis" });
+    const logo = within(bar).getByRole("img", { name: "Mutira" });
     expect(left.compareDocumentPosition(logo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(screen.getByRole("main", { name: "Conversa" })).queryByRole("heading", { name: "Primeira conversa" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Chat" })).toBeVisible();
     const github = within(bar).getByRole("button", { name: "GitHub" });
     const explorer = within(bar).getByRole("button", { name: "Explorer" });
-    await user.click(github);
     expect(document.getElementById("inspector-panel-content")).toHaveAttribute("aria-hidden", "true");
-    expect(github).toHaveAttribute("aria-pressed", "false");
+    await user.click(github);
+    await waitFor(() => expect(github).toHaveAttribute("aria-pressed", "true"));
     await user.click(explorer);
     expect(document.getElementById("inspector-panel-content")).toHaveAttribute("aria-hidden", "true");
     await waitFor(() => expect(explorer).toHaveAttribute("aria-pressed", "true"));
@@ -217,7 +332,7 @@ describe("Home shell", () => {
     await waitFor(() => expect(document.getElementById("inspector-panel-content")).toHaveAttribute("aria-hidden", "true"));
     expect(explorer).toHaveAttribute("aria-pressed", "false");
   });
-  it("reloads the same global chat and its files after changing the global folder", async () => {
+  it("preserves the draft in the global chat after changing its folder", async () => {
     const user = userEvent.setup();
     const snapshot = populatedLibrary();
     snapshot.conversations[0].projectId = null;
@@ -225,7 +340,7 @@ describe("Home shell", () => {
     snapshot.globalDirectory = "C:/Global A";
     const libraryChanged = new Set<EventCallback<unknown>>();
     const original = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation(async (command, args, options) => command === "get_library_snapshot" ? structuredClone(snapshot) : command === "get_agent_file_changes" ? [{ path: snapshot.globalDirectory === "C:/Global A" ? "before.txt" : "after.txt", base: "conversation", additions: 1, deletions: 0 }] : original(command, args, options));
+    invokeMock.mockImplementation(async (command, args, options) => command === "get_library_snapshot" ? structuredClone(snapshot) : original(command, args, options));
     vi.spyOn(tauriEvents, "listen").mockImplementation(async (event, handler) => {
       const callback = handler as EventCallback<unknown>;
       if (event === "library:changed") libraryChanged.add(callback);
@@ -234,11 +349,11 @@ describe("Home shell", () => {
     render(<Home />);
     const field = await screen.findByRole("textbox", { name: "Mensagem" });
     field.focus(); await user.paste("Rascunho global preservado");
-    expect(await screen.findByRole("button", { name: "Alterações em before.txt" })).toBeVisible();
+    const reads = invokeMock.mock.calls.filter(([command]) => command === "get_library_snapshot").length;
     snapshot.globalDirectory = "C:/Global B";
     await act(async () => [...libraryChanged].forEach(callback => callback({ event: "library:changed", id: 1, payload: null })));
-    expect(await screen.findByRole("button", { name: "Alterações em after.txt" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Alterações em before.txt" })).not.toBeInTheDocument();
+    await waitFor(() => expect(invokeMock.mock.calls.filter(([command]) => command === "get_library_snapshot").length).toBeGreaterThan(reads));
+    expect(screen.queryByRole("button", { name: "Explorer" })).not.toBeInTheDocument();
     expect(await screen.findByRole("textbox", { name: "Mensagem" })).toHaveTextContent("Rascunho global preservado");
   });
   it("opens a global chat even when the selected space has no projects", async () => {
@@ -311,6 +426,7 @@ describe("Home shell", () => {
     expect(invokeMock).not.toHaveBeenCalledWith("reauthorize_provider_account", expect.anything());
   }, 15_000); // Full-shell startup and menu interaction need the same CI budget as navigation.
   it("keeps the composer and changed files without a publish shortcut when GitHub is configured", async () => {
+    const user = userEvent.setup();
     const chat = { ...emptyChat(), turns: [savedTurn()] };
     const original = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args, options) => {
@@ -320,15 +436,16 @@ describe("Home shell", () => {
       return original(command, args, options);
     });
     render(<Home />);
+    await user.click(await screen.findByRole("button", { name: "Explorer" }));
+    await user.click(await screen.findByRole("button", { name: /Arquivos alterados/ }));
     expect(await screen.findByRole("button", { name: "Alterações em src/main.ts" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Mensagem" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Publicar" })).not.toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalledWith("start_agent_turn", expect.anything());
   });
-  it("keeps independent drafts through dashboard and empty-workspace navigation", async () => {
+  it("keeps independent drafts through dashboard and project navigation", async () => {
     const user = userEvent.setup();
     let library = populatedLibrary();
-    library.workspaces.push({ id: "empty", name: "Vazio", createdAt: 3 });
     const original = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command, args, options) => {
       if (command === "get_library_snapshot") return library;
@@ -337,8 +454,8 @@ describe("Home shell", () => {
       if (command === "subscribe_chat") return emptyChat((args as { conversationId: string }).conversationId);
       if (command === "select_library_item") {
         const { target } = args as { target: { kind: string; id: string } };
-        const workspaceId = target.kind === "workspace" ? target.id : target.id === "c2" || target.id === "p2" ? "w2" : "w1";
-        library = { ...library, selection: { workspaceId, projectId: workspaceId === "empty" ? null : workspaceId === "w2" ? "p2" : "p1", conversationId: target.kind === "project" || workspaceId === "empty" ? null : workspaceId === "w2" ? "c2" : "c1" } };
+        const workspaceId = target.id === "c2" || target.id === "p2" ? "w2" : "w1";
+        library = { ...library, selection: { workspaceId, projectId: workspaceId === "w2" ? "p2" : "p1", conversationId: target.kind === "project" ? null : workspaceId === "w2" ? "c2" : "c1" } };
         return library;
       }
       return original(command, args, options);
@@ -352,21 +469,22 @@ describe("Home shell", () => {
     ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Primeira conversa" }));
     expect(await screen.findByRole("textbox", { name: "Mensagem" })).toHaveTextContent("Rascunho pessoal");
-    const workspace = async (name: string) => {
-      // jsdom has no panel geometry; avoid the resize handle's (0, 0) hit area.
-      screen.getByRole("combobox", { name: "Selecionar espaço" }).focus();
-      await user.keyboard("{Enter}");
-      await user.click(await screen.findByRole("option", { name }));
+    const openChat = async (project: string, title: string) => {
+      if (!screen.queryByRole("button", { name: title })) {
+        fireEvent.click(screen.getByRole("button", { name: project }));
+      }
+      const chat = () => screen.getByRole("button", { name: title });
+      await waitFor(() => expect(chat()).toBeEnabled());
+      fireEvent.click(chat());
+      await waitFor(() => expect(chat()).toHaveAttribute("aria-current", "page"));
     };
-    await workspace("Trabalho");
+    await openChat("Outro projeto", "Conversa do trabalho");
     const work = await screen.findByRole("textbox", { name: "Mensagem" });
     expect(work).not.toHaveTextContent("Rascunho pessoal");
     work.focus(); await user.paste("Rascunho trabalho");
-    await workspace("Vazio");
-    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Mensagem" })).not.toBeInTheDocument());
-    await workspace("Pessoal");
+    await openChat("Jarvis", "Primeira conversa");
     expect(await screen.findByRole("textbox", { name: "Mensagem" })).toHaveTextContent("Rascunho pessoal");
-    await workspace("Trabalho");
+    await openChat("Outro projeto", "Conversa do trabalho");
     expect(await screen.findByRole("textbox", { name: "Mensagem" })).toHaveTextContent("Rascunho trabalho");
   }, 15000);
   it("opens Explorer files beside Chat while preserving the composer without a chat terminal dock, then restores Explorer", async () => {
@@ -389,7 +507,7 @@ describe("Home shell", () => {
     // handle at the synthetic pointer's (0, 0) position.
     composer.focus();
     expect(composer).toHaveFocus();
-    await user.keyboard("Rascunho preservado");
+    await user.paste("Rascunho preservado");
     expect(composer).toHaveTextContent("Rascunho preservado");
     expect(screen.queryByRole("application", { name: "Terminal em execução" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Abrir terminal/ })).not.toBeInTheDocument();
@@ -477,8 +595,7 @@ describe("Home shell", () => {
     await waitFor(() => expect(within(tab).getByText("0")).toBeVisible());
     expect(invokeMock).not.toHaveBeenCalledWith("list_project_terminals", expect.anything());
   });
-  it("keeps workspace navigation and settings available while an empty workspace has no chat", async () => {
-    const user = userEvent.setup();
+  it("keeps project creation and settings available in an empty library", async () => {
     const snapshot = populatedLibrary(); snapshot.projects = []; snapshot.conversations = []; snapshot.selection.projectId = null; snapshot.selection.conversationId = null;
     invokeMock.mockImplementation(async (command) => {
       if (command === "get_library_snapshot") return snapshot;
@@ -487,14 +604,16 @@ describe("Home shell", () => {
       return [];
     });
     render(<Home />);
-    const add = await screen.findByRole("button", { name: "Adicionar projeto" });
-    expect(screen.getByRole("combobox", { name: "Selecionar espaço" })).toBeEnabled();
+    await screen.findByText("Seu próximo projeto começa aqui");
+    expect(screen.queryByRole("combobox", { name: "Selecionar espaço" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Configurações" })).toBeEnabled();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    await user.click(add);
-    expect(invokeMock).toHaveBeenCalledWith("add_project", { workspaceId: "w1" });
+    const add = screen.getByRole("button", { name: "Adicionar projeto" });
+    expect(add).toBeEnabled();
+    fireEvent.click(add);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("add_project", {}));
     expect(await screen.findByRole("button", { name: "Configurações" })).toBeEnabled();
-    expect(screen.getByRole("complementary", { name: "Espaço" })).toBeVisible();
+    expect(screen.getByRole("complementary", { name: "Biblioteca" })).toBeVisible();
   });
   beforeEach(() => {
     clearChatStore();
@@ -531,45 +650,104 @@ describe("Home shell", () => {
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  it("abre o Kanban do projeto pelo resumo do plano", async () => {
+  it("clears a direct bot chat from the profile and leaves only Artifacts in its title bar", async () => {
     const user = userEvent.setup();
     const snapshot = populatedLibrary();
-    const projectId = snapshot.selection.projectId;
-    invokeMock.mockImplementation(async (command, args) => {
+    snapshot.selection.projectId = null;
+    snapshot.conversations = snapshot.conversations.map(item => item.id === "c1" ? { ...item, projectId: null } : item);
+    const roster = groupRoster();
+    roster.bots[0] = { ...roster.bots[0], conversationId: "c1" };
+    roster.groups = [];
+    const original = invokeMock.getMockImplementation()!;
+    const savedChat = { ...emptyChat(), turns: [savedTurn()], history: { start: 0, total: 1 } };
+    const cleared = { ...emptyChat(), revision: 2, history: { start: 0, total: 0 } };
+    invokeMock.mockImplementation(async (command, args, options) => {
       if (command === "get_library_snapshot") return snapshot;
-      if (command === "subscribe_chat") return emptyChat();
-      if (command === "get_workflow") return { conversationId: "c1", revision: 1, flow: "planned", agents: [], validation: null };
-      if (command === "get_project_beads") return [bead({ issue_type: "epic", title: "Plano de integração" })];
-      if (command === "get_project_metrics") return { ...projectMetrics(), projectId };
-      if (command === "get_core_status") return coreFixture();
-      if (command === "select_library_item") {
-        expect(args).toEqual({ target: { kind: "project", id: projectId } });
-        return { ...snapshot, selection: { ...snapshot.selection, conversationId: null } };
-      }
-      return [];
+      if (command === "subscribe_chat") return savedChat;
+      if (command === "clear_bot_chat") return cleared;
+      return original(command, args, options);
     });
-    render(<Home />);
-    await user.click(await screen.findByRole("button", { name: "Plano: Plano de integração" }));
-    await user.click(await screen.findByRole("button", { name: "Ver mais detalhes" }));
-    expect(await screen.findByRole("tab", { name: /Kanban/ })).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByRole("button", { name: "Épico: Plano de integração" })).toBeInTheDocument();
-  }, 10_000);
+    render(<Home initialBots={roster} />);
 
-  it("renderiza a hierarquia persistida e o contexto da conversa selecionada", async () => {
+    const details = await screen.findByRole("button", { name: "Detalhes do bot Jarvito" });
+    const navigation = screen.getByRole("group", { name: "Lateral direita" });
+    expect(within(navigation).getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["Artefatos"]);
+    expect(document.getElementById("inspector-panel-content")).toHaveAttribute("aria-hidden", "true");
+    expect(await screen.findByText("Leia o README")).toBeVisible();
+    await user.click(details);
+    expect(await screen.findByRole("button", { name: "Editar perfil" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Limpar conversa" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Limpar a conversa com Jarvito?" });
+    await user.click(within(dialog).getByRole("button", { name: "Limpar conversa" }));
+    await waitFor(() => expect(screen.queryByText("Leia o README")).not.toBeInTheDocument());
+    expect(invokeMock.mock.calls.filter(([command]) => command === "subscribe_chat")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Artefatos" }));
+    expect(screen.queryByRole("button", { name: "Editar perfil" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Artefatos" })).toHaveAttribute("aria-pressed", "true"));
+  });
+
+  it("moves a global bot to the chosen group and leaves its former direct chat", async () => {
+    const user = userEvent.setup();
+    const roster = groupRoster();
+    const bot = { ...roster.bots[1], name: "Planejador", conversationId: "planner-chat" };
+    roster.bots[1] = bot;
+    roster.groups[1] = { ...roster.groups[1], name: "Movarte", memberBotIds: ["jarvito"] };
+    const moved: BotsSnapshot = {
+      ...roster,
+      bots: [roster.bots[0], { ...bot, scopeProjectId: "p2" }, { ...bot, id: "local-planner", scopeProjectId: "p1", conversationId: null }],
+      groups: [{ ...roster.groups[0], memberBotIds: ["jarvito", "local-planner"] }, { ...roster.groups[1], memberBotIds: ["jarvito", bot.id] }],
+    };
+    let library = populatedLibrary();
+    library.selection = { workspaceId: null, projectId: null, conversationId: "planner-chat" };
+    library.conversations.push({ id: "planner-chat", projectId: null, title: bot.name, createdAt: 1, lastActivityAt: 1 });
+    const original = invokeMock.getMockImplementation()!;
+    let saveAttempts = 0;
+    invokeMock.mockImplementation(async (command, args, options) => {
+      if (command === "get_library_snapshot") return library;
+      if (command === "get_bots_snapshot") return saveAttempts > 1 ? moved : roster;
+      if (command === "save_bot") {
+        if (++saveAttempts === 1) throw new Error("Não foi possível salvar. Tente novamente.");
+        return moved;
+      }
+      if (command === "open_bot_conversation") return "c2";
+      if (command === "select_library_item") {
+        library = { ...library, selection: { workspaceId: "w2", projectId: "p2", conversationId: "c2" } };
+        return library;
+      }
+      if (command === "subscribe_chat") return emptyChat((args as { conversationId: string }).conversationId);
+      return original(command, args, options);
+    });
+    render(<Home initialBots={roster} />);
+
+    await user.click(await screen.findByRole("button", { name: "Detalhes do bot Planejador" }));
+    await user.click(await screen.findByRole("button", { name: "Editar perfil" }));
+    screen.getByRole("combobox", { name: "Escopo do bot" }).focus();
+    await user.keyboard("{Enter}");
+    await user.click(await screen.findByRole("option", { name: "Movarte" }));
+    expect(screen.getByText(/ficam com uma cópia local do perfil/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível salvar. Tente novamente.");
+    expect(screen.getByRole("combobox", { name: "Escopo do bot" })).toHaveTextContent("Movarte");
+
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(invokeMock).toHaveBeenCalledWith("save_bot", { bot: expect.objectContaining({ id: bot.id, scope: { kind: "group", projectId: "p2" } }) });
+    expect(await screen.findByRole("button", { name: "Detalhes do grupo Movarte" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Kanban" })).toBeVisible();
+    expect(within(screen.getByRole("navigation", { name: "Bots e grupos" })).queryByRole("button", { name: /^Planejador/ })).not.toBeInTheDocument();
+  });
+
+  it("renderiza a hierarquia persistida com a conversa selecionada", async () => {
     render(<Home />);
 
-    expect(await screen.findByRole("complementary", { name: "Espaço" })).toBeInTheDocument();
+    expect(await screen.findByRole("complementary", { name: "Biblioteca" })).toBeInTheDocument();
     await screen.findByRole("button", { name: "Primeira conversa" });
-    expect(screen.getByRole("combobox", { name: "Selecionar espaço" })).toHaveTextContent("Pessoal");
-    expect(screen.getByRole("button", { name: "Adicionar projeto ou espaço" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Selecionar espaço" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Adicionar projeto" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Detalhes" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Atividades" })).not.toBeInTheDocument();
     expect(screen.getByRole("main", { name: "Conversa" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Primeira conversa" })).toBeInTheDocument();
-    expect(screen.getByText("Arquivos alterados")).toBeInTheDocument();
-    expect(screen.getByText("Tarefas")).toBeInTheDocument();
-    expect(screen.queryByText("Subagentes")).not.toBeInTheDocument();
-    expect(screen.getByText("Contexto")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Contexto da conversa")).not.toBeInTheDocument();
   });
 
   it("lista no seletor apenas os modelos das contas conectadas", async () => {
@@ -640,17 +818,19 @@ describe("Home shell", () => {
     expect(field).toHaveFocus();
     await user.paste("Rascunho preservado");
     expect(field).toHaveTextContent("Rascunho preservado");
+    await user.click(screen.getByRole("button", { name: "Artefatos" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Artefatos" })).toHaveAttribute("aria-pressed", "true"));
     await user.click(screen.getByRole("button", { name: "Recolher barra lateral" }));
-    await user.click(screen.getByRole("button", { name: "Inspector" }));
-    expect(screen.queryByRole("complementary", { name: "Espaço" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Artefatos" }));
+    expect(screen.queryByRole("complementary", { name: "Biblioteca" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Atividades" })).not.toBeInTheDocument();
     expect(screen.queryByRole("separator", { name: "Redimensionar barra lateral" })).not.toBeInTheDocument();
     expect(screen.queryByRole("separator", { name: "Redimensionar inspector" })).not.toBeInTheDocument();
     expect(field).toHaveTextContent("Rascunho preservado");
     await user.click(screen.getByRole("button", { name: "Abrir barra lateral" }));
-    await user.click(screen.getByRole("button", { name: "Inspector" }));
-    expect(await screen.findByRole("complementary", { name: "Espaço" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("complementary", { name: "Inspector" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Artefatos" }));
+    expect(await screen.findByRole("complementary", { name: "Biblioteca" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("complementary", { name: "Painel da conversa" })).toBeInTheDocument());
     expect(screen.getByRole("separator", { name: "Redimensionar barra lateral" })).toHaveAttribute("tabindex", "0");
     expect(screen.getByRole("separator", { name: "Redimensionar inspector" })).toHaveAttribute("tabindex", "0");
     expect(screen.getByRole("textbox")).toBe(field);

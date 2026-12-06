@@ -3,6 +3,9 @@ use crate::agent::workflow::{catalog, settings};
 use std::{fs::Metadata, io};
 
 const QUARANTINE: &str = ".legacy-bots-migration";
+const PRIMARY_NAME: &str = "Muti";
+const PRIMARY_DESCRIPTION: &str = "Bot principal do Mutira.";
+const PRIMARY_INSTRUCTIONS: &str = "Preserve a intenção e o idioma do usuário, responda com clareza e use as ferramentas disponíveis quando precisar agir. Em grupos, use os membros disponíveis para coordenar tarefas quando isso ajudar a concluir o pedido.";
 const HISTORY: &[&str] = &[
     "sessions",
     "conversations",
@@ -31,6 +34,42 @@ fn phase(db: &Connection) -> Result<Option<String>, PersistenceError> {
 
 pub(crate) fn completed(db: &Connection) -> Result<bool, PersistenceError> {
     Ok(phase(db)?.as_deref() == Some("completed"))
+}
+
+pub(crate) fn update_primary_identity(db: &Connection) -> Result<(), PersistenceError> {
+    if phase(db)?.is_none() {
+        return Ok(());
+    }
+    let previous: Option<String> = db
+        .query_row(
+            "SELECT name FROM bots WHERE id=?1 AND lower(trim(name)) IN ('jarvito','jarvinho')
+             AND NOT EXISTS (SELECT 1 FROM bots WHERE id<>?1 AND lower(trim(name))=lower(?2))",
+            params![PRIMARY_BOT_ID, PRIMARY_NAME],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(previous) = previous else {
+        return Ok(());
+    };
+    db.execute(
+        "UPDATE conversations SET title=?1
+         WHERE id=(SELECT conversation_id FROM bots WHERE id=?2) AND title=?3",
+        params![PRIMARY_NAME, PRIMARY_BOT_ID, previous],
+    )?;
+    db.execute(
+        "UPDATE bots SET name=?1, color='accent',
+         description=CASE WHEN description='Assistente principal do Jarvis.' THEN ?2 ELSE description END,
+         instructions=CASE WHEN instructions=?3 THEN ?4 ELSE instructions END
+         WHERE id=?5",
+        params![
+            PRIMARY_NAME,
+            PRIMARY_DESCRIPTION,
+            format!("Você é o Jarvito, o assistente principal do Jarvis. {PRIMARY_INSTRUCTIONS}"),
+            format!("Você é o Muti, o bot principal do Mutira. {PRIMARY_INSTRUCTIONS}"),
+            PRIMARY_BOT_ID,
+        ],
+    )?;
+    Ok(())
 }
 
 pub(super) fn require_completed(db: &Connection) -> Result<(), PersistenceError> {
@@ -217,13 +256,25 @@ fn legacy_appearance(
 fn populate(db: &Connection, home: &Path) -> Result<(), PersistenceError> {
     let agents = catalog::read_configured(db, home).map_err(|cause| error(cause.message()))?;
     let selections = settings::read(home).map_err(|cause| error(cause.message()))?;
+    let initial_model: Option<String> =
+        db.query_row("SELECT initial_bot_model FROM app_config WHERE id=1", [], |row| row.get(0))?;
+    let model = match initial_model {
+        Some(value) => Some(serde_json::from_str(&value).map_err(|cause| error(cause.to_string()))?),
+        None => selections.get("standard/builder").cloned(),
+    };
     profile_seed(
         db,
         BotProfile {
             id: PRIMARY_BOT_ID.into(),
-            name: "Jarvito".into(),
-            description: "Assistente principal do Jarvis.".into(),
-            instructions: "Você é o Jarvito, o assistente principal do Jarvis. Preserve a intenção e o idioma do usuário, responda com clareza e use as ferramentas disponíveis quando precisar agir. Em grupos, use os membros disponíveis para coordenar tarefas quando isso ajudar a concluir o pedido.".into(),
+            name: PRIMARY_NAME.into(),
+            model,
+            description: PRIMARY_DESCRIPTION.into(),
+            instructions: format!("Você é o Muti, o bot principal do Mutira. {PRIMARY_INSTRUCTIONS}"),
+            appearance: BotAppearance {
+                shape: "diamond".into(),
+                color: "accent".into(),
+                eyes: "wide".into(),
+            },
             ..Default::default()
         },
     )?;
@@ -290,6 +341,7 @@ fn populate(db: &Connection, home: &Path) -> Result<(), PersistenceError> {
          SELECT project_id,admin_bot_id,0 FROM bot_groups",
         [],
     )?;
+    crate::persistence::remove_retired_bot_models(db)?;
     Ok(())
 }
 
@@ -303,7 +355,7 @@ pub(super) fn migrate(
         Some("completed") => return Ok(()),
         Some("cleaning") => {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            navigation::ensure_schema(&tx)?;
+            ensure_schema(&tx)?;
             tx.commit()?;
         }
         _ => {
@@ -311,7 +363,7 @@ pub(super) fn migrate(
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             tx.execute_batch(include_str!("schema.sql"))?;
             populate(&tx, home)?;
-            navigation::ensure_schema(&tx)?;
+            ensure_schema(&tx)?;
             tx.execute_batch(
                 "UPDATE navigation_selection SET conversation_id=NULL;
                  DELETE FROM conversations;

@@ -31,5 +31,5 @@ it("starts with an authenticated Muse subscription without creating a native pro
   await user.click(screen.getByRole("button", { name: "Avançar" }));
   await user.click(screen.getByRole("button", { name: "Começar" }));
   await waitFor(() => expect(complete).toHaveBeenCalledOnce());
-  expect(invoke).toHaveBeenCalledWith("set_agent_model", { flow: "standard", role: "builder", choice: { executor: "muse", account: "", model: "muse-wonder", reasoning: null } });
+  expect(complete).toHaveBeenCalledWith({ executor: "muse", account: "", model: "muse-wonder", reasoning: null });
 }, 15_000);

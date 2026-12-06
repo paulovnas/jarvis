@@ -14,6 +14,33 @@ function stateChanged(snapshot: ChatSnapshot) {
 }
 
 describe("agent event protocol", () => {
+  it("replaces cleared history and starts the next bot turn at the beginning", () => {
+    const previous = history(0, 2);
+    const cleared = { ...emptyChat(), revision: 5, navigation: [], history: { start: 0, total: 0 } };
+    const reset = agentEventBatchSchema.parse({
+      conversationId: "c1", baseRevision: 4, revision: 5, events: [stateChanged(cleared)],
+    });
+    const empty = applyAgentEventBatch(previous, reset);
+    expect(empty.needsResync).toBe(false);
+    expect(empty.snapshot?.turns).toEqual([]);
+    expect(empty.snapshot?.history).toEqual({ start: 0, total: 0 });
+    expect(empty.snapshot?.navigation).toEqual([]);
+    expect(empty.snapshot?.latestOptions).toBeUndefined();
+
+    const next = { ...savedTurn(), id: "new-bot-turn", status: "running" as const, steps: [],
+      botSpeaker: { id: "muti", name: "Muti" } };
+    const tail = { ...cleared, revision: 6, turns: [next], activeTurnId: next.id, history: { start: 0, total: 1 } };
+    const started = agentEventBatchSchema.parse({
+      conversationId: "c1", baseRevision: 5, revision: 6,
+      events: [{ type: "turnStarted", turn: next }, stateChanged(tail)],
+    });
+    const running = applyAgentEventBatch(empty.snapshot, started);
+    expect(running.needsResync).toBe(false);
+    expect(running.snapshot?.activeTurnId).toBe(next.id);
+    expect(running.snapshot?.turns.map(turn => turn.id)).toEqual([next.id]);
+    expect(running.snapshot?.history).toEqual({ start: 0, total: 1 });
+  });
+
   it("keeps plugin and hook identity in the live turn through later deltas and snapshot recovery", () => {
     const plugin = { component: "plugins" as const, action: "skill_read", status: "applied" as const, summary: "Skill de revisão utilizada", sources: [], durationMs: 1, resourceId: "skill:workspace-tools:review", resourceName: "Review", pluginId: "workspace-tools" };
     const hook = { component: "hooks" as const, action: "PreToolUse", status: "issues" as const, summary: "Hook de comando falhou", sources: [], durationMs: 3, resourceId: "hook:workspace-tools:PreToolUse", resourceName: "Check commands", pluginId: "workspace-tools" };

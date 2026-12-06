@@ -1,4 +1,6 @@
 use super::*;
+use crate::agent::reactions::{MessageKind, MessageTarget};
+use std::borrow::Cow;
 
 const CONTEXT_BYTES: usize = 12 * 1024;
 const EXCERPT_BYTES: usize = 1_600;
@@ -139,11 +141,14 @@ fn message_row(message: &GroupMessage, turn_id: &str) -> Value {
         "kind": message.kind, "replyTo": message.reply_to,
         "reactionTarget":{"turnId":turn_id,"kind":"group","messageId":message.id},
         "createdAt":message.created_at,
-        "textExcerpt": excerpt(&message.content)
+        "textExcerpt": excerpt(&message.content), "truncated": message.content.len() > EXCERPT_BYTES
     })
 }
 
-fn answer_rows(message: &GroupMessage) -> impl Iterator<Item = (u64, Value)> + '_ {
+fn answer_rows<'a>(
+    message: &'a GroupMessage,
+    turn_id: &'a str,
+) -> impl Iterator<Item = (u64, Value)> + 'a {
     let when = message
         .question
         .as_ref()
@@ -160,7 +165,8 @@ fn answer_rows(message: &GroupMessage) -> impl Iterator<Item = (u64, Value)> + '
                 when,
                 json!({
                     "kind":"questionAnswer", "questionMessageId":message.id, "questionKey":key,
-                    "createdAt":when, "textExcerpt":excerpt(value),
+                    "reactionTarget":{"turnId":turn_id,"kind":"group","messageId":message.id},
+                    "createdAt":when, "textExcerpt":excerpt(value), "truncated":value.len() > EXCERPT_BYTES,
                 }),
             ))
         })
@@ -177,9 +183,9 @@ fn timeline(
         .iter()
         .flat_map(|message| {
             std::iter::once((message.created_at, message_row(message, turn_id)))
-                .chain(answer_rows(message))
+                .chain(answer_rows(message, turn_id))
         })
-        .chain(earlier_answers.iter().flat_map(|message| answer_rows(message)))
+        .chain(earlier_answers.iter().flat_map(|message| answer_rows(message, turn_id)))
         .chain(corrections.iter().map(|correction| {
             let when = correction.sent_at.unwrap_or(began_at);
             (
@@ -188,12 +194,12 @@ fn timeline(
                     "id":correction.id, "from":"human", "to":correction.bot_speaker,
                     "kind":"humanCorrection", "createdAt":when,
                     "reactionTarget":{"turnId":turn_id,"kind":"correction","messageId":correction.id},
-                    "textExcerpt":excerpt(&correction.content)
+                    "textExcerpt":excerpt(&correction.content), "truncated":correction.content.len() > EXCERPT_BYTES
                 }),
             )
         }))
         .collect();
-    rows.sort_by_key(|(when, _)| *when);
+    rows.sort_by_key(|(when, row)| (*when, row["kind"] != "humanCorrection"));
     rows.into_iter().map(|(_, row)| row).collect()
 }
 
@@ -203,7 +209,7 @@ fn public_turn_rows(turn: &Turn, include_opening: bool) -> Vec<Value> {
         rows.push(json!({
             "id":turn.id, "from":"human", "kind":"human", "createdAt":turn.created_at,
             "reactionTarget":{"turnId":turn.id,"kind":"user","messageId":turn.id},
-            "textExcerpt":excerpt(&turn.user)
+            "textExcerpt":excerpt(&turn.user), "truncated":turn.user.len() > EXCERPT_BYTES
         }));
     }
     rows.extend(timeline(
@@ -213,20 +219,28 @@ fn public_turn_rows(turn: &Turn, include_opening: bool) -> Vec<Value> {
         &turn.id,
         turn.created_at,
     ));
-    if turn.status == TurnStatus::Completed {
-        let answer = turn.lsp_final_response();
-        let text = answer
-            .as_deref()
-            .or_else(|| turn.steps.last().map(|step| step.text.as_str()));
-        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
-            rows.push(json!({
-                "id":turn.id, "from":turn.bot_speaker, "kind":"answer",
-                "reactionTarget":{"turnId":turn.id,"kind":"response","messageId":turn.id},
-                "textExcerpt":excerpt(text)
-            }));
-        }
+    if let Some(text) = public_response(turn) {
+        rows.push(json!({
+            "id":turn.id, "from":turn.bot_speaker, "kind":"answer",
+            "reactionTarget":{"turnId":turn.id,"kind":"response","messageId":turn.id},
+            "textExcerpt":excerpt(&text), "truncated":text.len() > EXCERPT_BYTES
+        }));
     }
     rows
+}
+
+fn public_response(turn: &Turn) -> Option<Cow<'_, str>> {
+    if turn.status != TurnStatus::Completed {
+        return None;
+    }
+    turn.lsp_final_response()
+        .map(Cow::Owned)
+        .or_else(|| {
+            turn.steps
+                .last()
+                .map(|step| Cow::Borrowed(step.text.as_str()))
+        })
+        .filter(|text| !text.trim().is_empty())
 }
 
 fn bounded_reference(newest_first: impl Iterator<Item = Value>) -> Option<String> {
@@ -282,6 +296,43 @@ pub(super) fn reference(turns: &[StoredTurn]) -> Option<String> {
 pub(super) struct ArchiveRequest {
     turn_index: Option<usize>,
     before_row: Option<usize>,
+    target: Option<MessageTarget>,
+    offset: Option<usize>,
+    answer_key: Option<String>,
+}
+
+fn public_text<'a>(
+    turn: &'a Turn,
+    target: &MessageTarget,
+    answer_key: Option<&str>,
+) -> Option<Cow<'a, str>> {
+    match (target.kind, answer_key) {
+        (MessageKind::User, None) if target.message_id == turn.id => {
+            Some(Cow::Borrowed(&turn.user))
+        }
+        (MessageKind::Response, None) if target.message_id == turn.id => public_response(turn),
+        (MessageKind::Correction, None) => turn
+            .auxiliary_messages
+            .iter()
+            .find(|entry| entry.id == target.message_id)
+            .map(|entry| Cow::Borrowed(entry.content.as_str())),
+        (MessageKind::Group, key) => {
+            let message = turn
+                .bot_messages
+                .iter()
+                .find(|entry| entry.id == target.message_id)?;
+            let text = match key {
+                None => message.content.as_str(),
+                Some(key) => message
+                    .question_answers()
+                    .iter()
+                    .find(|answer| answer["id"].as_str() == Some(key))?["value"]
+                    .as_str()?,
+            };
+            Some(Cow::Borrowed(text))
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn archive(
@@ -289,13 +340,53 @@ pub(super) fn archive(
     path: &Path,
     request: ArchiveRequest,
 ) -> Result<String, AgentError> {
+    if let Some(target) = request.target {
+        if request.turn_index.is_some() || request.before_row.is_some() {
+            return Err(AgentError::new(
+                "group_history",
+                "Use um alvo de mensagem ou um cursor de página.",
+            ));
+        }
+        let missing = || {
+            AgentError::new(
+                "group_history",
+                "A mensagem não está no histórico público deste grupo.",
+            )
+        };
+        let (_, turn) = histories
+            .indexed_group_turn(path, None, Some(&target.turn_id))?
+            .ok_or_else(missing)?;
+        let text =
+            public_text(&turn, &target, request.answer_key.as_deref()).ok_or_else(missing)?;
+        let offset = request.offset.unwrap_or(0);
+        let remaining = text.get(offset..).ok_or_else(|| {
+            AgentError::new(
+                "group_history",
+                "Posição inválida. Use o nextOffset retornado pela mensagem.",
+            )
+        })?;
+        let part = excerpt(remaining);
+        let next = (part.len() < remaining.len()).then(|| offset + part.len());
+        return Ok(json!({
+            "target":target, "answerKey":request.answer_key, "text":part,
+            "offset":offset, "nextOffset":next, "referenceOnly":true
+        })
+        .to_string());
+    }
+    if request.offset.is_some() || request.answer_key.is_some() {
+        return Err(AgentError::new(
+            "group_history",
+            "Informe o alvo da mensagem.",
+        ));
+    }
     if request.before_row.is_some() && request.turn_index.is_none() {
         return Err(AgentError::new(
             "group_history",
             "Informe também o turnIndex do cursor.",
         ));
     }
-    let Some((turn_index, turn)) = histories.indexed_group_turn(path, request.turn_index)? else {
+    let Some((turn_index, turn)) = histories.indexed_group_turn(path, request.turn_index, None)?
+    else {
         return Ok(json!({"rows":[],"nextOlder":null}).to_string());
     };
     let rows = public_turn_rows(&turn, true);
@@ -335,6 +426,48 @@ pub(super) fn archive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_long_message_from_an_earlier_turn_without_replaying_the_group() {
+        let fixture = crate::agent::tests::Fixture::new();
+        let session = crate::agent::tests::session(&fixture);
+        let options = crate::agent::tests::options(ApprovalMode::Yolo);
+        let long = format!(
+            "{}\nDecisão aprovada: preserve a regra antiga.",
+            "🚀".repeat(1_300)
+        );
+        session.reserve(long.clone(), options.clone()).unwrap();
+        let id = session.snapshot().unwrap().active_turn_id.unwrap();
+        finish(&session, Ok(()));
+        session
+            .reserve("Retome o que combinamos.".into(), options)
+            .unwrap();
+        let histories = history::HistoryState::default();
+        let target = json!({"turnId":id,"kind":"user","messageId":id});
+        let mut offset = json!(0);
+        let mut restored = String::new();
+        loop {
+            let request = serde_json::from_value(json!({"target":target,"offset":offset})).unwrap();
+            let payload = archive(&histories, &session.journal, request).unwrap();
+            assert!(payload.len() < CONTEXT_BYTES);
+            assert!(!payload.contains("Retome o que combinamos."));
+            let detail: Value = serde_json::from_str(&payload).unwrap();
+            restored.push_str(detail["text"].as_str().unwrap());
+            offset = detail["nextOffset"].clone();
+            if offset.is_null() {
+                break;
+            }
+        }
+        assert_eq!(restored, long);
+        for invalid in [
+            json!({"target":target,"offset":1}),
+            json!({"target":{"turnId":id,"kind":"group","messageId":id}}),
+            json!({"target":target,"turnIndex":0}),
+        ] {
+            let request = serde_json::from_value(invalid).unwrap();
+            assert!(archive(&histories, &session.journal, request).is_err());
+        }
+    }
 
     #[test]
     fn returns_recent_public_group_history_in_order_within_the_byte_budget() {
@@ -482,6 +615,9 @@ mod tests {
                 ArchiveRequest {
                     turn_index: None,
                     before_row: None,
+                    target: None,
+                    offset: None,
+                    answer_key: None,
                 },
             )
             .unwrap(),

@@ -6,18 +6,6 @@ pub(super) const MAX_RETRIES: u8 = 5;
 const MAX_WAIT_WITH_SECONDARY: Duration = Duration::from_secs(30);
 const CUSTOM_FAILURES_WITHOUT_PROGRESS: u8 = 3;
 
-fn retry_limit(credential: &CodexCredential, error: Option<&AgentError>) -> u8 {
-    if super::super::telemetry::provider_kind(credential)
-        == super::super::telemetry::ProviderKind::Antigravity
-        && error.is_some_and(|error| error.code == "provider_timeout")
-    {
-        // A single retry already allows two five-minute buffered-tool waits.
-        1
-    } else {
-        MAX_RETRIES
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(rename = "RetryStatus"))]
@@ -97,16 +85,12 @@ impl Request<'_> {
             let result = if let Some(error) = initial_failure {
                 Err(error)
             } else {
-                let mut credential = match self.authentication {
+                let credential = match self.authentication {
                     Some(auth) => {
                         std::borrow::Cow::Owned(auth.credential(false, signal.clone()).await?)
                     }
                     None => std::borrow::Cow::Borrowed(self.credential),
                 };
-                if provider == super::super::telemetry::ProviderKind::Antigravity && retries > 0 {
-                    let endpoint = antigravity::retry_endpoint(&credential, retries);
-                    credential.to_mut().antigravity_endpoint = Some(endpoint);
-                }
                 if reconnecting {
                     emit(Delta::Reset)?;
                 }
@@ -137,7 +121,6 @@ impl Request<'_> {
                     self.input.clone(),
                     self.tools.clone(),
                     signal.clone(),
-                    &self.telemetry,
                     |delta| {
                         let changed = generation.observe(&delta);
                         progress |= has_progress(&delta);
@@ -169,7 +152,7 @@ impl Request<'_> {
                     .authentication
                     .is_some_and(auth::Authentication::can_refresh)
                 && result.as_ref().err().is_some_and(auth::unauthorized);
-            let max_retries = retry_limit(self.credential, result.as_ref().err());
+            let max_retries = MAX_RETRIES;
             let retryable_failure = result.as_ref().err().filter(|error| retryable(error));
             if !progress && retryable_failure.is_some_and(|error| error.code != "provider_limit") {
                 stalls = stalls.saturating_add(1);

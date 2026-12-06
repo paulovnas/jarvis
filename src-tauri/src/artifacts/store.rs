@@ -3,6 +3,7 @@ use crate::library::companion::GLOBAL_PROJECT_ID;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::path::Path;
 
 const COLUMNS: &str = "a.id,v.revision,v.title,v.filename,v.mime,length(v.content),v.updated_at";
 const CURRENT: &str =
@@ -18,6 +19,10 @@ pub(super) struct Scope {
 impl Scope {
     pub(super) fn project(&self) -> Option<&str> {
         (self.project != GLOBAL_PROJECT_ID).then_some(self.project.as_str())
+    }
+
+    pub(super) fn bot(&self) -> Option<&str> {
+        self.private_owner.strip_prefix("bot:")
     }
 }
 
@@ -206,6 +211,7 @@ fn validate_label(value: &str, max: usize) -> bool {
 
 pub(super) fn publish(
     db: &mut Connection,
+    home: &Path,
     scope: &Scope,
     publication: Publication,
 ) -> Result<Entry, ArtifactError> {
@@ -259,7 +265,11 @@ pub(super) fn publish(
                     "Esta chamada já publicou conteúdo diferente.",
                 ));
             }
-            return get(&tx, scope, &id, Some(revision));
+            let saved = get(&tx, scope, &id, Some(revision))?;
+            if let Some(bot) = scope.bot() {
+                crate::bots::workspace::mirror_artifact(home, bot, &id, revision, filename, &bytes)?;
+            }
+            return Ok(saved);
         }
     }
     let (id, revision) = if let Some((id, expected)) = publication.revision_of {
@@ -292,6 +302,9 @@ pub(super) fn publish(
         params![id, revision, title, filename, mime, bytes, publication.call_key, digest],
     )?;
     let saved = get(&tx, scope, &id, Some(revision))?;
+    if let Some(bot) = scope.bot() {
+        crate::bots::workspace::mirror_artifact(home, bot, &id, revision, filename, &bytes)?;
+    }
     tx.commit()?;
     Ok(saved)
 }

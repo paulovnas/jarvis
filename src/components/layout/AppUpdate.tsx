@@ -3,7 +3,7 @@ import { ArrowUpToLine, Check, CircleAlert, CircleCheck, Copy, ExternalLink, Ref
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { JarvisLogo } from "@/components/JarvisLogo";
+import { MutiraLogo } from "@/components/MutiraLogo";
 import { LazyChatMarkdown } from "@/components/chat/LazyChatMarkdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -25,7 +25,7 @@ function megabytes(bytes: number): string { return `${(bytes / 1024 / 1024).toLo
 const PIX_COPY_AND_PASTE = "00020101021126540014br.gov.bcb.pix0132nascimento.paulo.vitor@gmail.com5204000053039865802BR5923PAULO V A DE O NASCIMEN6006AMPARO62070503***6304B333";
 
 function AboutSurface({ standalone, open, busy, onOpenChange, trigger, children }: { standalone: boolean; open: boolean; busy: boolean; onOpenChange: (open: boolean) => void; trigger: ReactNode; children: ReactNode }) {
-  if (standalone) return <Card role="region" aria-label="Sobre o Jarvis" className="flex h-full min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-none border-0 py-0 shadow-none">{children}</Card>;
+  if (standalone) return <Card role="region" aria-label="Sobre o Mutira" className="flex h-full min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-none border-0 py-0 shadow-none">{children}</Card>;
   return <Dialog open={open} onOpenChange={onOpenChange}>{trigger}<DialogContent className="dark flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl" showCloseButton={!busy}>{children}</DialogContent></Dialog>;
 }
 
@@ -39,7 +39,7 @@ export function AppUpdate({ standalone = false, onBusyChange }: { standalone?: b
     if (standalone || !nativeUpdaterAvailable()) return;
     let active = true;
     let dispose: (() => void) | undefined;
-    void listen("app:about", () => { if (active) void openAuxiliaryWindow("about").then(native => { if (!native && active) setOpen(true); }).catch(() => toast.error("Não foi possível abrir Sobre o Jarvis.")); }).then(unlisten => {
+    void listen("app:about", () => { if (active) void openAuxiliaryWindow("about").then(native => { if (!native && active) setOpen(true); }).catch(() => toast.error("Não foi possível abrir Sobre o Mutira.")); }).then(unlisten => {
       if (active) dispose = unlisten;
       else unlisten();
     }).catch(() => {});
@@ -50,7 +50,7 @@ export function AppUpdate({ standalone = false, onBusyChange }: { standalone?: b
   const total = progress?.stage === "downloading" ? progress.total : null;
   const percent = total && total > 0 ? Math.min(100, Math.round(downloaded / total * 100)) : null;
   const installed = progress?.stage === "restarting";
-  const stage = !progress ? "Preparando atualização" : progress.stage === "downloading" ? "Baixando atualização" : progress.stage === "verifying" ? "Verificando assinatura" : progress.stage === "installing" ? "Instalando atualização" : "Reabrindo o Jarvis";
+  const stage = !progress ? "Preparando atualização" : progress.stage === "downloading" ? "Baixando atualização" : progress.stage === "verifying" ? "Verificando assinatura" : progress.stage === "installing" ? "Instalando atualização" : "Reabrindo o Mutira";
   const copyPix = async () => {
     try {
       await writeClipboardText(PIX_COPY_AND_PASTE);
@@ -61,9 +61,9 @@ export function AppUpdate({ standalone = false, onBusyChange }: { standalone?: b
     }
   };
   const aboutIdentity = <div className="flex items-center gap-5">
-    <JarvisLogo variant="symbol" className="size-24 shrink-0" />
+    <MutiraLogo variant="symbol" alt="Mutira" className="size-24 shrink-0" />
     <div className="flex min-w-0 flex-col gap-2">
-      {!standalone && <DialogTitle>{release ? "Atualizar Jarvis" : "Sobre o Jarvis"}</DialogTitle>}
+      {!standalone && <DialogTitle>{release ? "Atualizar Mutira" : "Sobre o Mutira"}</DialogTitle>}
       <Description>{release ? "Uma nova versão está disponível para você." : "Ambiente de desenvolvimento com agentes de IA."}</Description>
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="outline" className="font-mono text-[10px]">{displayVersion(info.currentVersion)}</Badge>
@@ -71,7 +71,7 @@ export function AppUpdate({ standalone = false, onBusyChange }: { standalone?: b
       </div>
     </div>
   </div>;
-  const versionButton = <Button variant="ghost" size="sm" className={cn("h-6 shrink-0 cursor-pointer rounded-sm px-1.5 font-mono text-[10px]", release ? "text-onedark-green" : "text-muted-foreground")} aria-label={release ? "Atualização Disponível" : `Sobre o Jarvis ${displayVersion(info.currentVersion)}`} onClick={() => { void openAuxiliaryWindow("about").then(native => { if (!native) setOpen(true); }).catch(() => toast.error("Não foi possível abrir Sobre o Jarvis.")); }}>{release ? "Atualização Disponível" : displayVersion(info.currentVersion)}</Button>;
+  const versionButton = <Button variant="ghost" size="sm" className={cn("h-6 shrink-0 cursor-pointer rounded-sm px-1.5 font-mono text-[10px]", release ? "text-onedark-green" : "text-muted-foreground")} aria-label={release ? "Atualização Disponível" : `Sobre o Mutira ${displayVersion(info.currentVersion)}`} onClick={() => { void openAuxiliaryWindow("about").then(native => { if (!native) setOpen(true); }).catch(() => toast.error("Não foi possível abrir Sobre o Mutira.")); }}>{release ? "Atualização Disponível" : displayVersion(info.currentVersion)}</Button>;
   if (!standalone && "__TAURI_INTERNALS__" in window) return versionButton;
   return <><AboutSurface standalone={standalone} open={open} busy={busy} onOpenChange={next => { if (!busy) setOpen(next); }} trigger={<DialogTrigger render={versionButton} />}>
       {!standalone && <><DialogHeader className="shrink-0 p-5 pr-10 sm:p-6 sm:pr-10">{aboutIdentity}</DialogHeader><Separator /></>}
@@ -88,7 +88,7 @@ export function AppUpdate({ standalone = false, onBusyChange }: { standalone?: b
           <Card size="sm" className="shrink-0 gap-4 sm:grid sm:grid-cols-[minmax(0,1fr)_160px] sm:items-center">
             <CardHeader className="gap-2 sm:pr-0">
               <CardTitle><h3>Compre-me um açaí 🫐</h3></CardTitle>
-              <CardDescription>Se o Jarvis ajuda no seu dia a dia, uma contribuição é sempre bem-vinda para manter o desenvolvimento ativo.</CardDescription>
+              <CardDescription>Se o Mutira ajuda no seu dia a dia, uma contribuição é sempre bem-vinda para manter o desenvolvimento ativo.</CardDescription>
               <div className="pt-2">
                 <Button type="button" variant="outline" size="sm" className="cursor-pointer" onClick={() => void copyPix()} onBlur={() => setPixCopied(false)}>
                   {pixCopied ? <Check aria-hidden="true" data-icon="inline-start" /> : <Copy aria-hidden="true" data-icon="inline-start" />}
@@ -97,7 +97,7 @@ export function AppUpdate({ standalone = false, onBusyChange }: { standalone?: b
               </div>
             </CardHeader>
             <CardContent className="flex flex-col items-center gap-2 sm:pl-0">
-              <div className="shrink-0 rounded-lg bg-white p-2"><img src="/acai.png" alt="QR Code para apoiar o Jarvis via PIX" className="size-32" /></div>
+              <div className="shrink-0 rounded-lg bg-white p-2"><img src="/acai.png" alt="QR Code para apoiar o Mutira via PIX" className="size-32" /></div>
               <p className="max-w-40 text-center text-[11px] leading-4 text-muted-foreground">Leia no app do banco e escolha o valor.</p>
             </CardContent>
           </Card>
@@ -111,10 +111,10 @@ export function AppUpdate({ standalone = false, onBusyChange }: { standalone?: b
         </div>}
         {error && <Alert variant="destructive"><CircleAlert /><AlertDescription className="max-h-24 overflow-y-auto">{error}</AlertDescription></Alert>}
         {upToDate && <Alert role="status" className="border-onedark-green/25 bg-onedark-green/5 text-onedark-green"><CircleCheck /><AlertDescription className="text-onedark-green">A versão mais recente já está instalada.</AlertDescription></Alert>}
-        {release && info.installable && !busy && !installed && <p className="text-xs text-muted-foreground">O Jarvis será reaberto automaticamente após a instalação.</p>}
+        {release && info.installable && !busy && !installed && <p className="text-xs text-muted-foreground">O Mutira será reaberto automaticamente após a instalação.</p>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button variant="ghost" size="sm" className="cursor-pointer" onClick={() => { void openUrl(PROJECT_URL).catch(() => toast.error("Não foi possível abrir o projeto.")); }}><ExternalLink data-icon="inline-start" />GitHub</Button>
-          {release ? info.installable ? <Button className="cursor-pointer" disabled={busy || checking} onClick={() => void install()}><ArrowUpToLine data-icon="inline-start" />{busy ? stage : installed ? "Reabrir Jarvis" : "Atualizar e reiniciar"}</Button> : <Button className="cursor-pointer" onClick={() => { void openUrl(`${PROJECT_URL}/releases`).catch(() => toast.error("Não foi possível abrir os downloads.")); }}><ExternalLink data-icon="inline-start" />Baixar nova versão</Button> : <Button variant="outline" className="cursor-pointer" disabled={checking} onClick={() => void check(true)}><RefreshCw data-icon="inline-start" />Verificar atualizações</Button>}
+          {release ? info.installable ? <Button className="cursor-pointer" disabled={busy || checking} onClick={() => void install()}><ArrowUpToLine data-icon="inline-start" />{busy ? stage : installed ? "Reabrir Mutira" : "Atualizar e reiniciar"}</Button> : <Button className="cursor-pointer" onClick={() => { void openUrl(`${PROJECT_URL}/releases`).catch(() => toast.error("Não foi possível abrir os downloads.")); }}><ExternalLink data-icon="inline-start" />Baixar nova versão</Button> : <Button variant="outline" className="cursor-pointer" disabled={checking} onClick={() => void check(true)}><RefreshCw data-icon="inline-start" />Verificar atualizações</Button>}
         </div>
       </DialogFooter>
   </AboutSurface>
@@ -123,7 +123,7 @@ export function AppUpdate({ standalone = false, onBusyChange }: { standalone?: b
         <AlertDialogHeader>
           <AlertDialogTitle>Atualizar e encerrar processos?</AlertDialogTitle>
           <AlertDialogDescription>
-            {pendingShutdown?.activeProcesses === 1 ? "Um processo ativo será encerrado" : `${pendingShutdown?.activeProcesses ?? 0} processos ativos serão encerrados`} para atualizar o Jarvis. Os terminais serão restaurados na próxima abertura.
+            {pendingShutdown?.activeProcesses === 1 ? "Um processo ativo será encerrado" : `${pendingShutdown?.activeProcesses ?? 0} processos ativos serão encerrados`} para atualizar o Mutira. Os terminais serão restaurados na próxima abertura.
             {pendingShutdown?.restartableProcesses ? ` ${pendingShutdown.restartableProcesses === 1 ? "Um serviço de desenvolvimento será reiniciado" : `${pendingShutdown.restartableProcesses} serviços de desenvolvimento serão reiniciados`} automaticamente.` : " Serviços de desenvolvimento elegíveis que ainda estiverem ativos serão reiniciados automaticamente."}
             {" Comandos concluídos ou de execução única não serão repetidos."}
           </AlertDialogDescription>

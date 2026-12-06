@@ -1,25 +1,25 @@
 ---
-name: Jarvis — Native macOS
-description: A calm desktop workspace with persistent navigation and inset preferences.
+name: Mutira — Native macOS
+description: A warm graphite desktop conversation space with a pear accent, felt bot avatars, persistent navigation, and a native status bar.
 colors:
-  background: "#242526"
-  foreground: "#ededed"
-  card: "#2b2d2e"
-  popover: "#303233"
-  primary: "#0071e3"
-  primary-foreground: "#ffffff"
-  secondary: "#343637"
-  muted: "#2b2d2e"
-  muted-foreground: "#b0b3b7"
-  accent: "#393b3d"
+  background: "#242522"
+  foreground: "#f1efe6"
+  card: "#2d2e2a"
+  popover: "#30312e"
+  primary: "#c5de78"
+  primary-foreground: "#000000"
+  secondary: "#353631"
+  muted: "#2d2e2a"
+  muted-foreground: "#b5b5ac"
+  accent: "#383a34"
   accent-foreground: "#ffffff"
   destructive: "#c6404b"
   border: "rgb(255 255 255 / 9%)"
   input: "rgb(255 255 255 / 12%)"
-  ring: "#69b0ff"
-  sidebar: "#282a2b"
-  sidebar-foreground: "#d6d8da"
-  sidebar-accent: "#404345"
+  ring: "#c5de78"
+  sidebar: "#282924"
+  sidebar-foreground: "#dad9d0"
+  sidebar-accent: "#3d3f36"
   tone-blue: "#69b0ff"
   tone-green: "#84d18a"
   tone-cyan: "#75d5de"
@@ -37,7 +37,7 @@ colors:
   light-sidebar-accent: "#d7d9db"
   light-border: "rgb(0 0 0 / 12%)"
   light-input: "rgb(0 0 0 / 16%)"
-  light-ring: "#0071e3"
+  light-ring: "#596537"
   light-tone-blue: "#0066cc"
   light-tone-green: "#287b38"
   light-tone-cyan: "#087b85"
@@ -176,13 +176,13 @@ components:
     rounded: "{rounded.2xl}"
 ---
 
-# Design System: Jarvis
+# Design System: Mutira
 
 ## Overview
 
 **Creative North Star: "Native macOS workspace"**
 
-Jarvis is a calm, compact desktop workspace. Persistent navigation, neutral charcoal
+Mutira is a calm, compact desktop workspace. Persistent navigation, warm graphite
 layers, inset preference groups and familiar controls keep attention on the user's
 project and conversation. The system interface font carries both chrome and prose;
 monospace identifies technical details. Color marks an action, identity or meaningful
@@ -205,9 +205,7 @@ micro-labels and animated rainbow composer perimeter.
 This record describes the delivered source. [PRODUCT.md](PRODUCT.md) preserves the
 product commitments; the [finish review](.impeccable/review/finish-review.md) and
 [verification record](.impeccable/review/verification.md) preserve the final native
-evidence and its limits. The reference image is not a shipping asset, and this
-redesign introduces no shipping raster artwork. The sidecar's synthesized OKLCH
-ramps are preview metadata, not additional application color tokens.
+evidence and its limits. The Mutira app tile is packaged as `src-tauri/icons/icon.icns`.
 
 ## Colors
 
@@ -218,11 +216,12 @@ consumer components. The legacy `onedark-*` alias names now resolve to this syst
 
 ### Primary
 
-- **Action blue** (`primary`): filled actions with `primary-foreground` text.
-- **Readable blue** (`tone-blue`): links, highlighted text and execution dots.
-  The `text-primary` utility resolves to this foreground tone; a filled primary
-  control continues to use the separate action color.
-- **Focus blue** (`ring`): visible keyboard focus on controls and composer.
+- **Brand accent** (`primary`) defaults to pear green. Appearance settings let the
+  user choose a preset or a custom color. The sidebar mark, primary controls, active
+  chats, and the default Muti avatar use this accent.
+- **On-accent text** (`primary-foreground`) follows the contrast of the chosen color.
+- **Focus** (`ring`) uses the accent for keyboard focus on controls and composer.
+- **Readable blue** (`tone-blue`) is available for semantic links and service status.
 
 ### Secondary
 
@@ -255,9 +254,8 @@ The `:root` light fallback is source-defined, while the native redesign evidence
 dark. The `light-*` tokens record its different canvas, text, surfaces, selection,
 strokes, focus and semantic text tones. Light cards and popovers share `light-card`;
 the light sidebar shares `light-muted`. Light foregrounds also supply card, popover,
-secondary and accent text. Primary fills, their white text and the destructive fill
-are shared between themes. The existing `--chart-*` visualization palette remains
-separate from general interface text tones.
+secondary and accent text. The accent is adjusted for contrast against the active
+theme. The existing `--chart-*` palette provides the colors for charts.
 
 **The Fill and Foreground Rule.** Use the action fill for filled controls and the
 readable semantic tone for colored text. Preserve visible keyboard focus.
@@ -377,8 +375,8 @@ existing bounds.
 
 Compact, familiar actions use the installed shadcn button variants. The ordinary
 control is short (32px), gently rounded (10px), with modest horizontal padding
-(10px); smaller controls retain the existing size variants. Primary uses action
-blue and white text. Secondary uses the supporting neutral surface; outline and
+(10px), with smaller controls retaining the existing size variants. Primary uses the
+chosen accent and contrasting text. Secondary uses the supporting neutral surface. Outline and
 ghost actions stay discreet. Destructive buttons use a translucent destructive
 fill with readable red labels. Link buttons use the readable blue foreground tone.
 
@@ -418,11 +416,12 @@ tabs are compact (36px minimum height, 13px ordinary text). Every Settings navig
 glyph is white, including muted, yellow, cyan and green categories. The glyph is
 small (16px) inside a rounded identity tile (24px); subdued category fills provide
 identity while the active row provides selection. Preserve the native-style title
-bar controls. The left-sidebar toggle precedes the supplied horizontal Jarvis logo;
-four icon toggles for Inspector, GitHub, Explorer and Designer sit before the
-Windows/Linux caption controls. macOS retains its traffic-light cluster on the
-left and keeps app navigation available in fullscreen. Switching right panels
-closes the current card before opening the next; reduced motion skips that wait.
+bar controls. The Mutira wordmark sits beside the sidebar toggle in the title
+bar and remains visible when the sidebar opens or closes. The icon toggles for
+Inspector, GitHub and Explorer remain on the title bar. macOS retains its
+traffic-light cluster on the left and keeps app navigation available in
+fullscreen. Switching right panels closes the current card before opening the
+next; reduced motion skips that wait.
 
 Windows uses a native tray menu: Running and Recent each show up to four chats,
 followed by Open Jarvis, Settings, About and Quit, with the section separators.
@@ -450,7 +449,7 @@ Its focus treatment is a narrow ring (1px, ring at 30% opacity) and focus border
 (ring at 60% opacity). Controls wrap within the available width; model selection
 retains its bounded width (230px maximum).
 
-Running work shows a quiet blue dot (6px) with `Em execução`; context compaction uses
+Running work uses a quiet accent indicator. Context compaction uses
 `Organizando contexto`. Keep the status label, queue action and stop control usable.
 The running indicator and stop action disappear when the turn completes, leaving
 the composer available. The context meter uses its ordinary primary track during
@@ -480,21 +479,16 @@ native scrollbars and system colors for custom indicators.
 
 ### Identity and feedback
 
-Use the supplied `public/v2` assets through `JarvisLogo`: the transparent SVG mark
-for compact UI, the SVG symbol for larger placements, and the tiled
-icon for app identity. The README uses `png/jarvis-banner@2x.png`. Assistant message
-headers show model metadata and completed-work disclosures without a brand lockup.
-Title bars use `png/jarvis-horizontal@2x.png`. Completed responses add a thin
-separator between their work header and answer; active work keeps its existing layout.
-The optional Jarvito companion
-retains its own existing identity and interactions. User actions use the installed
-Sonner notifications; errors retain clear labels and recovery actions.
+Use `MutiraLogo` for the three-part M and the wordmark. The native app tile uses the
+default pear green. Muti has a felt diamond avatar and sits above the conversation
+sections. The desktop status bar and the floating dock continue to show live state.
+User actions use Sonner notifications. Error messages offer specific recovery actions.
 
 Source provenance: `src/index.css`, `src/styles/scrollbars.css`,
 `src/components/settings/SettingsDialog.tsx`, `SystemSettings.tsx`, catalog settings
 components, `src/components/layout/{TitleBar,Sidebar,StatusBar,Inspector,LoadingSkeletons}.tsx`,
 `src/components/chat/{ChatArea,ChatComposer,SkillInput,AssistantMessageTurn,UserMessageBubble}.tsx`,
-`src/components/JarvisLogo.tsx`, the installed `src/components/ui` primitives,
+`src/components/MutiraLogo.tsx`, the installed `src/components/ui` primitives,
 `src-tauri/src/desktop.rs`, and native window configuration. The sidecar expands
 the representative components into plain HTML/CSS previews; it does not introduce
 another component implementation into the app.

@@ -235,6 +235,10 @@ pub(super) fn definitions() -> Vec<Value> {
     ]
 }
 
+pub(super) fn bot_catalog_definition() -> Value {
+    json!({"type":"function","name":"jarvis_catalog","description":"Read public Jarvis configuration. Use overview for MCP metadata, hooks or plugins for their revisions, or project_instructions for the project's AGENTS.md revision.","parameters":{"type":"object","additionalProperties":false,"required":["view"],"properties":{"view":{"type":"string","enum":["overview","hooks","plugins","project_instructions"]}}}})
+}
+
 pub(in crate::agent) fn mcp_definition() -> Value {
     mcp::definition()
 }
@@ -738,13 +742,25 @@ pub(super) async fn execute(
         if tool.name == "jarvis_catalog" && tool.args["view"] == "hooks" {
             return Ok(hooks_output(state, home)?.to_string());
         }
-        let catalog =
-            state.with_connection(home, |db| workflow::catalog::read_configured(db, home))?;
+        let modern = state.with_connection(home, |db| crate::bots::migration_completed(db))?;
+        if modern && (tool.name != "jarvis_catalog" || tool.args["view"] != "overview") {
+            return Err(invalid("Configure os bots e grupos na interface do Jarvis."));
+        }
+        let catalog = if modern {
+            None
+        } else {
+            Some(state.with_connection(home, |db| workflow::catalog::read_configured(db, home))?)
+        };
         if tool.name == "jarvis_catalog" {
-            let output = catalog_output(&catalog, &tool.args)?;
+            let output = catalog
+                .as_ref()
+                .map(|catalog| catalog_output(catalog, &tool.args))
+                .transpose()?;
             if tool.args["view"] == "overview" {
-                let mut value: Value =
-                    serde_json::from_str(&output).map_err(|_| AgentError::internal())?;
+                let mut value = match output {
+                    Some(output) => serde_json::from_str::<Value>(&output).map_err(|_| AgentError::internal())?,
+                    None => json!({}),
+                };
                 value["mcpServers"] = mcp_metadata(mcp_state, state, home)?;
                 let hooks = crate::hooks::load(state, home)?;
                 value["hooks"] = json!({"revision":hooks.revision,"manualCount":hooks.hooks.len(),"detailView":"hooks","nativeMutable":false});
@@ -752,8 +768,9 @@ pub(super) async fn execute(
                 value["plugins"] = json!({"revision":plugins.revision,"installedCount":plugins.installed.len(),"detailView":"plugins","authoringTool":"jarvis_propose_plugin","requiresNativeApproval":!unattended});
                 return Ok(value.to_string());
             }
-            return Ok(output);
+            return output.ok_or_else(AgentError::internal);
         }
+        let catalog = catalog.ok_or_else(AgentError::internal)?;
         let (request, mutation) = prepare(&catalog, tool)?;
         (request, Mutation::Catalog(mutation))
     };
@@ -1059,7 +1076,7 @@ fn apply_mutation(
             if let Some(app) = app {
                 let _ = app.emit("mcp-servers:changed", ());
             }
-            Ok((json!({"approved":true,"status":"applied","kind":"mcp","server":{"id":server.id,"name":server.name,"kind":server.kind,"enabled":server.enabled,"configured":server.configured},"next":"Use MCP discovery/activation in a project conversation where those tools are available to connect this registered server. Registration does not grant approval for every MCP operation."}).to_string(), false))
+            Ok((json!({"approved":true,"status":"applied","kind":"mcp","server":{"id":server.id,"name":server.name,"kind":server.kind,"enabled":server.enabled,"configured":server.configured},"next":"Use the current MCP catalog to connect this registered server when the user needs it. Follow each tool's approval requirements."}).to_string(), false))
         }
         Mutation::Hook(change) => {
             let revision = catalog_revision.ok_or_else(AgentError::internal)?;

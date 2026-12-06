@@ -10,10 +10,10 @@ import { QuestionCard } from "./QuestionCard";
 import { ExpandQuestionVisual, QuestionVisual } from "./QuestionVisual";
 import { answerWorkerRequest } from "./worker-requests";
 
-export function BotQuestionMessage({ name, bot, data, pending, conversationId, agentId, chat, drafts, running, reactionPicker, reactions }: {
+export function BotQuestionMessage({ name, bot, data, pending, conversationId, agentId, chat, drafts, running, dock = false, reactionPicker, reactions }: {
   name: string; bot?: BotIdentity; data: QuestionMessageData; pending?: PendingQuestion | null;
   conversationId: string; agentId?: string; chat: Pick<ChatController, "answerQuestion" | "pauseQuestion">;
-  drafts: Map<string, QuestionDraft>; running: boolean;
+  drafts: Map<string, QuestionDraft>; running: boolean; dock?: boolean;
   reactionPicker?: ReactNode; reactions?: ReactNode;
 }) {
   const active = !data.closed && !data.response && pending?.turnId === data.turnId && pending.toolId === data.toolId ? pending : undefined;
@@ -37,7 +37,7 @@ export function BotQuestionMessage({ name, bot, data, pending, conversationId, a
     <div className="w-[min(100%,39rem)] min-w-0">
       <p className="mb-1 truncate px-2 text-xs font-semibold">{name}</p>
       <div className="group/message relative flex min-w-0 flex-col">
-      {active ? <QuestionCard request={active} drafts={drafts} draftKey={draftKey} bubble autoFocus={false}
+      {active ? <QuestionCard request={active} drafts={drafts} draftKey={draftKey} bubble autoFocus={false} showPreviews={!dock}
         onInteract={request => agentId ? answerWorkerRequest(conversationId, agentId, "pause_workflow_question", { turnId: request.turnId, toolId: request.toolId }) : chat.pauseQuestion(request)}
         onAnswer={async (request, answer) => {
           const accepted = agentId ? await answerWorkerRequest(conversationId, agentId, "answer_workflow_question", { turnId: request.turnId, toolId: request.toolId, response: answer }) : await chat.answerQuestion(request, answer);
@@ -54,7 +54,7 @@ export function BotQuestionMessage({ name, bot, data, pending, conversationId, a
               <Badge aria-hidden="true" variant="secondary" className="mt-0.5 shrink-0 rounded-md bg-onedark-green/15 font-mono text-onedark-green">{index >= 0 ? String.fromCharCode(index + 65) : "✓"}</Badge>
               <div className="min-w-0">
                 <p className="whitespace-pre-wrap break-words text-foreground">{answer.value}</p>
-                {preview && <div className="mt-2 max-w-64"><QuestionVisual preview={preview} label={answer.value} /><ExpandQuestionVisual preview={preview} label={answer.value} /></div>}
+                {!dock && preview && <div className="mt-2 max-w-64"><QuestionVisual preview={preview} label={answer.value} /><ExpandQuestionVisual preview={preview} label={answer.value} /></div>}
               </div>
             </div>}
           </div>;

@@ -8,7 +8,7 @@ import { defaultReasoning } from "./reasoning";
 export type ModelChoice = z.infer<typeof modelChoiceSchema>;
 export const providerReferenceSchema = z.object({
   id: z.string(), itemKey: z.string(),
-  kind: z.enum(["web_search", "vision", "image_generation", "chat_title", "prompt_refinement", "message_prediction", "builtin_agent", "custom_agent", "conversation"]),
+  kind: z.enum(["web_search", "vision", "image_generation", "chat_title", "prompt_refinement", "message_prediction", "builtin_agent", "custom_agent", "bot", "conversation"]),
   label: z.string(), details: z.array(z.string()), choice: modelChoiceSchema,
 });
 export const modelBindingSchema = z.object({ itemKey: z.string(), source: modelChoiceSchema, target: modelChoiceSchema });
@@ -21,12 +21,17 @@ export type ProviderRemovalResult = z.infer<typeof providerRemovalResultSchema>;
 export type ModelBinding = z.infer<typeof modelBindingSchema>;
 export type ReferenceKind = ProviderReference["kind"];
 
-const imageModel: ProviderModel = { id: "gemini-3.1-flash-image", name: "Gemini 3.1 Flash Image", reasoningLevels: [], defaultReasoningLevel: null };
+export const imageModel: ProviderModel = { id: "gpt-image-2", name: "GPT Image 2", reasoningLevels: [], defaultReasoningLevel: null };
 export function compatibleModels(account: ProviderAccount, kind: ReferenceKind): ProviderModel[] {
   if (!account.enabled) return [];
-  if (kind === "image_generation") return account.providerKind === "antigravity" ? [imageModel] : [];
+  if (kind === "image_generation") return account.providerKind === "openai-codex" ? [imageModel] : [];
   if (!account.modelsAvailable) return [];
-  return enabledModels(account).filter(model => kind === "web_search" ? account.providerKind === "openai-codex" || (account.providerKind === "antigravity" && model.id.startsWith("gemini-")) : kind === "vision" ? account.providerKind === "custom" ? account.custom?.models.some(item => item.id === model.id && item.supportsImages) : account.providerKind === "opencode-go" ? account.visionModels?.includes(model.id) === true : /^(gpt-|gemini-|claude|o3|o4)/.test(model.id) : true);
+  const models = enabledModels(account);
+  if (kind === "web_search") return account.providerKind === "openai-codex" ? models : [];
+  if (kind !== "vision") return models;
+  if (account.providerKind === "custom") return models.filter(model => account.custom?.models.some(item => item.id === model.id && item.supportsImages));
+  if (account.providerKind === "opencode-go" || account.providerKind === "xai-oauth") return models.filter(model => account.visionModels?.includes(model.id));
+  return models.filter(model => /^(gpt-|gemini-|claude|o3|o4)/.test(model.id));
 }
 
 export function modelProblem(choice: ModelChoice, accounts: ProviderAccount[], kind: ReferenceKind = "custom_agent"): string | null {
@@ -44,8 +49,8 @@ function modelTargetProblem(choice: ModelChoice, accounts: ProviderAccount[], ki
   const account = accounts.find(account => account.alias === choice.account);
   if (!account) return `O provedor ${choice.account} não existe mais. Escolha outro provedor e modelo.`;
   if (!account.enabled) return `O provedor ${providerDisplayName(account)} está desativado. Ative-o ou escolha outro.`;
-  if (kind === "image_generation" && (account.providerKind !== "antigravity" || choice.model !== imageModel.id)) {
-    return `O modelo ${choice.model || "configurado"} não está disponível para gerar imagens. Selecione uma conta Antigravity para usar ${imageModel.name} ou escolha Desligado.`;
+  if (kind === "image_generation" && (account.providerKind !== "openai-codex" || choice.model !== imageModel.id)) {
+    return `O modelo ${choice.model || "configurado"} não está disponível para gerar imagens. Selecione uma conta ChatGPT para usar ${imageModel.name} ou escolha Desligado.`;
   }
   if (kind !== "image_generation" && account.disabledModels?.includes(choice.model)) {
     return `O modelo ${choice.model} está desativado neste provedor. Disponibilize-o nas configurações do provedor ou escolha outro modelo.`;

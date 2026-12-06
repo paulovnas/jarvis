@@ -5,7 +5,7 @@ import type { MessagePart } from "@/core/chat";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { LazyChatMarkdown } from "./LazyChatMarkdown";
 
-export function MessageContent({ content, parts, markdown = false }: { content: string; parts?: MessagePart[]; markdown?: boolean }) {
+export function MessageContent({ content, parts, markdown = false, interactive = true }: { content: string; parts?: MessagePart[]; markdown?: boolean; interactive?: boolean }) {
   const projection = useMemo(() => {
     if (!markdown || !parts?.length) return { content };
     let source = "";
@@ -21,5 +21,11 @@ export function MessageContent({ content, parts, markdown = false }: { content: 
     }
     return { content: source, inlineParts: inlineParts.size ? inlineParts : undefined };
   }, [content, parts, markdown]);
-  return <>{parts?.some(part => part.type === "attachment") && <span className="block">{parts.filter(part => part.type === "attachment").map(part => <AttachmentPreview key={part.attachment.id} attachment={part.attachment} />)}</span>}{markdown ? <LazyChatMarkdown {...projection} /> : parts?.length ? parts.map((part, index) => part.type === "attachment" ? null : part.type === "text" ? <span key={index}>{part.text}</span> : <Badge key={index} variant="outline" className="mx-0.5 inline-flex gap-1 border-[#c678dd]/30 bg-[#c678dd]/10 align-baseline text-[#c678dd]"><BookOpen aria-hidden="true" />{part.name}</Badge>) : content}</>;
+  const attachments = parts?.filter(part => part.type === "attachment") ?? [];
+  return <>
+    {attachments.length > 0 && <span className="block">{attachments.map(({ attachment }) => interactive
+      ? <AttachmentPreview key={attachment.id} attachment={attachment} />
+      : <Badge key={attachment.id} variant="outline" className="mb-1 max-w-full" title={attachment.name}><span className="truncate">{attachment.name}</span></Badge>)}</span>}
+    {markdown ? <LazyChatMarkdown {...projection} interactive={interactive} /> : parts?.length ? parts.map((part, index) => part.type === "attachment" ? null : part.type === "text" ? <span key={index}>{part.text}</span> : <Badge key={index} variant="outline" className="mx-0.5 inline-flex gap-1 border-[#c678dd]/30 bg-[#c678dd]/10 align-baseline text-[#c678dd]"><BookOpen aria-hidden="true" />{part.name}</Badge>) : content}
+  </>;
 }

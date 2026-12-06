@@ -7,16 +7,28 @@ const appearanceSchema = z.object({
   color: z.string(),
   eyes: z.enum(["round", "wide", "sleepy", "smiling", "focused"]),
 });
-const sectionSchema = z.object({ id: z.string(), name: z.string() });
+const sectionSchema = z.object({ id: z.string(), name: z.string(), collapsed: z.boolean().optional() });
+export const MAX_PARALLEL_SUBAGENTS = 4;
+const subagentSettingsSchema = z.object({
+  enabled: z.boolean(),
+  maxParallel: z.number().int().min(1).max(MAX_PARALLEL_SUBAGENTS),
+  models: z.array(modelChoiceSchema.omit({ fallback: true })),
+});
 export const botTargetSchema = z.object({ kind: z.enum(["bot", "group"]), id: z.string() });
 const botSchema = z.object({
   id: z.string(), name: z.string(), description: z.string(), instructions: z.string(),
   soul: z.string(), memory: z.string(), model: modelChoiceSchema.nullable(), appearance: appearanceSchema,
   sectionId: z.string().nullable(), conversationId: z.string().nullable(), isDefault: z.boolean(),
+  computerUseEnabled: z.boolean().optional(),
+  subagents: subagentSettingsSchema.optional(),
+  scopeProjectId: z.string().nullish(),
 });
+const groupWelcomeSchema = z.object({ botId: z.string(), botName: z.string(), createdAt: z.number(), recipientName: z.string().optional() });
 const groupSchema = z.object({
   id: z.string(), workspaceId: z.string(), name: z.string(), path: z.string(), icon: z.string(), color: z.string(),
   sectionId: z.string().nullable(), adminBotId: z.string(), memberBotIds: z.array(z.string()), conversationId: z.string().nullable(),
+  botChats: z.array(z.object({ botId: z.string(), conversationId: z.string(), open: z.boolean() })).optional(),
+  welcome: groupWelcomeSchema.nullish(),
 });
 const snapshotSchema = z.object({
   migration: z.enum(["pending", "completed"]),
@@ -24,15 +36,23 @@ const snapshotSchema = z.object({
   order: z.array(botTargetSchema).optional(),
 });
 export const companionRosterSchema = z.object({
-  bots: z.array(botSchema.pick({ id: true, name: true, appearance: true, conversationId: true })),
-  groups: z.array(groupSchema.pick({ id: true, name: true, adminBotId: true, memberBotIds: true, conversationId: true })),
+  bots: z.array(botSchema.pick({ id: true, name: true, appearance: true, conversationId: true, scopeProjectId: true })),
+  groups: z.array(groupSchema.pick({ id: true, name: true, adminBotId: true, memberBotIds: true, conversationId: true, welcome: true })),
 });
 
 export type BotsSnapshot = z.infer<typeof snapshotSchema>;
 export type BotAppearance = z.infer<typeof appearanceSchema>;
+export type GroupWelcome = z.infer<typeof groupWelcomeSchema>;
+export type SubagentSettings = z.infer<typeof subagentSettingsSchema>;
+export const defaultSubagents: SubagentSettings = { enabled: false, maxParallel: 2, models: [] };
 export type BotTarget = z.infer<typeof botTargetSchema>;
 export type BotMove = { target: BotTarget; sectionId: string | null; before: BotTarget | null };
-export type BotConversation = { recipient: BotsSnapshot["bots"][number]; members: BotsSnapshot["bots"]; bots: BotsSnapshot["bots"] };
+export type BotConversation = { recipient: BotsSnapshot["bots"][number]; members: BotsSnapshot["bots"]; bots: BotsSnapshot["bots"]; welcome?: GroupWelcome | null };
+
+export function botMentionToken(bot: { id: string; name: string }, members: readonly { id: string; name: string }[]) {
+  const duplicate = members.some(member => member.id !== bot.id && member.name.toLowerCase() === bot.name.toLowerCase());
+  return duplicate || bot.name.includes('"') ? `@${bot.id}` : `@"${bot.name}"`;
+}
 
 /** This previews the selected model only. The native router decides who receives a message. */
 export function previewBotRecipient(conversation: BotConversation, content: string) {
@@ -77,7 +97,7 @@ export async function migrateBots() {
   return snapshot;
 }
 
-export async function mutateBots(command: "save_bot" | "save_bot_model" | "save_bot_group" | "save_bot_section" | "delete_bot" | "delete_bot_section", args: Record<string, unknown>) {
+export async function mutateBots(command: "save_bot" | "save_bot_model" | "save_bot_group" | "save_bot_section" | "delete_bot" | "delete_bot_section" | "open_project_bot_chat" | "collapse_bot_section", args: Record<string, unknown>) {
   return snapshotSchema.parse(await invoke(command, args));
 }
 

@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Ban, Check, ChevronDown, Circle, CircleDot, PanelRight, Target, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner";
@@ -55,10 +55,31 @@ export function ConversationIdentity({ name, participants, motions, expanded, gr
   const showingGoal = Boolean(plan && openGoal === plan.id);
   const completed = plan?.tasks.filter(task => task.status === "completed").length ?? 0;
   const done = completed === plan?.tasks.length;
+  const island = useRef<HTMLDivElement>(null);
+  const goalTrigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const element = island.current;
+    if (!showingGoal || !element) return;
+    const owner = element.ownerDocument;
+    const dismissPointer = (event: PointerEvent) => {
+      if (!event.composedPath().includes(element)) setOpenGoal(null);
+    };
+    const dismissEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      setOpenGoal(null);
+      if (element.contains(owner.activeElement)) goalTrigger.current?.focus();
+    };
+    owner.addEventListener("pointerdown", dismissPointer, true);
+    owner.addEventListener("keydown", dismissEscape);
+    return () => {
+      owner.removeEventListener("pointerdown", dismissPointer, true);
+      owner.removeEventListener("keydown", dismissEscape);
+    };
+  }, [showingGoal]);
 
   return <header className="@container relative z-10 flex min-h-12 shrink-0 justify-center px-3 py-2">
-    <Collapsible open={showingGoal} onOpenChange={open => setOpenGoal(open ? plan?.id ?? null : null)}
-      onKeyDown={event => { if (event.key === "Escape" && showingGoal) setOpenGoal(null); }}
+    <Collapsible render={<div ref={island} />} open={showingGoal} onOpenChange={open => setOpenGoal(open ? plan?.id ?? null : null)}
       className={`pointer-events-auto min-w-0 overflow-hidden border border-border bg-card shadow-sm transition-[max-width,box-shadow] duration-300 ease-[cubic-bezier(.22,1,.36,1)] motion-reduce:transition-none ${plan ? `w-full rounded-2xl ${showingGoal ? "max-w-[28rem] shadow-lg" : "max-w-72"}` : "max-w-full rounded-full"}`}>
       <div className="flex min-w-0 items-center gap-0.5 p-0.5">
         <Button type="button" variant="ghost" aria-expanded={expanded} aria-controls="inspector-panel-content" aria-label={`Detalhes ${group ? "do grupo" : "do bot"} ${name}`} onClick={onToggle} className="h-8 min-w-0 flex-1 cursor-pointer justify-start gap-2 rounded-full px-2.5 text-sm transition-[padding,background-color,transform] hover:bg-accent active:scale-[.97] aria-expanded:bg-accent aria-expanded:px-3.5 motion-reduce:transition-none motion-reduce:active:scale-100">
@@ -70,7 +91,7 @@ export function ConversationIdentity({ name, participants, motions, expanded, gr
         </Button>
         {plan && <>
           <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
-          <CollapsibleTrigger render={<Button type="button" variant="ghost" />} aria-label={`Meta da conversa, ${completed} de ${plan.tasks.length} etapas concluídas`} className="group h-8 shrink-0 cursor-pointer gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground aria-expanded:bg-accent">
+          <CollapsibleTrigger render={<Button ref={goalTrigger} type="button" variant="ghost" />} aria-label={`Meta da conversa, ${completed} de ${plan.tasks.length} etapas concluídas`} className="group h-8 shrink-0 cursor-pointer gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground aria-expanded:bg-accent">
             {done ? <Check aria-hidden="true" className="size-3.5 text-onedark-green" /> : <Target aria-hidden="true" className="size-3.5 text-onedark-blue" />}
             <span className="font-mono text-[10px] tabular-nums">{completed}/{plan.tasks.length}</span>
             <ChevronDown aria-hidden="true" className="size-3 transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" />
@@ -96,21 +117,21 @@ export function ConversationDetails({ name, title = "Detalhes", onClose, childre
 
 type BotProfileProps = ComponentProps<typeof BotProfileForm>;
 
-export function BotConversationProfile({ bot, motions, conversationId, busy, modelGroups, pending, error, onSave, onDelete, onCleared }: {
-  bot: BotItem; motions: BotMotions; conversationId: string; busy: boolean; onCleared: () => void; onSave: (draft: BotDraft) => Promise<boolean>;
-} & Pick<BotProfileProps, "modelGroups" | "pending" | "error" | "onDelete">) {
+export function BotConversationProfile({ bot, motions, conversationId, busy, modelGroups, groups, pending, error, onSave, onDelete, onCleared }: {
+  bot: BotItem; motions: BotMotions; conversationId: string; busy: boolean; onCleared: (snapshot: unknown) => void; onSave: (draft: BotDraft) => Promise<boolean>;
+} & Pick<BotProfileProps, "modelGroups" | "groups" | "pending" | "error" | "onDelete">) {
   const [editing, setEditing] = useState(false);
   const model = bot.model;
   const modelLabel = (configured: BotDraft["model"]) => {
     const selection = executionSelection(configured);
     const match = selection && modelGroups.filter(entry => executorOf(entry) === executorOf(selection)).flatMap(entry => entry.models).find(item => item.value === selection.model);
-    return match?.label ?? configured?.model ?? "Padrão do Jarvis";
+    return match?.label ?? configured?.model ?? "Padrão do Mutira";
   };
   const save = async (draft: BotDraft) => {
     if (await onSave(draft)) setEditing(false);
   };
   if (editing) {
-    return <BotProfileForm bot={bot} modelGroups={modelGroups} pending={pending} error={error} onClose={() => setEditing(false)} onSave={draft => void save(draft)} onDelete={onDelete} />;
+    return <BotProfileForm bot={bot} groups={groups} modelGroups={modelGroups} pending={pending} error={error} onClose={() => setEditing(false)} onSave={draft => void save(draft)} onDelete={onDelete} />;
   }
   return <ScrollArea className="min-h-0 flex-1">
     <div className="space-y-4 p-4">
@@ -126,7 +147,7 @@ export function BotConversationProfile({ bot, motions, conversationId, busy, mod
   </ScrollArea>;
 }
 
-function ResetBotChat({ bot, conversationId, busy, onCleared }: { bot: BotItem; conversationId: string; busy: boolean; onCleared: () => void }) {
+function ResetBotChat({ bot, conversationId, busy, onCleared }: { bot: BotItem; conversationId: string; busy: boolean; onCleared: (snapshot: unknown) => void }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -137,9 +158,9 @@ function ResetBotChat({ bot, conversationId, busy, onCleared }: { bot: BotItem; 
     setPending(true);
     setError(undefined);
     try {
-      await invoke("clear_bot_chat", { botId: bot.id, conversationId, confirmed: true });
+      const snapshot = await invoke<unknown>("clear_bot_chat", { botId: bot.id, conversationId, confirmed: true });
+      onCleared(snapshot);
       setOpen(false);
-      onCleared();
       toast.success("Conversa limpa");
     } catch (cause) {
       setError(libraryError(cause, "Não foi possível limpar esta conversa."));

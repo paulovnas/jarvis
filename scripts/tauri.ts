@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { prepareCuaDriver } from "./cua-driver";
 import { ensureCefTauriCli } from "./tauri-cef-cli";
 import {
   developmentArguments,
@@ -28,6 +29,7 @@ try {
     // including Chromium helpers. The old Cargo runner would create an incomplete bundle.
     process.env.JARVIS_CEF_RUNTIME = "1";
     console.info("Jarvis: assinatura macOS estável ativada.");
+    await prepareCuaDriver(projectRoot);
   }
   const cli = await ensureCefTauriCli(projectRoot);
   const child = spawn(cli, args, { stdio: "inherit", env: { ...process.env } });

@@ -1,4 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { listen, type EventCallback } from "@tauri-apps/api/event";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -30,6 +31,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn(),
 }));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn(async () => {}) }));
 vi.mock("@/hooks/use-provider-usage", () => ({ useProviderUsage: usageMock }));
 
 const openUrlMock = vi.mocked(openUrl);
@@ -164,7 +166,7 @@ describe("SettingsDialog provider accounts", () => {
     await user.keyboard("{ArrowUp}{Enter}");
     expect(general).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Geral", level: 2 })).toBeVisible();
-    expect(within(navigation).getAllByRole("tab")).toHaveLength(10);
+    expect(within(navigation).getAllByRole("tab")).toHaveLength(9);
   });
 
   it("resets a native hook draft on reopening", async () => {
@@ -437,7 +439,7 @@ describe("SettingsDialog provider accounts", () => {
     const user = userEvent.setup();
     invokeMock.mockResolvedValue([]);
     render(<TooltipProvider delay={0}><SettingsDialog open onOpenChange={vi.fn()} /></TooltipProvider>);
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Geral" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Pesquisar configurações" })).toHaveFocus());
     const providers = screen.getByRole("tab", { name: /Provedores/ });
     await user.hover(providers);
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Provedores"));
@@ -457,35 +459,35 @@ describe("SettingsDialog provider accounts", () => {
     expect(skills).toHaveAttribute("aria-selected", "true");
     expect(providers).not.toHaveAttribute("data-active");
     expect(navigation).toBeVisible();
-    expect(screen.getAllByRole("tab")).toHaveLength(10);
+    expect(screen.getAllByRole("tab")).toHaveLength(9);
     await user.click(screen.getByRole("tab", { name: "Geral" }));
     expect(screen.queryByRole("region", { name: "Core" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Ferramentas" }));
     expect(await screen.findByRole("region", { name: "Core" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Ferramentas" })).toHaveAttribute("aria-selected", "true");
-    await user.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{Enter}");
+    await user.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}{Enter}");
     expect(screen.getByRole("tab", { name: "Geral" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Geral", level: 2 })).toBeVisible();
   });
   it("persiste a visibilidade dos limites sem desativar a conta e preserva a preferência se o salvamento falhar", async () => {
     const user = userEvent.setup();
     const errorToast = vi.spyOn(toast, "error");
-    const google = account("antigravity-pessoal", { providerKind: "antigravity" });
-    invokeMock.mockImplementation((command: string) => Promise.resolve(command === "list_provider_accounts" ? [google] : undefined));
+    const codex = account("openai-codex-pessoal");
+    invokeMock.mockImplementation((command: string) => Promise.resolve(command === "list_provider_accounts" ? [codex] : undefined));
     const changed = vi.fn();
     render(<SettingsDialog open onOpenChange={vi.fn()} onAccountsChange={changed} />);
     await user.click(screen.getByRole("tab", { name: /Provedores/ }));
-    await user.click(await screen.findByRole("button", { name: `Detalhes de ${google.alias}` }));
-    const usage = screen.getByRole("switch", { name: `Limites de ${google.alias} na statusbar` });
+    await user.click(await screen.findByRole("button", { name: `Detalhes de ${codex.alias}` }));
+    const usage = screen.getByRole("switch", { name: `Limites de ${codex.alias} na statusbar` });
     expect(usage).toBeChecked();
     await user.click(usage);
     await waitFor(() => expect(usage).not.toBeChecked());
-    expect(invokeMock).toHaveBeenCalledWith("set_provider_usage_visibility", { alias: google.alias, showUsage: false, showThirdPartyUsage: false });
+    expect(invokeMock).toHaveBeenCalledWith("set_provider_usage_visibility", { alias: codex.alias, showUsage: false, showThirdPartyUsage: false });
     expect(changed).toHaveBeenLastCalledWith([expect.objectContaining({ enabled: true, showUsage: false })]);
     invokeMock.mockRejectedValueOnce(new Error("storage unavailable"));
-    await user.click(screen.getByRole("switch", { name: `Incluir modelos de terceiros de ${google.alias}` }));
+    await user.click(usage);
     await waitFor(() => expect(errorToast).toHaveBeenCalledWith("Não foi possível salvar a visualização dos limites."));
-    expect(screen.getByRole("switch", { name: `Incluir modelos de terceiros de ${google.alias}` })).not.toBeChecked();
+    expect(usage).not.toBeChecked();
   });
   it("persiste o alerta de limite dentro do provedor usando somente janelas disponíveis", async () => {
     const user = userEvent.setup();
@@ -507,35 +509,27 @@ describe("SettingsDialog provider accounts", () => {
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_provider_usage_alert", { alias: codex.alias, alert: { window: "weekly", remainingPercent: 20 } }));
     expect(changed).toHaveBeenLastCalledWith([expect.objectContaining({ usageAlert: { window: "weekly", remainingPercent: 20 } })]);
   });
-  it("conecta Antigravity pelo navegador e mostra seus modelos no mesmo card", async () => {
+  it("oferece os provedores atuais no seletor de conta", async () => {
     const user = userEvent.setup();
-    const google = account("antigravity-pessoal", { providerKind: "antigravity", email: "google@example.com", models: [{ id: "gemini-pro", name: "Gemini Pro", reasoningLevels: ["low", "high"], defaultReasoningLevel: "high" }] });
-    const login = deferred<ProviderAccount>(); let connected = false;
-    invokeMock.mockImplementation((command: string) => {
-      if (command === "list_provider_accounts") return Promise.resolve(connected ? [google] : []);
-      if (command === "begin_openai_codex_connection") return Promise.resolve({ flowId: "google-flow", authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=test" });
-      if (command === "wait_openai_codex_connection") return login.promise;
-      return Promise.resolve(undefined);
-    });
+    invokeMock.mockImplementation(async command => command === "list_provider_accounts" ? [] : undefined);
     renderSettings();
     await user.click(await screen.findByRole("button", { name: "Adicionar conta" }));
-    expect(screen.getByRole("combobox", { name: "Provedor" })).toHaveTextContent("OpenAI Codex");
     await user.click(screen.getByRole("combobox", { name: "Provedor" }));
-    await user.click(await screen.findByRole("option", { name: "Antigravity" }));
-    expect(screen.getByRole("combobox", { name: "Provedor" })).toHaveTextContent("Antigravity");
-    await user.type(screen.getByRole("textbox", { name: "Sufixo do alias" }), "pessoal");
-    fireEvent.change(screen.getByRole("textbox", { name: "Nome de exibição" }), { target: { value: "Minha conta" } });
-    await user.click(screen.getByRole("button", { name: "Conectar com Antigravity" }));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("begin_openai_codex_connection", { alias: "antigravity-pessoal", displayName: "Minha conta" }));
-    expect(openUrlMock).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?state=test");
-    expect(screen.getByRole("dialog", { name: "Conectar com Antigravity" })).toBeInTheDocument();
-    connected = true; login.resolve(google);
-    const card = await screen.findByRole("button", { name: "Detalhes de antigravity-pessoal" });
-    expect(card).toHaveTextContent("Antigravity");
-    await user.click(card);
-    expect(await screen.findByText("Gemini Pro")).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: /Ativar antigravity-pessoal/ })).toBeChecked();
-    expect(screen.getByRole("button", { name: "Desconectar" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "OpenAI Codex" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "Antigravity" })).not.toBeInTheDocument();
+  });
+
+  it("pesquisa sem acentos e abre a configuração pelo teclado", async () => {
+    const user = userEvent.setup();
+    invokeMock.mockImplementation(async command => command === "list_provider_accounts" ? [] : undefined);
+    render(<SettingsDialog open onOpenChange={vi.fn()} />);
+    expect(screen.queryByRole("tab", { name: "Espaços" })).not.toBeInTheDocument();
+    await user.type(screen.getByRole("combobox", { name: "Pesquisar configurações" }), "geracao de imagens");
+    expect(await screen.findByRole("option", { name: /Gerar imagens/ })).toBeVisible();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.getByRole("tab", { name: /Provedores/ })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("combobox", { name: "Provedor de Gerar imagens" })).toBeVisible();
+    expect(document.getElementById("settings-image_generation")).toHaveFocus();
   });
   beforeEach(() => {
     localStorage.removeItem("jarvis:settings-window-tab");
@@ -557,7 +551,7 @@ describe("SettingsDialog provider accounts", () => {
     const user = userEvent.setup();
     render(<SettingsDialog open onOpenChange={vi.fn()} />);
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map(tab => tab.textContent?.replace(/\\d/g, ""))).toEqual(["Geral", "Terminal", "Navegador", "Espaços", "Ferramentas", "Provedores", "Skills", "MCPs", "Hooks", "Plugins"]);
+    expect(tabs.map(tab => tab.textContent?.replace(/\\d/g, ""))).toEqual(["Geral", "Terminal", "Navegador", "Ferramentas", "Provedores", "Skills", "MCPs", "Hooks", "Plugins"]);
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
     expect(within(screen.getByRole("tabpanel", { name: "Geral" })).queryByRole("heading", { name: "Core" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Ferramentas" }));
@@ -679,7 +673,7 @@ describe("SettingsDialog provider accounts", () => {
     expect(within(details).getByText("GPT-5.6 Sol")).toBeInTheDocument();
   });
 
-  it.each(["openai-codex", "antigravity"] as const)("reautoriza %s dentro dos detalhes e atualiza a conta sem recriar o cadastro", async providerKind => {
+  it.each(["openai-codex"] as const)("reautoriza %s dentro dos detalhes e atualiza a conta sem recriar o cadastro", async providerKind => {
     const user = userEvent.setup();
     const existing = account(`${providerKind}-pessoal`, { providerKind, modelsAvailable: false, showUsage: false });
     const renewed = { ...existing, modelsAvailable: true, email: "dev@example.com", models: [{ id: "model-new", name: "Modelo do novo plano", reasoningLevels: [], defaultReasoningLevel: null }] };
@@ -809,6 +803,37 @@ describe("SettingsDialog provider accounts", () => {
     wait.resolve(connected);
     await waitFor(() => expect(successSpy).toHaveBeenCalledWith("Conta conectada"));
     expect(await screen.findByText(connected.alias)).toBeInTheDocument();
+  });
+
+  it("connects xAI with a device code and makes its Grok catalog available", async () => {
+    const model = { id: "grok-4.7", name: "Grok 4.7", reasoningLevels: ["high"], defaultReasoningLevel: "high" };
+    const connected = account("xai-oauth-pessoal", { providerKind: "xai-oauth", models: [model] });
+    const waiting = deferred<ProviderAccount>();
+    const authorizationUrl = "https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH";
+    const user = userEvent.setup();
+    const onAccountsChange = vi.fn();
+    invokeMock
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce({ flowId: "xai-flow", authorizationUrl, userCode: "ABCD-EFGH" })
+      .mockReturnValueOnce(waiting.promise)
+      .mockResolvedValueOnce([connected]);
+    render(<SettingsDialog open embeddedProviders onOpenChange={vi.fn()} onAccountsChange={onAccountsChange} />);
+    await user.click(await screen.findByRole("button", { name: "Adicionar conta" }));
+    await user.click(screen.getByRole("combobox", { name: "Provedor" }));
+    await user.click(await screen.findByRole("option", { name: "xAI OAuth" }));
+    await user.type(screen.getByRole("textbox", { name: "Sufixo do alias" }), "pessoal");
+    await user.click(screen.getByRole("button", { name: "Conectar com xAI" }));
+    expect(await screen.findByText("ABCD-EFGH")).toBeVisible();
+    expect(invokeMock).toHaveBeenCalledWith("begin_xai_oauth_connection", { alias: connected.alias, displayName: connected.alias });
+    expect(openUrlMock).toHaveBeenCalledWith(authorizationUrl);
+    await user.click(screen.getByRole("button", { name: "Copiar código" }));
+    expect(writeText).toHaveBeenCalledWith("ABCD-EFGH");
+    waiting.resolve(connected);
+    const details = await screen.findByRole("button", { name: `Detalhes de ${connected.alias}` });
+    expect(onAccountsChange).toHaveBeenLastCalledWith([connected]);
+    await user.click(details);
+    expect(screen.getByRole("switch", { name: "Disponibilizar Grok 4.7" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Re-autorizar" })).toBeEnabled();
   });
 
   it("mantém o formulário após falha e permite tentar novamente", async () => {

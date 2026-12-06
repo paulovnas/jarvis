@@ -475,22 +475,9 @@ fn portion_end(history: &str, boundaries: &[usize], start: usize, capacity: usiz
     end
 }
 
-fn summary_options(credential: &CodexCredential, options: &TurnOptions) -> TurnOptions {
+fn summary_options(options: &TurnOptions) -> TurnOptions {
     let mut summary = options.clone();
     summary.reasoning = None;
-    if credential.project_id.is_some() {
-        let metadata = credential
-            .antigravity_models
-            .get(&options.model)
-            .unwrap_or(&Value::Null);
-        // None selects the default route (often HIGH), rather than disabling
-        // reasoning. Use LOW when supported, without inventing a route.
-        if metadata["supportsThinking"] == true
-            && (!metadata["_routes"].is_object() || metadata["_routes"]["low"].is_string())
-        {
-            summary.reasoning = Some("low".into());
-        }
-    }
     summary
 }
 
@@ -548,7 +535,7 @@ pub(super) async fn ensure(
     let started = std::time::Instant::now();
     // Catalog maxima are not occupied context; each request fits its output to the prompt.
     let summary_credential = summary_credential(credential, &options.model);
-    let summary_options = summary_options(credential, options);
+    let summary_options = summary_options(options);
     let summary_signal = signal.clone();
     let mut first = true;
     let result = ensure_with(session, overhead, force, signal, |prompt| {
@@ -1027,42 +1014,6 @@ mod tests {
         tests::{session, Fixture},
     };
 
-    #[test]
-    fn antigravity_summary_uses_a_supported_low_route_without_changing_chat_options() {
-        let mut credential = CodexCredential::new("test", "test", 0, "test", None, None);
-        credential.project_id = Some("project".into());
-        let options = TurnOptions {
-            executor: crate::claude::Executor::Jarvis,
-            account: "test".into(),
-            model: "gemini-3.8-flash".into(),
-            reasoning: Some("high".into()),
-            service_tier: None,
-            mode: Mode::Build,
-            workflow: None,
-            custom_workflow_id: None,
-            custom_agent_id: None,
-            approval_mode: ApprovalMode::Yolo,
-            manual_validation: false,
-            automatic_publication: None,
-            model_selection: None,
-        };
-        credential.antigravity_models.insert(
-            options.model.clone(),
-            json!({"supportsThinking":true,"_routes":{"low":"flash-low","high":"flash-high"}}),
-        );
-        assert_eq!(
-            summary_options(&credential, &options).reasoning.as_deref(),
-            Some("low")
-        );
-        assert_eq!(options.reasoning.as_deref(), Some("high"));
-        credential.antigravity_models.insert(
-            options.model.clone(),
-            json!({"supportsThinking":true,"_routes":{"high":"flash-high"}}),
-        );
-        assert!(summary_options(&credential, &options).reasoning.is_none());
-        credential.project_id = None;
-        assert!(summary_options(&credential, &options).reasoning.is_none());
-    }
 
     #[tokio::test]
     async fn exhausted_summary_retries_smaller_portions_without_skipping_history() {

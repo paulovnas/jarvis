@@ -491,7 +491,7 @@ impl Record {
             && self
                 .provider
                 .as_deref()
-                .is_none_or(|value| matches!(value, "openai_codex" | "antigravity" | "custom"))
+                .is_none_or(|value| matches!(value, "openai_codex" | "antigravity" | "custom" | "xai_oauth"))
             && self
                 .category
                 .as_deref()
@@ -896,7 +896,7 @@ fn provider_failure_record(
     metadata: Option<&ProviderMetadata>,
 ) -> Option<Record> {
     let provider = safe_token(provider, 32)?;
-    if !matches!(provider.as_str(), "openai_codex" | "antigravity" | "custom") {
+    if !matches!(provider.as_str(), "openai_codex" | "antigravity" | "custom" | "xai_oauth") {
         return None;
     }
     let category = safe_token(category, 96)?;

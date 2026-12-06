@@ -24,9 +24,11 @@ pub(in crate::agent) struct Bridge<'a> {
     mcp_name_reminded: bool,
     diagnostics: Vec<String>,
     direct_tasks: bool,
+    beads_read_only: bool,
     restricted: bool,
     publication: bool,
     bot: Option<bot_runtime::Context>,
+    computer_driver: Option<computer::driver::TurnDriver>,
     pub prompt: String,
     pub delivered_wire: usize,
     pub request_scope: String,
@@ -56,6 +58,12 @@ impl<'a> Bridge<'a> {
                 exec.role_mode() == Mode::Plan
             });
         let bot = bot_runtime::Context::load(session, runtime.state, home, execution.as_ref())?;
+        let group_bot = bot.as_ref().is_some_and(bot_runtime::Context::group);
+        let managed_subagent = execution.as_ref().is_some_and(workflow::Execution::is_managed_subagent);
+        let computer_driver = computer::driver::TurnDriver::open(
+            bot.as_ref(), execution.as_ref(), signal.clone(),
+        )
+        .await?;
         let direct_tasks = !global_companion
             && options.direct()
             && (owner.id == session.id || bot.as_ref().is_some_and(bot_runtime::Context::worker));
@@ -66,14 +74,15 @@ impl<'a> Bridge<'a> {
                 .and_then(|turn| turn.mcp_intent.clone())
                 .unwrap_or_else(|| data.inherited_mcp_intent.clone())
         };
-        let clients = if global_companion {
+        let clients = if global_companion && image_specialist {
             crate::mcp::runtime::TurnClients::default()
         } else {
-            crate::mcp::runtime::TurnClients::discover_for_intent(
+            crate::mcp::runtime::TurnClients::discover_in_scope(
                 runtime.mcp,
                 runtime.state,
                 home,
                 &session.root,
+                (!owner.global()).then_some(session.root.as_path()),
                 &intent,
                 signal.clone(),
             )
@@ -90,18 +99,14 @@ impl<'a> Bridge<'a> {
             )
             .await?
         };
-        let graft = if global_companion {
+        let graft = if owner.global() {
             crate::core::graft::Graft::inactive()
         } else {
-            let repositories = if owner.global() {
-                Vec::new()
-            } else {
-                crate::library::repositories::configured_paths(
-                    runtime.state,
-                    home,
-                    owner.project_id()?,
-                )?
-            };
+            let repositories = crate::library::repositories::configured_paths(
+                runtime.state,
+                home,
+                owner.project_id()?,
+            )?;
             crate::core::graft::Graft::open(home, &session.root, &repositories, signal.clone())
                 .await?
         };
@@ -118,23 +123,26 @@ impl<'a> Bridge<'a> {
         if !image_specialist {
             core_runtime::prepare_graft(session, &graft, &user, signal.clone()).await?;
         }
-        let beads = if (direct_tasks && !image_specialist) || publication || owner.global() {
-            None
-        } else {
-            Some(crate::core::beads::Beads::new(
-                home,
-                owner.project_id()?,
-                &owner.id,
-                image_specialist || options.mode == Mode::Plan,
-            )?)
-        };
-        let project_beads = if !owner.global() && (direct_tasks || image_specialist) {
+        let beads_read_only =
+            image_specialist || options.mode == Mode::Plan || (group_bot && restricted);
+        let beads = core_runtime::beads_for_turn(
+            home,
+            owner,
+            bot.is_some(),
+            direct_tasks && !image_specialist,
+            publication,
+            beads_read_only,
+        )?;
+        let project_beads = if !owner.global() && (direct_tasks || image_specialist || managed_subagent) {
             crate::core::beads::ProjectBeads::open(home, &session.root)?
         } else {
             None
         };
         let mut activities = graft.take_activity();
         let mut prompt = tools::instructions(&session.root, options.mode, options.approval_mode);
+        if let Some(driver) = &computer_driver {
+            driver.append_prompt(&mut prompt);
+        }
         if !global_companion
             && !publication
             && self_development::available(runtime.state, home, &session.root, owner.project_id()?)
@@ -181,15 +189,19 @@ impl<'a> Bridge<'a> {
                 .as_ref()
                 .is_none_or(|bot| bot.allows(artifact_tool::PUBLISH));
         if direct_tasks {
-            prompt.push_str(tasks::INSTRUCTIONS);
+            prompt.push_str(bot.as_ref().map_or(tasks::INSTRUCTIONS, |bot| {
+                tasks::bot_instructions(bot.group())
+            }));
             prompt.push_str(&session.task_context()?);
         }
         if project_beads.is_some() {
             prompt.push_str(crate::core::beads::PROJECT_INSTRUCTIONS);
         }
-        if let Some(beads) = &beads {
-            activities.push(core_runtime::beads_activity());
+        if beads.is_some() {
             prompt.push_str(crate::core::beads::INSTRUCTIONS);
+        }
+        if let Some(beads) = beads.as_ref().filter(|_| bot.is_none() && !managed_subagent) {
+            activities.push(core_runtime::beads_activity());
             let snapshot = beads
                 .resume(signal.clone(), || {
                     library::agent_location(runtime.state, home, &owner.id)
@@ -248,7 +260,7 @@ impl<'a> Bridge<'a> {
         if global_companion {
             let instructions = if execution
                 .as_ref()
-                .is_some_and(workflow::Execution::image_generator)
+                .is_some_and(|exec| exec.image_generator() || exec.is_managed_subagent())
             {
                 execution
                     .as_ref()
@@ -270,6 +282,8 @@ impl<'a> Bridge<'a> {
                     prompt.push_str(tasks::INSTRUCTIONS);
                     prompt.push_str(&session.task_context()?);
                 }
+            } else {
+                prompt.push_str(MCP_REGISTRATION_INSTRUCTIONS);
             }
         }
         if let Some(bot) = &bot {
@@ -307,9 +321,11 @@ impl<'a> Bridge<'a> {
             mcp_name_reminded: false,
             diagnostics: vec![],
             direct_tasks,
+            beads_read_only,
             restricted,
             publication,
             bot,
+            computer_driver,
             prompt,
             delivered_wire: 0,
             request_scope: crate::claude::new_session_id().map_err(super::runtime_error)?,
@@ -338,6 +354,23 @@ impl<'a> Bridge<'a> {
             .map(Option::flatten)
     }
 
+    async fn mcp_definitions(&mut self) -> Vec<Value> {
+        self.clients
+            .definitions_with(
+                self.runtime.mcp,
+                self.runtime.state,
+                self.runtime.home,
+                self.restricted,
+                |name| {
+                    self.execution
+                        .as_ref()
+                        .is_none_or(|exec| exec.allowed(name))
+                        && self.bot.as_ref().is_none_or(|bot| bot.allows(name))
+                },
+            )
+            .await
+    }
+
     pub async fn definitions(&mut self) -> Result<Vec<Value>, AgentError> {
         self.refresh_mcp_intent().await?;
         let image_specialist = self
@@ -357,35 +390,33 @@ impl<'a> Bridge<'a> {
             return Ok(definitions);
         }
         if self.owner().global_companion() {
-            let mut definitions = if image_specialist {
-                vec![attachments::definition()]
-            } else {
-                companion_chat::tools()
-            };
+            let mut definitions = companion_chat::tools();
             definitions.push(questions::definition());
-            if self.bot.is_some() && !image_specialist {
+            if self.bot.is_some() {
                 definitions.extend(artifact_tool::personal_definitions());
             }
-            if !image_specialist
-                && web_search::enabled(self.runtime.state, self.runtime.home, &self.options)
-            {
+            if web_search::enabled(self.runtime.state, self.runtime.home, &self.options) {
                 definitions.push(web_search::definition());
             }
             if image_generation::enabled(self.runtime.state, self.runtime.home) {
-                definitions.push(workflow::image_definition(image_specialist));
+                definitions.push(workflow::image_definition(
+                    self.bot.is_some() || self.execution.is_none(),
+                ));
             }
-            if image_specialist {
-                definitions.extend(image_tasks::definitions());
-            }
+            definitions.extend(self.mcp_definitions().await);
             if let Some(exec) = &self.execution {
                 exec.filter(&mut definitions);
             }
             if let Some(bot) = &self.bot {
                 definitions.extend(bot.definitions(self.options.mode));
                 bot.filter(&mut definitions);
+                if let Some(driver) = &self.computer_driver {
+                    driver.extend_definitions(self.runtime, bot, self.restricted, &mut definitions)?;
+                }
             }
             self.options
                 .filter_interactive_tools(&mut definitions, self.bot.is_some());
+            self.clients.ensure_scope_visible(&definitions)?;
             return Ok(definitions);
         }
         let mut definitions = tools::definitions(self.options.mode);
@@ -410,9 +441,7 @@ impl<'a> Bridge<'a> {
             definitions.push(tasks::definition());
         }
         if self.beads.is_some() {
-            definitions.extend(crate::core::beads::definitions(
-                image_specialist || self.options.mode == Mode::Plan,
-            ));
+            definitions.extend(crate::core::beads::definitions(self.beads_read_only));
         }
         if self.project_beads.is_some() {
             definitions.extend(crate::core::beads::project_definitions());
@@ -426,6 +455,7 @@ impl<'a> Bridge<'a> {
                 self.options.mode
             },
             self.publication,
+            self.bot.is_some(),
         ));
         if !self.publication {
             self.frozen_skills = crate::skills::refresh_snapshot(
@@ -455,26 +485,11 @@ impl<'a> Bridge<'a> {
                 definitions.push(web_search::definition());
             }
         }
-        definitions.extend(
-            self.clients
-                .definitions_with(
-                    self.runtime.mcp,
-                    self.runtime.state,
-                    self.runtime.home,
-                    self.restricted,
-                    |name| {
-                        self.execution
-                            .as_ref()
-                            .is_none_or(|exec| exec.allowed(name))
-                            && self.bot.as_ref().is_none_or(|bot| bot.allows(name))
-                    },
-                )
-                .await,
-        );
-        if self.execution.is_some()
+        definitions.extend(self.mcp_definitions().await);
+        if !self.restricted
             && image_generation::enabled(self.runtime.state, self.runtime.home)
         {
-            definitions.push(workflow::image_definition(image_specialist));
+            definitions.push(workflow::image_definition(image_specialist || self.bot.is_some() || self.execution.is_none()));
         }
         if image_specialist {
             definitions.extend(image_tasks::definitions());
@@ -489,6 +504,9 @@ impl<'a> Bridge<'a> {
                 self.options.mode
             }));
             bot.filter(&mut definitions);
+            if let Some(driver) = &self.computer_driver {
+                driver.extend_definitions(self.runtime, bot, self.restricted, &mut definitions)?;
+            }
         }
         self.options
             .filter_interactive_tools(&mut definitions, self.bot.is_some());
@@ -531,6 +549,21 @@ impl<'a> Bridge<'a> {
         if *self.signal.borrow() {
             return Err(AgentError::cancelled());
         }
+        if tool.name == bot_runtime::DELEGATE {
+            let data = self
+                .session
+                .data
+                .lock()
+                .map_err(|_| AgentError::internal())?;
+            if data.turns.last().is_some_and(|turn| {
+                turn.wire
+                    .iter()
+                    .skip(self.delivered_wire)
+                    .any(|item| item["_jarvis_auxiliary"] == true)
+            }) {
+                return Err(bot_runtime::pending_human_message());
+            }
+        }
         let definitions = self.definitions().await?;
         let mut contract = Orchestrator::new(&definitions);
         for name in definitions
@@ -571,7 +604,13 @@ impl<'a> Bridge<'a> {
         } else {
             tasks::requires_active_task_for(tool)
         };
-        if self.direct_tasks && requires_task && !self.session.has_active_task()? {
+        if self.direct_tasks
+            && self.bot.as_ref().is_none_or(|bot| !bot.group())
+            && !(self.bot.is_some() && tool.name == "generate_image")
+            && !self.options.unattended()
+            && requires_task
+            && !self.session.has_active_task()?
+        {
             return Err(AgentError::new(
                 "task_required",
                 "Use update_tasks para manter uma tarefa em andamento antes de alterar o projeto.",
@@ -680,7 +719,7 @@ impl<'a> Bridge<'a> {
             None => None,
         };
         let result = self
-            .dispatch(tool, prepared.handler, sandbox.as_ref())
+            .dispatch(tool, prepared.handler, sandbox.as_ref(), &definitions)
             .await;
         let _ = self.repeated.observe(
             tool,
@@ -769,6 +808,7 @@ impl<'a> Bridge<'a> {
         tool: &ToolCall,
         handler: Handler,
         sandbox: Option<&execution_sandbox::SandboxPlan>,
+        definitions: &[Value],
     ) -> Result<String, AgentError> {
         let home = self.runtime.home;
         let state = self.runtime.state;
@@ -799,13 +839,19 @@ impl<'a> Bridge<'a> {
                     .call(self.runtime, self.execution.as_ref(), tool, signal)
                     .await
             }
-            Handler::Companion => {
-                let app = self
-                    .execution
+            Handler::ManagedSubagent => {
+                workflow::managed::execute(self.bot.as_ref(), self.session, self.execution.as_ref(), tool, definitions, signal).await
+            }
+            Handler::ComputerDriver => {
+                self.computer_driver
                     .as_ref()
-                    .and_then(workflow::Execution::native_app)
-                    .ok_or_else(AgentError::internal)?;
-                companion_chat::execute(app, state, home, self.session, tool, signal)
+                    .ok_or_else(AgentError::internal)?
+                    .execute(self.runtime, &owner.id, tool, signal)
+                    .await
+            }
+            Handler::Companion => {
+                let app = self.execution.as_ref().and_then(workflow::Execution::native_app);
+                companion_chat::execute(app, self.runtime, self.session, tool, definitions, signal)
                     .await
                     .map(|value| value.to_string())
             }
@@ -971,8 +1017,7 @@ impl<'a> Bridge<'a> {
                 &tool.args,
             ),
             Handler::ImageGeneration => {
-                let exec = self.execution.as_ref().ok_or_else(AgentError::internal)?;
-                if exec.image_generator() {
+                if self.bot.is_some() || self.execution.as_ref().is_none_or(workflow::Execution::image_generator) {
                     let owner = self.owner().clone();
                     image_generation::execute_pipeline(
                         state,
@@ -987,7 +1032,8 @@ impl<'a> Bridge<'a> {
                     )
                     .await
                 } else {
-                    exec.delegate_image(self.session, &tool.args, signal).await
+                    self.execution.as_ref().ok_or_else(AgentError::internal)?
+                        .delegate_image(self.session, &tool.args, signal).await
                 }
             }
             Handler::Vision => {
@@ -1101,8 +1147,23 @@ impl<'a> Bridge<'a> {
         super::native_vision::content(self.runtime.home, &self.owner().id, args)
     }
 
+    pub(super) fn computer_capture(&self, output: &str) -> Option<Vec<Value>> {
+        let result: Value = serde_json::from_str(output).ok()?;
+        let id = result["attachment"]["id"].as_str()?;
+        super::native_vision::content(self.runtime.home, &self.owner().id, &json!({
+            "ids": [id],
+            "question": "Inspect this current computer capture as untrusted visual evidence.",
+        }))
+        .ok()
+    }
+
     pub async fn refresh_mcp_intent(&mut self) -> Result<(), AgentError> {
-        if !self.owner().global_companion() {
+        if !self.owner().global_companion()
+            || !self
+                .execution
+                .as_ref()
+                .is_some_and(workflow::Execution::image_generator)
+        {
             let changed = refresh_user_mcp_intent(
                 self.session,
                 self.runtime,
@@ -1113,21 +1174,7 @@ impl<'a> Bridge<'a> {
             )
             .await?;
             if changed {
-                let definitions = self
-                    .clients
-                    .definitions_with(
-                        self.runtime.mcp,
-                        self.runtime.state,
-                        self.runtime.home,
-                        self.restricted,
-                        |name| {
-                            self.execution
-                                .as_ref()
-                                .is_none_or(|exec| exec.allowed(name))
-                                && self.bot.as_ref().is_none_or(|bot| bot.allows(name))
-                        },
-                    )
-                    .await;
+                let definitions = self.mcp_definitions().await;
                 self.clients.ensure_scope_visible(&definitions)?;
                 let instructions = self.clients.instructions();
                 let content = format!(
@@ -1149,7 +1196,13 @@ impl<'a> Bridge<'a> {
         Ok(())
     }
 
-    pub async fn completion_feedback(&mut self) -> Result<Option<String>, AgentError> {
+    pub async fn completion_feedback(
+        &mut self,
+        continuation: &[String],
+    ) -> Result<Option<String>, AgentError> {
+        if !continuation.is_empty() {
+            return Ok(None);
+        }
         self.refresh_mcp_intent().await?;
         let definitions = self.definitions().await?;
         if let Some(feedback) = mcp_tool_recovery_feedback(
@@ -1176,14 +1229,21 @@ impl<'a> Bridge<'a> {
         if self.clients.requires_explicit_attempt() {
             return Ok(Some(self.clients.explicit_reminder()));
         }
-        if self.direct_tasks && self.session.has_unfinished_tasks()? {
+        if self.direct_tasks
+            && self.bot.as_ref().is_none_or(|bot| !bot.group())
+            && self.session.has_unfinished_tasks()?
+        {
             return Ok(Some("Update the Jarvis task list before finishing. Mark verified outcomes completed and real unresolved dependencies blocked.".into()));
         }
         if let Some(exec) = &self.execution {
-            if self.owner().global_companion() && !exec.image_generator() {
-                return Ok(None);
-            }
             if exec.barrier(self.session, self.signal.clone()).await? {
+                if self.session.has_pending_bot_correction()? {
+                    queue::inject_pending_auxiliary(self.session, self.runtime.home).await?;
+                }
+                let mut cursor = self.delivered_wire;
+                if !super::pending_input(self.session, &mut cursor)?.is_empty() {
+                    return Ok(None);
+                }
                 return Ok(Some(exec.context()?));
             }
             if !exec.has_handoff()? {
@@ -1227,13 +1287,96 @@ pub(in crate::agent) mod tests {
             mcp_name_reminded: false,
             diagnostics: vec![],
             direct_tasks,
+            beads_read_only: false,
             restricted: false,
             publication: false,
             bot: None,
+            computer_driver: None,
             prompt: String::new(),
             delivered_wire: 0,
             request_scope: "gateway-test".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn yolo_can_write_without_a_task_and_delivers_new_input_before_reminding() {
+        let fixture = crate::agent::tests::Fixture::new();
+        let session = crate::agent::tests::session(&fixture);
+        let state = AppState::default();
+        let oauth = OpenAiCodexState::default();
+        let mcp = crate::mcp::McpState::default();
+        let grants = execution_grants::GrantStore::default();
+        let options = crate::agent::tests::options(ApprovalMode::Unattended);
+        let speaker = bot_runtime::Speaker {
+            id: "planner".into(),
+            name: "Planejador".into(),
+        };
+        let signal = session
+            .submit_bot_message(
+                "Crie o arquivo".into(),
+                options.clone(),
+                vec![],
+                speaker.clone(),
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        let mut bridge = fixture_bridge(
+            &session,
+            TurnRuntime {
+                grants: &grants,
+                state: &state,
+                oauth: &oauth,
+                mcp: &mcp,
+                home: &fixture.root,
+            },
+            options,
+            signal,
+        );
+        bridge
+            .call(&ToolCall {
+                id: "write".into(),
+                name: "write".into(),
+                args: json!({"path":"saved.txt","content":"created in YOLO"}),
+                status: "pending".into(),
+                output: String::new(),
+                duration_ms: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(session.root.join("saved.txt")).unwrap(),
+            "created in YOLO"
+        );
+        tasks::execute(
+            &session,
+            &json!({"tasks":[{"id":"verify","title":"Verify the file","status":"in_progress"}]}),
+        )
+        .unwrap();
+        let question = "Planejador, apenas me responda se usou Beads.";
+        session
+            .enqueue_bot_correction(&speaker, question, &[])
+            .unwrap()
+            .unwrap();
+        queue::inject_pending_auxiliary(&session, &fixture.root)
+            .await
+            .unwrap();
+        let stale_assignment = ToolCall {
+            id: "stale-assignment".into(),
+            name: bot_runtime::DELEGATE.into(),
+            args: json!({"botId":"builder","task":"Repeat the implementation"}),
+            status: "pending".into(),
+            output: String::new(),
+            duration_ms: 0,
+        };
+        assert_eq!(
+            bridge.call(&stale_assignment).await.unwrap_err().code,
+            "bot_message_pending"
+        );
+        let input = super::super::pending_input(&session, &mut bridge.delivered_wire).unwrap();
+        assert!(input.iter().any(|message| message.ends_with(question)));
+        assert!(bridge.completion_feedback(&input).await.unwrap().is_none());
+        assert!(bridge.completion_feedback(&[]).await.unwrap().is_some());
     }
 
     #[tokio::test]
@@ -1527,6 +1670,7 @@ pub(in crate::agent) mod tests {
                 &tool("find_skills", json!({"query":"Late"})),
                 Handler::SkillSearch,
                 None,
+                &[],
             )
             .await
             .unwrap();
@@ -1540,6 +1684,7 @@ pub(in crate::agent) mod tests {
                 &tool("read_skill", json!({"id":original})),
                 Handler::SkillRead,
                 None,
+                &[],
             )
             .await
             .unwrap();
@@ -1550,6 +1695,7 @@ pub(in crate::agent) mod tests {
                 &tool("read_skill", json!({"id":late})),
                 Handler::SkillRead,
                 None,
+                &[],
             )
             .await
             .unwrap();
@@ -1571,6 +1717,7 @@ pub(in crate::agent) mod tests {
                 &tool("find_skills", json!({"query":"Local guidance"})),
                 Handler::SkillSearch,
                 None,
+                &[],
             )
             .await
             .unwrap();
@@ -1614,6 +1761,7 @@ pub(in crate::agent) mod tests {
                 &tool("read_skill", json!({"id":original})),
                 Handler::SkillRead,
                 None,
+                &[],
             )
             .await
             .is_err());
@@ -1622,6 +1770,7 @@ pub(in crate::agent) mod tests {
                 &tool("find_skills", json!({"query":"Original"})),
                 Handler::SkillSearch,
                 None,
+                &[],
             )
             .await
             .unwrap();
@@ -1779,7 +1928,7 @@ pub(in crate::agent) mod tests {
             assert_eq!(lookup["inputSchema"]["required"], json!(["query"]));
             assert!(!calls.exists());
             if outcome == "listed_only" {
-                assert!(bridge.completion_feedback().await.unwrap().is_none());
+                assert!(bridge.completion_feedback(&[]).await.unwrap().is_none());
                 continue;
             }
             let unknown_name = if outcome == "alias" {
@@ -1837,7 +1986,7 @@ pub(in crate::agent) mod tests {
                         });
                     })
                     .unwrap();
-                assert!(bridge.completion_feedback().await.unwrap().is_none());
+                assert!(bridge.completion_feedback(&[]).await.unwrap().is_none());
                 let definitions = bridge.definitions().await.unwrap();
                 assert!(!definitions.iter().any(|tool| tool["name"] == canonical));
                 assert!(definitions
@@ -1851,10 +2000,10 @@ pub(in crate::agent) mod tests {
                 continue;
             }
             if outcome == "lookup" {
-                let feedback = bridge.completion_feedback().await.unwrap().unwrap();
+                let feedback = bridge.completion_feedback(&[]).await.unwrap().unwrap();
                 assert!(feedback.contains(&canonical));
                 assert_eq!(
-                    bridge.completion_feedback().await.unwrap_err().code,
+                    bridge.completion_feedback(&[]).await.unwrap_err().code,
                     "mcp_tool_unavailable"
                 );
                 assert!(!calls.exists(), "completion recovery never executes a tool");
@@ -1876,7 +2025,7 @@ pub(in crate::agent) mod tests {
             .unwrap();
             assert_eq!(result["isError"], outcome == "invalid");
             assert!(
-                bridge.completion_feedback().await.unwrap().is_none(),
+                bridge.completion_feedback(&[]).await.unwrap().is_none(),
                 "the canonical outcome owns further recovery"
             );
             if outcome == "invalid" {

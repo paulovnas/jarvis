@@ -59,7 +59,7 @@ it("requires essential Core tools but leaves Context7 optional before providers"
   });
   const user = userEvent.setup(); const complete = vi.fn();
   render(<Onboarding saving={false} onComplete={complete} />);
-  expect(screen.getByRole("heading", { name: "Bem-vindo ao Jarvis" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Bem-vindo ao Mutira" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Avançar" }));
   await screen.findByText("6/6 essenciais");
   expect(screen.getByRole("heading", { name: "Graft" })).toBeVisible();
@@ -78,7 +78,7 @@ it("requires essential Core tools but leaves Context7 optional before providers"
   expect(complete).not.toHaveBeenCalled();
 });
 
-it("keeps tool settings visible after connection and sends the named workspace on completion", async () => {
+it("keeps tool settings visible after connection and sets the initial bot model on completion", async () => {
   const accounts = [{ alias: "openai-codex-test", providerKind: "openai-codex", enabled: true, createdAt: 1, accountType: "personal", email: null, modelsAvailable: true, models: [{ id: "gpt-test", name: "Test", reasoningLevels: [], defaultReasoningLevel: null }] }];
   invokeMock.mockImplementation(async command => {
     if (command === "get_core_status" || command === "check_core_updates") return coreFixture();
@@ -99,10 +99,10 @@ it("keeps tool settings visible after connection and sends the named workspace o
   expect(await screen.findByRole("combobox", { name: "Provedor de Vision" })).toHaveTextContent("Herdar do chat");
   await waitFor(() => expect(screen.getByRole("button", { name: "Avançar" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Avançar" }));
-  expect(screen.getByLabelText("Espaço padrão")).toHaveAttribute("placeholder", "Pessoal");
-  await user.type(screen.getByLabelText("Espaço padrão"), "Estúdio");
+  expect(screen.queryByLabelText("Espaço padrão")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Começar" }));
-  expect(complete).toHaveBeenCalledWith("Estúdio");
+  expect(complete).toHaveBeenCalledWith(expect.objectContaining({ executor: "jarvis", account: expect.any(String), model: expect.any(String) }));
+  expect(invokeMock).not.toHaveBeenCalledWith("set_agent_model", expect.anything());
 });
 
 it("onboards with the authenticated Claude CLI without creating a provider account", async () => {
@@ -127,11 +127,10 @@ it("onboards with the authenticated Claude CLI without creating a provider accou
   await waitFor(() => expect(screen.getByRole("button", { name: "Avançar" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Avançar" }));
   await user.click(screen.getByRole("button", { name: "Começar" }));
-  await waitFor(() => expect(complete).toHaveBeenCalledWith(""));
-  expect(invokeMock).toHaveBeenCalledWith("set_agent_model", { flow: "standard", role: "builder", choice: { executor: "claude", account: "", model: "default", reasoning: null } });
+  await waitFor(() => expect(complete).toHaveBeenCalledWith({ executor: "claude", account: "", model: "default", reasoning: null }));
 });
 
-it("offers ordinary Antigravity and Claude setup without requesting the retired CLI", async () => {
+it("offers native and CLI providers without requesting a retired CLI", async () => {
   invokeMock.mockImplementation(async command => {
     if (command === "get_core_status" || command === "check_core_updates") return coreFixture();
     if (command === "get_optional_tools_status") return optionalTools;

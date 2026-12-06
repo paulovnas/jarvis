@@ -37,7 +37,7 @@ it("recovers a close request made before the global dialog mounted after registe
     return activity;
   });
   const { unmount } = render(<AppExitDialog />);
-  const dialog = await screen.findByRole("alertdialog", { name: "Fechar o Jarvis?" });
+  const dialog = await screen.findByRole("alertdialog", { name: "Fechar o Mutira?" });
   expect(dialog).toHaveTextContent("Os terminais e processos ativos serão encerrados");
   expect(dialog).toHaveTextContent("As abas dos terminais serão restauradas na próxima abertura");
   expect(dialog).toHaveTextContent("serviços de desenvolvimento elegíveis");

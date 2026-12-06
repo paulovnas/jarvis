@@ -61,6 +61,20 @@ it("keeps a refused native input action unapproved", async () => {
   expect(onAnswer).toHaveBeenCalledWith({ approved: false, grant: null });
 });
 
+it("reviews a cua-driver action without requiring a legacy target", async () => {
+  const user = userEvent.setup();
+  const onAnswer = vi.fn().mockResolvedValue(true);
+  const request = commandRequest();
+  request.tool = { ...request.tool, name: "computer_driver_type_text", args: { pid: 123, window_id: 45, text: "Texto proposto" } };
+  render(<ToolApproval request={request} projectPath="/projeto" conversationId="c1" onAnswer={onAnswer} />);
+  expect(screen.getByText("Ação solicitada: Digitação")).toBeVisible();
+  expect(screen.getByText("Processo (PID)")).toBeVisible();
+  expect(screen.getByText("Texto proposto")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Atualizar alvo" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Autorizar uma vez" }));
+  expect(onAnswer).toHaveBeenCalledWith({ approved: true, grant: null });
+});
+
 it("does not approve a native action when its verified target has disappeared", async () => {
   const user = userEvent.setup();
   const onAnswer = vi.fn().mockResolvedValue(true);

@@ -34,32 +34,32 @@ describe("WebSearchSettings", () => {
     expect(screen.queryByRole("option", { name: "Texto" })).not.toBeInTheDocument();
   });
 
-  it("oferece geração desligada ou Antigravity, com modelo fixo e sem herdar", async () => {
+  it("oferece geração desligada ou ChatGPT, com modelo fixo e sem herdar", async () => {
     invokeMock.mockImplementation(async (command, args) => command === "set_image_generation_config" ? args : { accountAlias: null, model: null, inheritChat: false });
     const user = userEvent.setup();
-    render(<WebSearchSettings kind="image_generation" accounts={[account("google", "antigravity"), account("codex"), { ...account("inativa", "antigravity"), enabled: false }]} />);
+    render(<WebSearchSettings kind="image_generation" accounts={[account("google", "antigravity"), account("codex"), { ...account("inativa"), enabled: false }]} />);
     const select = await screen.findByRole("combobox", { name: "Provedor de Gerar imagens" });
     expect(select).toHaveTextContent("Desligado");
     expect(screen.getByRole("combobox", { name: "Modelo de Gerar imagens" })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "Modelo de Gerar imagens" })).toHaveTextContent("Gemini 3.1 Flash Image");
+    expect(screen.getByRole("combobox", { name: "Modelo de Gerar imagens" })).toHaveTextContent("GPT Image 2");
     await user.click(select);
     expect(screen.queryByRole("option", { name: "Herdar do chat" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "codex" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "google" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "inativa" })).not.toBeInTheDocument();
-    await user.click(await screen.findByRole("option", { name: "google" }));
-    await waitFor(() => expect(select).toHaveTextContent("google"));
-    expect(invokeMock).toHaveBeenCalledWith("set_image_generation_config", { accountAlias: "google", model: "gemini-3.1-flash-image", inheritChat: false });
+    await user.click(await screen.findByRole("option", { name: "codex" }));
+    await waitFor(() => expect(select).toHaveTextContent("codex"));
+    expect(invokeMock).toHaveBeenCalledWith("set_image_generation_config", { accountAlias: "codex", model: "gpt-image-2", inheritChat: false });
     await waitFor(() => expect(select).toBeEnabled());
     await user.click(select);
     await user.click(await screen.findByRole("option", { name: "Desligado" }));
     await waitFor(() => expect(select).toHaveTextContent("Desligado"));
   });
-  it("mostra a seleção de imagem salva por uma versão anterior quando o checkout não oferece o modelo", async () => {
+  it("mantém GPT Image 2 disponível fora do catálogo de chat", async () => {
     invokeMock.mockResolvedValue({ accountAlias: "codex", model: "gpt-image-2", inheritChat: false });
     render(<WebSearchSettings kind="image_generation" accounts={[account("codex"), account("google", "antigravity")]} />);
-    expect(await screen.findByRole("combobox", { name: "Provedor de Gerar imagens" })).toHaveTextContent("codex · Indisponível");
-    expect(screen.getByRole("combobox", { name: "Modelo de Gerar imagens" })).toHaveTextContent("gpt-image-2 · Indisponível");
-    expect(screen.getByRole("alert")).toHaveTextContent("O modelo gpt-image-2 não está disponível para gerar imagens. Selecione uma conta Antigravity para usar Gemini 3.1 Flash Image ou escolha Desligado.");
+    expect(await screen.findByRole("combobox", { name: "Provedor de Gerar imagens" })).toHaveTextContent("codex");
+    expect(screen.getByRole("combobox", { name: "Modelo de Gerar imagens" })).toHaveTextContent("GPT Image 2");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledExactlyOnceWith("get_image_generation_config");
     expect(toast.error).not.toHaveBeenCalled();
   });
@@ -93,16 +93,16 @@ describe("WebSearchSettings", () => {
     expect(invokeMock).toHaveBeenLastCalledWith(`set_${kind}_config`, { accountAlias: null, model: null, inheritChat: true });
   });
   it("salva o modelo escolhido para Vision sem alterar o Web Search", async () => {
-    const google = account("antigravity-pessoal", "antigravity");
-    google.models = ["gemini-3.8-flash", "gemini-pro"].map(id => ({ id, name: id, reasoningLevels: [], defaultReasoningLevel: null }));
-    invokeMock.mockImplementation(async (command, args) => command === "get_vision_config" ? { accountAlias: google.alias, model: "gemini-pro" } : args);
+    const codex = account("openai-codex-pessoal");
+    codex.models = ["gpt-5.6-luna", "gpt-5.6-sol"].map(id => ({ id, name: id, reasoningLevels: [], defaultReasoningLevel: null }));
+    invokeMock.mockImplementation(async (command, args) => command === "get_vision_config" ? { accountAlias: codex.alias, model: "gpt-5.6-sol" } : args);
     const user = userEvent.setup();
-    render(<WebSearchSettings accounts={[google]} kind="vision" />);
+    render(<WebSearchSettings accounts={[codex]} kind="vision" />);
     await user.click(await screen.findByRole("combobox", { name: "Modelo de Vision" }));
-    await user.click(await screen.findByRole("option", { name: "gemini-3.8-flash" }));
-    expect(invokeMock).toHaveBeenCalledWith("set_vision_config", { inheritChat: false, accountAlias: google.alias, model: "gemini-3.8-flash" });
+    await user.click(await screen.findByRole("option", { name: "gpt-5.6-luna" }));
+    expect(invokeMock).toHaveBeenCalledWith("set_vision_config", { inheritChat: false, accountAlias: codex.alias, model: "gpt-5.6-luna" });
     expect(invokeMock).not.toHaveBeenCalledWith("set_web_search_config", expect.anything());
-    expect(screen.getByRole("combobox", { name: "Modelo de Vision" })).toHaveTextContent("gemini-3.8-flash");
+    expect(screen.getByRole("combobox", { name: "Modelo de Vision" })).toHaveTextContent("gpt-5.6-luna");
   });
   it("permite trocar o modelo de Web Search mantendo sua conta", async () => {
     const search = account("openai-codex-pesquisa");

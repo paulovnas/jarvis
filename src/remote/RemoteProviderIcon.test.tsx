@@ -4,7 +4,7 @@ import { RemoteProviderIcon } from "./RemoteProviderIcon";
 
 vi.mock("../../public/provider-claude.svg?url", () => ({ default: "data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3e%3cpath d='M0 0h24v24H0z'/%3e%3c/svg%3e" }));
 
-it.each(["openai-codex", "antigravity", "claude-code", "opencode-go"] as const)("bundles the %s mark into the remote asset surface", kind => {
+it.each(["openai-codex", "claude-code", "opencode-go"] as const)("bundles the %s mark into the remote asset surface", kind => {
   const { container } = render(<RemoteProviderIcon kind={kind} />);
   const icon = container.firstElementChild;
   expect(icon).toHaveAttribute("aria-hidden", "true");

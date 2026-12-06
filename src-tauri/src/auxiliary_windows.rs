@@ -26,7 +26,7 @@ impl AuxiliaryWindowKind {
         match self {
             Self::Settings => WindowSpec {
                 label: "settings",
-                title: "Configurações · Jarvis",
+                title: "Configurações · Mutira",
                 width: 1400.0,
                 height: 900.0,
                 min_width: 960.0,
@@ -34,7 +34,7 @@ impl AuxiliaryWindowKind {
             },
             Self::About => WindowSpec {
                 label: "about",
-                title: "Sobre o Jarvis",
+                title: "Sobre o Mutira",
                 width: 680.0,
                 height: 760.0,
                 min_width: 520.0,
@@ -53,10 +53,13 @@ pub(crate) fn command_allowed(label: &str, command: &str) -> bool {
             "open_auxiliary_window"
                 | "get_app_config"
                 | "get_system_preferences"
+                | "get_accent_color"
+                | "save_accent_color"
                 | "save_system_preferences"
                 | "test_system_notification"
                 | "list_provider_accounts"
                 | "begin_openai_codex_connection"
+                | "begin_xai_oauth_connection"
                 | "reauthorize_provider_account"
                 | "wait_openai_codex_connection"
                 | "cancel_openai_codex_connection"
@@ -165,6 +168,7 @@ pub(crate) fn command_allowed(label: &str, command: &str) -> bool {
             command,
             "open_auxiliary_window"
                 | "get_system_preferences"
+                | "get_accent_color"
                 | "check_app_update"
                 | "get_app_shutdown_status"
                 | "install_app_update"

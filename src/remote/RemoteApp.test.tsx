@@ -26,19 +26,18 @@ function fixtures() {
   return { client, library, list, chat, beads, choices, usage, setModel, mutate };
 }
 async function openFirst(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Pessoal" }));
-  await user.click(screen.getByRole("button", { name: "Jarvis" }));
+  await user.click(await screen.findByRole("button", { name: "Jarvis" }));
   await user.click(screen.getByRole("button", { name: "Primeira conversa" }));
   await screen.findByRole("textbox", { name: "Mensagem" });
 }
 
-it("names spaces consistently while browsing the remote library", async () => {
-  const user = userEvent.setup(); const { client } = fixtures();
+it("opens the remote library directly at the project list", async () => {
+  const { client } = fixtures();
   render(<RemoteApp client={client} />);
-  expect(await screen.findByLabelText("Espaços disponíveis")).toBeVisible();
-  expect(screen.getByText("Espaços")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Pessoal" }));
-  expect(screen.getByLabelText("Projetos do espaço")).toBeVisible();
+  expect(await screen.findByLabelText("Projetos disponíveis")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Jarvis" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Outro projeto" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Pessoal" })).not.toBeInTheDocument();
 });
 
 it("opens provider limits from the mobile header without opening a chat", async () => {
@@ -143,8 +142,8 @@ it("keeps agent choices scoped to the phone conversation and ignores late model 
   expect(setModel).toHaveBeenCalledTimes(1);
 
   choices.mockImplementation(async id => id === "c1" ? first : second);
-  for (let index = 0; index < 3; index++) await user.click(screen.getByRole("button", { name: "Voltar" }));
-  await user.click(screen.getByRole("button", { name: "Trabalho" })); await user.click(screen.getByRole("button", { name: "Outro projeto" })); await user.click(screen.getByRole("button", { name: "Conversa do trabalho" }));
+  for (let index = 0; index < 2; index++) await user.click(screen.getByRole("button", { name: "Voltar" }));
+  await user.click(screen.getByRole("button", { name: "Outro projeto" })); await user.click(screen.getByRole("button", { name: "Conversa do trabalho" }));
   expect(await screen.findByRole("button", { name: "Selecionar fluxo ou agente" })).toHaveTextContent("Padrão");
   expect(screen.getByRole("button", { name: "Selecionar modelo de IA" })).toHaveTextContent("Modelo atual");
   expect(setModel).toHaveBeenCalledTimes(1);
@@ -166,7 +165,7 @@ it("pairs with a named device and explains a used or expired QR", async () => {
 it("ignores desktop selection and preserves the phone draft across independent navigation", async () => {
   const user = userEvent.setup(); const { client, chat, mutate } = fixtures();
   render(<RemoteApp client={client} />);
-  await screen.findByRole("button", { name: "Pessoal" }); expect(chat).not.toHaveBeenCalled();
+  await screen.findByRole("button", { name: "Jarvis" }); expect(chat).not.toHaveBeenCalled();
   await openFirst(user); await screen.findByText("Mensagem c1");
   await user.type(screen.getByRole("textbox", { name: "Mensagem" }), "Rascunho local");
   await user.click(screen.getByRole("button", { name: "Voltar" }));
@@ -187,7 +186,7 @@ it("prioritizes global pending chats and shows tasks and the Beads epic instead 
   beads.mockResolvedValue({ issues: [{ id: "project-1", title: "Sincronização confiável", status: "in_progress", issueType: "epic", parentId: null }, { id: "project-1.1", title: "Validar PostgreSQL", status: "closed", issueType: "task", parentId: "project-1" }] });
   chat.mockResolvedValue(current);
   render(<RemoteApp client={client} />);
-  await screen.findByRole("button", { name: "Trabalho" });
+  await screen.findByRole("button", { name: "Outro projeto" });
   expect(beads).not.toHaveBeenCalled();
   await user.click(await screen.findByRole("button", { name: /Conversa do trabalho.*Pergunta/ }));
   expect(await screen.findByText("Em execução")).toBeVisible();
@@ -218,7 +217,7 @@ it("recovers the saved device session when the first read fails offline", async 
   expect(await screen.findByText("Reconectando ao computador…")).toBeVisible();
   expect(screen.queryByText("Pareie novamente pelo Jarvis no computador.")).not.toBeInTheDocument();
   act(() => { window.dispatchEvent(new Event("online")); });
-  expect(await screen.findByRole("button", { name: "Pessoal" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Jarvis" })).toBeVisible();
   expect(client.session).toHaveBeenCalledTimes(2);
 });
 
@@ -227,8 +226,8 @@ it("drops stale responses after navigation and reconnects to the chosen conversa
   let release: ((value: RemoteChat) => void) | undefined;
   chat.mockImplementation(id => id === "c1" ? new Promise(resolve => { release = resolve; }) : Promise.resolve(bundle(id)));
   render(<RemoteApp client={client} />); await openFirst(user);
-  await user.click(screen.getByRole("button", { name: "Voltar" })); await user.click(screen.getByRole("button", { name: "Voltar" })); await user.click(screen.getByRole("button", { name: "Voltar" }));
-  await user.click(screen.getByRole("button", { name: "Trabalho" })); await user.click(screen.getByRole("button", { name: /Outro projeto/ })); await user.click(screen.getByRole("button", { name: "Conversa do trabalho" }));
+  await user.click(screen.getByRole("button", { name: "Voltar" })); await user.click(screen.getByRole("button", { name: "Voltar" }));
+  await user.click(screen.getByRole("button", { name: /Outro projeto/ })); await user.click(screen.getByRole("button", { name: "Conversa do trabalho" }));
   expect(await screen.findByText("Mensagem c2")).toBeVisible();
   await act(async () => { release?.(bundle("c1")); });
   expect(screen.queryByText("Mensagem c1")).not.toBeInTheDocument(); expect(screen.getByText("Mensagem c2")).toBeVisible();
@@ -244,7 +243,7 @@ it("requires a new pairing after a device is revoked", async () => {
 it("stops polling in the background and resyncs immediately on return", async () => {
   const { client, list } = fixtures();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-  render(<RemoteApp client={client} />); await screen.findByRole("button", { name: "Pessoal" });
+  render(<RemoteApp client={client} />); await screen.findByRole("button", { name: "Jarvis" });
   visibility.mockReturnValue("hidden"); act(() => { document.dispatchEvent(new Event("visibilitychange")); });
   const count = list.mock.calls.length; vi.useFakeTimers(); await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
   expect(list).toHaveBeenCalledTimes(count);
@@ -351,15 +350,11 @@ it("expands a working composer for writing, keeps live details optional and comp
   expect(editor).toHaveAttribute("rows", "1");
 });
 
-it("propagates colored running and attention indicators through workspace, project and chat cards", async () => {
+it("propagates colored running and attention indicators through project and chat cards", async () => {
   const user = userEvent.setup(); const { client, library, list } = fixtures();
   library.runtime = [{ conversationId: "c1", revision: 1, activeTurnId: "turn1", compacting: false, status: "running", attention: [] }];
   render(<RemoteApp client={client} />);
-  const workspace = await screen.findByRole("button", { name: "Pessoal" });
-  expect(workspace.closest('[data-slot="card"]')).toHaveAttribute("data-status", "running");
-  expect(within(workspace.closest('[data-slot="card"]') as HTMLElement).getByText("1 em execução")).toBeVisible();
-  await user.click(workspace);
-  const project = screen.getByRole("button", { name: "Jarvis" });
+  const project = await screen.findByRole("button", { name: "Jarvis" });
   expect(project.closest('[data-slot="card"]')).toHaveAttribute("data-status", "running");
   expect(screen.queryByText("/projects/jarvis")).not.toBeInTheDocument();
   await user.click(project);
@@ -455,8 +450,8 @@ it("never shows the previous project's Beads plan while loading another conversa
   await user.click(screen.getByRole("button", { name: "Abrir Inspector" }));
   expect(await screen.findByText("Plano exclusivo do Jarvis")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Fechar Inspector" }));
-  for (let index = 0; index < 3; index++) await user.click(screen.getByRole("button", { name: "Voltar" }));
-  await user.click(screen.getByRole("button", { name: "Trabalho" })); await user.click(screen.getByRole("button", { name: "Outro projeto" })); await user.click(screen.getByRole("button", { name: "Conversa do trabalho" }));
+  for (let index = 0; index < 2; index++) await user.click(screen.getByRole("button", { name: "Voltar" }));
+  await user.click(screen.getByRole("button", { name: "Outro projeto" })); await user.click(screen.getByRole("button", { name: "Conversa do trabalho" }));
   await screen.findByText("Mensagem c2"); await user.click(screen.getByRole("button", { name: "Abrir Inspector" }));
   expect(await screen.findByRole("status", { name: "Carregando plano do projeto" })).toBeVisible();
   expect(screen.queryByText("Plano exclusivo do Jarvis")).not.toBeInTheDocument();

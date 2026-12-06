@@ -1,39 +1,41 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUp, Check, CircleHelp, ExternalLink, GripHorizontal, MessageCircle, Plus, Square, Users, X } from "lucide-react";
+import { ArrowUp, AtSign, Check, CircleHelp, ExternalLink, GripHorizontal, MessageCircle, Plus, Square, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Toaster } from "@/components/ui/sonner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { BotAvatar } from "@/components/bots/BotAvatar";
+import { BotAvatar, type BotMotion } from "@/components/bots/BotAvatar";
 import { BotPresence } from "@/components/bots/BotPresence";
 import type { BotIdentity } from "@/components/bots/types";
 import { Transcript } from "@/components/chat/Transcript";
-import { botTargetSchema, companionRosterSchema, type BotTarget } from "@/core/bots";
-import { companionGeometrySchema, companionSnapshotSchema, type CompanionGeometry, type CompanionItem } from "@/core/companion";
+import { botMentionToken, botTargetSchema, companionRosterSchema, type BotTarget, type GroupWelcome } from "@/core/bots";
+import { companionConversationReadEvent, companionGeometrySchema, companionReadReceiptSchema, companionReplyEvent, companionReplyNoticeSchema, companionSnapshotSchema, type CompanionGeometry, type CompanionItem, type CompanionReplyNotice } from "@/core/companion";
 import { libraryError } from "@/core/library";
 import type { QuestionDraft } from "@/core/questions";
 import { useAgentActivity } from "@/hooks/use-agent-activity";
-import { useBotMotions } from "@/hooks/use-bot-motions";
+import { useBotMotions, type BotMotions } from "@/hooks/use-bot-motions";
 import { useChat } from "@/hooks/use-chat";
 import { useWorkflow } from "@/hooks/use-workflow";
 import { cn } from "@/lib/utils";
 
 const positionMax = 10_000;
 const preferencesSchema = z.object({ side: z.enum(["left", "right"]), targets: z.array(botTargetSchema), verticalPosition: z.number().int().min(0).max(positionMax).default(positionMax / 2) });
-const reactionNotice = z.object({ conversationId: z.string(), emoji: z.string() });
-const replyNotice = z.object({ conversationId: z.string(), revision: z.number().int().nonnegative() });
+const speakerNotice = z.object({ id: z.string(), name: z.string() });
+const reactionNotice = z.object({ conversationId: z.string(), emoji: z.string(), actor: speakerNotice.optional() });
+type ReactionNotice = z.infer<typeof reactionNotice>;
 type Preferences = z.infer<typeof preferencesSchema>;
 type Roster = z.infer<typeof companionRosterSchema>;
-type Entry = { target: BotTarget; name: string; conversationId: string | null; bots: BotIdentity[]; speaker: BotIdentity | undefined };
-type Pane = { kind: "roster" } | { kind: "chat"; target: BotTarget; conversationId: string };
+type Entry = { target: BotTarget; name: string; conversationId: string | null; bots: BotIdentity[]; speaker: BotIdentity | undefined; welcome?: GroupWelcome | null };
+type Pane = { kind: "roster" } | { kind: "opening"; target: BotTarget } | { kind: "chat"; target: BotTarget; conversationId: string };
 const emptyRoster: Roster = { bots: [], groups: [] };
 const key = ({ kind, id }: BotTarget) => `${kind}:${id}`;
 const sameTarget = (a: BotTarget, b: BotTarget) => key(a) === key(b);
@@ -41,31 +43,32 @@ const sameTarget = (a: BotTarget, b: BotTarget) => key(a) === key(b);
 function entriesFor({ bots, groups }: Roster): Entry[] {
   const byId = new Map(bots.map(bot => [bot.id, bot]));
   return [
-    ...bots.map(bot => ({ target: { kind: "bot" as const, id: bot.id }, name: bot.name, conversationId: bot.conversationId, bots: [bot], speaker: bot })),
+    ...bots.filter(bot => !bot.scopeProjectId).map(bot => ({ target: { kind: "bot" as const, id: bot.id }, name: bot.name, conversationId: bot.conversationId, bots: [bot], speaker: bot })),
     ...groups.map(group => ({
       target: { kind: "group" as const, id: group.id }, name: group.name, conversationId: group.conversationId,
       bots: group.memberBotIds.flatMap(id => byId.get(id) ?? []), speaker: byId.get(group.adminBotId),
+      welcome: group.welcome,
     })),
   ];
 }
 
-function EntryAvatar({ entry, active = false }: { entry: Entry; active?: boolean }) {
+function EntryAvatar({ entry, motions }: { entry: Entry; motions?: BotMotions }) {
   return <span aria-hidden="true" className="flex shrink-0 items-center -space-x-2">
-    {entry.bots.length > 0 ? entry.bots.slice(0, 3).map(bot => <BotAvatar key={bot.id} appearance={bot.appearance} size={entry.target.kind === "group" ? "small" : "normal"} motion={active ? "thinking" : "idle"} />)
+    {entry.bots.length > 0 ? entry.bots.slice(0, 3).map(bot => <BotAvatar key={bot.id} appearance={bot.appearance} size={entry.target.kind === "group" ? "small" : "normal"} motion={motions?.get(bot.id)?.motion ?? "idle"} />)
       : <Users className="size-5 text-muted-foreground" />}
   </span>;
 }
 
-function DockHeader({ title, entry, onClose, actions }: { title: string; entry?: Entry; onClose: () => void; actions?: ReactNode }) {
+function DockHeader({ title, entry, motions, onClose, actions }: { title: string; entry?: Entry; motions?: BotMotions; onClose: () => void; actions?: ReactNode }) {
   return <header className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border/80 px-3 py-2">
-    {entry && <EntryAvatar entry={entry} />}
+    {entry && <EntryAvatar entry={entry} motions={motions} />}
     <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>{title}</h2>
     {actions}
     <Button type="button" variant="ghost" size="icon-sm" aria-label="Recolher painel do dock" onClick={onClose} className="cursor-pointer"><X aria-hidden="true" /></Button>
   </header>;
 }
 
-function DockRoster({ entries, prefs, onChange, onClose }: { entries: Entry[]; prefs: Preferences; onChange: (prefs: Preferences) => Promise<void>; onClose: () => void }) {
+function DockRoster({ entries, prefs, replies, onChange, onClose }: { entries: Entry[]; prefs: Preferences; replies: ReadonlyMap<string, CompanionReplyNotice>; onChange: (prefs: Preferences) => Promise<void>; onClose: () => void }) {
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const toggle = async (next: Preferences) => { setSaving(true); try { await onChange(next); } finally { setSaving(false); } };
@@ -89,11 +92,15 @@ function DockRoster({ entries, prefs, onChange, onClose }: { entries: Entry[]; p
       <ul aria-label="Atalhos disponíveis" className="space-y-1 p-2">
         {filtered.map(entry => {
           const added = prefs.targets.some(target => sameTarget(target, entry.target));
+          const reply = entry.conversationId ? replies.get(entry.conversationId) : undefined;
           return <li key={key(entry.target)}><Button type="button" variant="ghost" disabled={saving} aria-label={`${entry.name}, ${entry.target.kind === "bot" ? "bot" : "grupo"}`} aria-pressed={added}
             className="h-11 w-full min-w-0 cursor-pointer justify-start gap-2 rounded-lg px-2 aria-pressed:bg-sidebar-accent"
             onClick={() => void toggle({ ...prefs, targets: added ? prefs.targets.filter(target => !sameTarget(target, entry.target)) : [...prefs.targets, entry.target] })}>
             <EntryAvatar entry={entry} />
-            <span className="min-w-0 flex-1 truncate text-left text-xs">{entry.name}</span>
+            <span className="min-w-0 flex-1 text-left text-xs">
+              <span className="block truncate">{entry.name}</span>
+              {reply?.preview && <span className="block truncate text-muted-foreground">{reply.sender?.name ? `${reply.sender.name} · ` : ""}{reply.preview}</span>}
+            </span>
             {added ? <Check aria-hidden="true" className="text-onedark-green" /> : <Plus aria-hidden="true" className="text-muted-foreground" />}
           </Button></li>;
         })}
@@ -101,6 +108,10 @@ function DockRoster({ entries, prefs, onChange, onClose }: { entries: Entry[]; p
       {!filtered.length && <p className="px-3 pb-3 text-xs text-muted-foreground">{entries.length ? "Nenhum bot ou grupo encontrado." : "Seus bots e grupos aparecerão aqui."}</p>}
     </ScrollArea>
   </>;
+}
+
+function DockChatSkeleton() {
+  return <div role="status" aria-label="Carregando conversa" className="min-h-0 flex-1 space-y-3 p-3"><Skeleton className="h-9 w-3/4" /><Skeleton className="ml-auto h-9 w-2/3" /></div>;
 }
 
 function DockConversation({ entry, conversationId, roster, onClose, drafts, questionDrafts, onRead }: { entry: Entry; conversationId: string; roster: Roster; onClose: () => void; drafts: Map<string, string>; questionDrafts: Map<string, QuestionDraft>; onRead: (conversationId: string, revision: number) => void }) {
@@ -114,12 +125,12 @@ function DockConversation({ entry, conversationId, roster, onClose, drafts, ques
   const busy = Boolean(chat.pending || chat.snapshot?.activeTurnId);
   const needsReview = Boolean(chat.snapshot?.pendingApproval || chat.snapshot?.pendingAuthoring || workflow.data?.agents.some(agent => agent.pendingApproval || agent.pendingAuthoring));
   const update = (next: string) => { drafts.set(conversationId, next); setDraft(next); };
-  const revision = chat.snapshot?.revision;
+  const revision = !chat.error && chat.snapshot?.conversationId === conversationId ? chat.snapshot.revision : undefined;
   const onLatestVisibility = useCallback((id: string, visible: boolean) => {
     if (id === conversationId) setLatestVisible(visible);
   }, [conversationId]);
   useEffect(() => {
-    if (latestVisible && revision !== undefined) onRead(conversationId, revision);
+    if (latestVisible && revision !== undefined && document.visibilityState === "visible") onRead(conversationId, revision);
   }, [conversationId, latestVisible, onRead, revision]);
   useEffect(() => {
     let active = true;
@@ -140,19 +151,31 @@ function DockConversation({ entry, conversationId, roster, onClose, drafts, ques
   };
 
   return <>
-    <DockHeader title={entry.name} entry={entry} onClose={onClose} actions={
+    <DockHeader title={entry.name} entry={entry} motions={motions} onClose={onClose} actions={
       <Button type="button" variant="ghost" size="icon-sm" aria-label="Abrir conversa no Jarvis" className="cursor-pointer" onClick={() => void openMain()}><ExternalLink aria-hidden="true" /></Button>
     } />
     {error && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{error}</p>}
     {chat.snapshot && entry.speaker ? (
-      chat.snapshot.turns.length || chat.pendingTurn ? <Transcript snapshot={chat.snapshot} chat={chat} bots={roster.bots} botMotions={motions} questionDrafts={questionDrafts} onLatestVisibility={onLatestVisibility}
-        compact={{ fallback: entry.speaker, adminId: entry.target.kind === "group" ? entry.speaker.id : undefined, workers: workflow.data?.agents, awaitingUser: Boolean(chat.snapshot.pendingQuestion || chat.snapshot.pendingApproval || chat.snapshot.pendingAuthoring) }} />
+      chat.snapshot.turns.length || chat.pendingTurn || entry.welcome ? <Transcript snapshot={chat.snapshot} chat={chat} bots={roster.bots} botMotions={motions} questionDrafts={questionDrafts} onLatestVisibility={onLatestVisibility}
+        compact={{ presentation: "dock", fallback: entry.speaker, welcome: entry.welcome, workers: workflow.data?.agents, awaitingUser: Boolean(chat.snapshot.pendingQuestion || chat.snapshot.pendingApproval || chat.snapshot.pendingAuthoring) }} />
         : <div className="grid min-h-0 flex-1 place-items-center px-6 text-center text-xs text-muted-foreground">Envie uma mensagem a {entry.name}.</div>
     ) : chat.error ? <div className="min-h-0 flex-1 space-y-2 p-3"><p role="alert" className="text-xs text-destructive">{chat.error}</p><Button size="sm" variant="outline" onClick={chat.retry} className="cursor-pointer">Tentar novamente</Button></div>
-      : <div role="status" aria-label="Carregando conversa" className="min-h-0 flex-1 space-y-3 p-3"><Skeleton className="h-9 w-3/4" /><Skeleton className="ml-auto h-9 w-2/3" /></div>}
-    {needsReview && <Button type="button" variant="outline" size="sm" onClick={() => void openMain()} className="mx-2 mb-2 h-7 cursor-pointer gap-1.5 text-xs"><ExternalLink aria-hidden="true" />Abrir revisão no Jarvis</Button>}
+      : <DockChatSkeleton />}
+    {needsReview && <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">Revisão pendente no Jarvis</p>}
     <form className="flex min-w-0 shrink-0 items-end gap-1.5 border-t border-border/80 p-2"
       onSubmit={event => { event.preventDefault(); void send(); }}>
+      {entry.target.kind === "group" && entry.bots.length > 1 && <DropdownMenu>
+        <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" />} aria-label="Mencionar bot" className="mb-0.5 shrink-0 cursor-pointer"><AtSign aria-hidden="true" /></DropdownMenuTrigger>
+        <DropdownMenuContent align="start" side="top">
+          {entry.bots.map(bot => <DropdownMenuItem key={bot.id} className="cursor-pointer" onClick={() => {
+            const text = draft.trimStart();
+            const previous = entry.bots.map(member => botMentionToken(member, entry.bots)).find(token => text.startsWith(`${token} `));
+            const body = previous ? text.slice(previous.length + 1) : text === "@" ? "" : text;
+            update(`${botMentionToken(bot, entry.bots)} ${body}`);
+            requestAnimationFrame(() => input.current?.focus());
+          }}><BotAvatar appearance={bot.appearance} size="small" />{bot.name}</DropdownMenuItem>)}
+        </DropdownMenuContent>
+      </DropdownMenu>}
       <Textarea ref={input} rows={1} placeholder={`Mensagem para ${entry.name}`} aria-label={`Mensagem para ${entry.name}`}
         className="max-h-24 min-h-9 min-w-0 resize-none bg-background text-xs" value={draft} onChange={event => update(event.currentTarget.value)}
         onPointerDown={() => void invoke("companion_set_interacting", { active: true }).catch(() => {})}
@@ -170,20 +193,27 @@ export function Companion() {
   const [items, setItems] = useState<CompanionItem[]>([]);
   const [pane, setPane] = useState<Pane | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [badges, setBadges] = useState<Record<string, string>>({});
-  const [replies, setReplies] = useState(() => new Map<string, number>());
+  const [badges, setBadges] = useState<Record<string, ReactionNotice[]>>({});
+  const [replies, setReplies] = useState(() => new Map<string, CompanionReplyNotice>());
   const readRevisions = useRef(new Map<string, number>());
   const [drafts] = useState(() => new Map<string, string>());
   const [questionDrafts] = useState(() => new Map<string, QuestionDraft>());
   const running = useAgentActivity();
   const route = useRef(0);
-  const opening = useRef(false);
+  const desiredExpanded = useRef(false);
+  const appliedExpanded = useRef<boolean | null>(null);
+  const layoutRequest = useRef<Promise<void>>(Promise.resolve());
 
-  const resize = useCallback(async (expanded: boolean) => {
-    const screen = companionGeometrySchema.parse(await invoke("set_companion_expanded", { expanded }));
-    setGeometry(screen);
-    return screen;
+  const resize = useCallback((expanded: boolean) => {
+    desiredExpanded.current = expanded;
+    const request = layoutRequest.current.then(async () => {
+      if (desiredExpanded.current !== expanded || appliedExpanded.current === expanded) return;
+      const screen = companionGeometrySchema.parse(await invoke("set_companion_expanded", { expanded }));
+      appliedExpanded.current = screen.expanded;
+      if (screen.expanded === desiredExpanded.current) setGeometry(screen);
+    });
+    layoutRequest.current = request.catch(() => {});
+    return request;
   }, []);
   const close = useCallback(() => {
     route.current += 1;
@@ -194,7 +224,7 @@ export function Companion() {
     readRevisions.current.set(id, Math.max(revision, readRevisions.current.get(id) ?? -1));
     setReplies(current => {
       const notice = current.get(id);
-      if (notice === undefined || notice > revision) return current;
+      if (!notice || notice.revision > revision) return current;
       const next = new Map(current);
       next.delete(id);
       return next;
@@ -204,7 +234,8 @@ export function Companion() {
   useEffect(() => {
     let mounted = true;
     let rosterRevision = 0;
-    let activityRevision = 0;
+    let refreshingActivity = false;
+    let refreshActivityAgain = false;
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const getRoster = async () => {
       const serial = ++rosterRevision;
@@ -214,16 +245,22 @@ export function Companion() {
       } catch { if (mounted && serial === rosterRevision) setError("Não foi possível carregar os atalhos."); }
     };
     const getActivity = async () => {
-      const serial = ++activityRevision;
+      if (!mounted) return;
+      if (refreshingActivity) { refreshActivityAgain = true; return; }
+      refreshingActivity = true;
       try {
         const next = companionSnapshotSchema.parse(await invoke("get_companion_snapshot"));
-        if (mounted && serial === activityRevision) setItems(next.items);
+        if (mounted) setItems(next.items);
       } catch { /* Live chat events still provide the running state. */ }
+      finally {
+        refreshingActivity = false;
+        if (mounted && refreshActivityAgain) { refreshActivityAgain = false; void getActivity(); }
+      }
     };
     const listeners = [
       listen<unknown>("companion:geometry", ({ payload }) => {
         const screen = companionGeometrySchema.safeParse(payload);
-        if (mounted && screen.success) setGeometry(screen.data);
+        if (mounted && screen.success && screen.data.expanded === desiredExpanded.current) setGeometry(screen.data);
       }),
       listen<unknown>("companion:dock-changed", ({ payload }) => {
         const saved = preferencesSchema.safeParse(payload);
@@ -236,20 +273,27 @@ export function Companion() {
       listen("companion:changed", () => { if (mounted) void getActivity(); }),
       listen("bots:changed", () => { if (mounted) void getRoster(); }),
       listen("library:changed", () => { if (mounted) void getRoster(); }),
-      listen<unknown>("companion:bot-reply", ({ payload }) => {
-        const notice = replyNotice.safeParse(payload);
+      listen<unknown>(companionConversationReadEvent, ({ payload }) => {
+        const receipt = companionReadReceiptSchema.safeParse(payload);
+        if (mounted && receipt.success) readReply(receipt.data.conversationId, receipt.data.revision);
+      }),
+      listen<unknown>(companionReplyEvent, ({ payload }) => {
+        const notice = companionReplyNoticeSchema.safeParse(payload);
         if (!mounted || !notice.success) return;
         const { conversationId, revision } = notice.data;
         if (revision <= (readRevisions.current.get(conversationId) ?? -1)) return;
-        setReplies(current => revision <= (current.get(conversationId) ?? -1) ? current : new Map(current).set(conversationId, revision));
+        setReplies(current => revision <= (current.get(conversationId)?.revision ?? -1) ? current : new Map(current).set(conversationId, notice.data));
       }),
       listen<unknown>("companion:bot-reaction", ({ payload }) => {
         const notice = reactionNotice.safeParse(payload);
         if (!mounted || !notice.success) return;
-        const { conversationId, emoji } = notice.data;
+        const { conversationId, emoji, actor } = notice.data;
         const previous = timers.get(conversationId);
         if (previous) clearTimeout(previous);
-        setBadges(current => ({ ...current, [conversationId]: emoji }));
+        setBadges(current => ({
+          ...current,
+          [conversationId]: [notice.data, ...(current[conversationId] ?? []).filter(item => item.emoji !== emoji || item.actor?.id !== actor?.id)].slice(0, 3),
+        }));
         timers.set(conversationId, setTimeout(() => {
           if (mounted) setBadges(current => { const next = { ...current }; delete next[conversationId]; return next; });
           timers.delete(conversationId);
@@ -273,11 +317,11 @@ export function Companion() {
       for (const listener of listeners) void listener.then(unlisten => unlisten()).catch(() => {});
       for (const timer of timers.values()) clearTimeout(timer);
     };
-  }, [close, resize]);
+  }, [close, readReply, resize]);
 
   const entries = entriesFor(roster);
   const pinned = prefs?.targets.flatMap(target => entries.find(entry => sameTarget(entry.target, target)) ?? []) ?? [];
-  const selected = pane?.kind === "chat" ? entries.find(entry => sameTarget(entry.target, pane.target)) : undefined;
+  const selected = pane && pane.kind !== "roster" ? entries.find(entry => sameTarget(entry.target, pane.target)) : undefined;
 
   const savePreferences = async (preferences: Preferences) => {
     try {
@@ -307,17 +351,17 @@ export function Companion() {
   };
 
   const openChat = async (entry: Entry) => {
-    if (opening.current) return;
-    if (pane?.kind === "chat" && sameTarget(pane.target, entry.target)) { close(); return; }
+    if (pane && pane.kind !== "roster" && sameTarget(pane.target, entry.target)) { close(); return; }
     const ticket = ++route.current;
-    opening.current = true;
-    setLoading(true);
+    setPane({ kind: "opening", target: entry.target });
     setError("");
     try {
-      const conversationId = z.string().parse(await invoke("open_companion_dock_chat", { target: entry.target }));
+      const [opened] = await Promise.all([
+        invoke("open_companion_dock_chat", { target: entry.target }),
+        resize(true),
+      ]);
       if (route.current !== ticket) return;
-      await resize(true);
-      if (route.current !== ticket) return;
+      const conversationId = z.string().parse(opened);
       setRoster(current => ({
         bots: current.bots.map(bot => entry.target.kind === "bot" && bot.id === entry.target.id ? { ...bot, conversationId } : bot),
         groups: current.groups.map(group => entry.target.kind === "group" && group.id === entry.target.id ? { ...group, conversationId } : group),
@@ -330,7 +374,6 @@ export function Companion() {
         void resize(true).catch(() => {});
       }
     }
-    finally { opening.current = false; setLoading(false); }
   };
 
   if (!prefs || !geometry) return null;
@@ -361,23 +404,40 @@ export function Companion() {
           void saveVerticalPosition(next);
         }}
       ><GripHorizontal aria-hidden="true" className="size-3.5" /></Button>}
-      {pinned.length > 0 && <ScrollArea className="min-h-0 w-full flex-1"><div className="flex flex-col items-center">
+      {pinned.length > 0 && <ScrollArea className="min-h-0 w-full flex-1 [&_[data-slot=scroll-area-scrollbar]]:w-1! [&_[data-slot=scroll-area-scrollbar]]:p-0! [&_[data-slot=scroll-area-scrollbar]:not([data-hovering]):not([data-scrolling])]:opacity-0"><div className="flex flex-col items-center">
         {pinned.map(entry => {
           const id = entry.conversationId;
           const activity = id ? items.filter(item => item.conversationId === id) : [];
           const waiting = activity.some(item => item.pendingQuestion);
           const live = Boolean(id && running.has(id) || activity.some(item => item.status === "running" || item.status === "reconnecting"));
-          const emoji = id ? badges[id] : undefined;
-          const reply = id !== null && replies.has(id);
-          const opened = pane?.kind === "chat" && sameTarget(pane.target, entry.target);
-          return <Button key={key(entry.target)} type="button" variant="ghost" size="icon" disabled={loading} aria-pressed={opened}
-            aria-label={`${entry.name}${waiting ? ", aguardando sua resposta" : live ? ", em execução" : ""}${reply ? ", nova resposta" : ""}${emoji ? `, reagiu com ${emoji}` : ""}`}
-            className="relative size-11 shrink-0 cursor-pointer rounded-xl aria-pressed:bg-accent" onClick={() => void openChat(entry)}>
-            <EntryAvatar entry={entry} active={live && !waiting} />
+          const reactions = id ? badges[id] ?? [] : [];
+          const reply = id ? replies.get(id) : undefined;
+          const opened = pane && pane.kind !== "roster" && sameTarget(pane.target, entry.target);
+          const motion = new Map<string, { motion: BotMotion }>();
+          for (const item of activity) {
+            if (!item.botId) continue;
+            if (item.status === "running" || item.status === "reconnecting") motion.set(item.botId, { motion: item.botReplying ? "replying" : "thinking" });
+            if (item.pendingQuestion) motion.set(item.botId, { motion: "waiting" });
+          }
+          if (!motion.size && entry.target.kind === "bot" && entry.speaker && (live || waiting)) {
+            motion.set(entry.speaker.id, { motion: waiting ? "waiting" : "thinking" });
+          }
+          const reactionLabels = reactions.map(item => `${item.actor ? `${item.actor.name} ` : ""}reagiu com ${item.emoji}`);
+          const summary = [reply?.preview, ...reactionLabels].filter(Boolean).join(" · ");
+          const replyLabel = reply ? `${reply.delivery ? "entrega concluída" : "nova resposta"}${reply.sender ? ` de ${reply.sender.name}` : ""}` : "";
+          return <Button key={key(entry.target)} type="button" variant="ghost" size="icon" aria-pressed={Boolean(opened)}
+            aria-label={[entry.name, waiting ? "aguardando sua resposta" : live ? "em execução" : "", replyLabel, ...reactionLabels].filter(Boolean).join(", ")}
+            aria-description={reply?.preview} title={summary || entry.name}
+            className="relative size-11 shrink-0 cursor-pointer rounded-xl aria-pressed:bg-primary/12 aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-primary/55" onClick={() => void openChat(entry)}>
+            <EntryAvatar entry={entry} motions={motion} />
             {waiting ? <span aria-hidden="true" className="absolute bottom-1 right-0.5 grid size-4 place-items-center rounded-full bg-onedark-yellow text-background shadow-sm"><CircleHelp className="size-3" /></span>
               : live && <BotPresence placement="sidebar" className="!bottom-0.5 !right-0.5" />}
-            {reply && <span aria-hidden="true" className="absolute right-0 top-0 grid size-4 place-items-center rounded-full bg-primary text-primary-foreground shadow-sm motion-safe:animate-in motion-safe:zoom-in-75"><MessageCircle className="size-2.5" /></span>}
-            {emoji && <span aria-hidden="true" className={cn("absolute top-0 grid size-5 place-items-center rounded-full border border-border bg-card text-xs shadow-sm motion-safe:animate-in motion-safe:zoom-in-75", reply ? "left-0" : "right-0")}>{emoji}</span>}
+            {reply && <span aria-hidden="true" className={cn("absolute right-0.5 top-0.5 grid size-3.5 place-items-center rounded-full ring-1 ring-card motion-safe:animate-in motion-safe:zoom-in-75", reply.delivery ? "bg-onedark-green text-background" : "bg-primary text-primary-foreground")}>
+              {reply.delivery ? <Check className="size-2.5" /> : <MessageCircle className="size-2.5" />}
+            </span>}
+            {reactions.length > 0 && <span aria-hidden="true" className="absolute bottom-0 left-0 flex h-4 min-w-4 items-center justify-center gap-0.5 rounded-full border border-border bg-background px-0.5 text-[10px] leading-none shadow-sm motion-safe:animate-in motion-safe:zoom-in-75">
+              <span>{reactions[0].emoji}</span>{reactions.length > 1 && <span className="text-[8px] font-medium text-muted-foreground">+{reactions.length - 1}</span>}
+            </span>}
           </Button>;
         })}
       </div></ScrollArea>}
@@ -385,10 +445,11 @@ export function Companion() {
         className="size-11 shrink-0 cursor-pointer rounded-xl text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground" onClick={() => void openRoster()}><Plus aria-hidden="true" /></Button>
     </aside>
     {pane && geometry.expanded && panelWidth > 0 && <Card role="region" aria-label={pane.kind === "roster" ? "Configuração do dock" : "Conversa no dock"}
-      className={cn("absolute inset-y-0 z-20 flex min-h-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-background p-0 shadow-xl motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200 motion-safe:ease-out", onRight ? "left-0 motion-safe:slide-in-from-right-1" : "right-0 motion-safe:slide-in-from-left-1")}
+      className={cn("absolute inset-y-0 z-20 flex min-h-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-background p-0 shadow-xl motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200 motion-safe:ease-out", onRight ? "left-0 origin-right motion-safe:slide-in-from-right-1" : "right-0 origin-left motion-safe:slide-in-from-left-1")}
       style={{ width: panelWidth }}>
       {error && <p role="alert" className="shrink-0 px-3 pt-2 text-xs text-destructive">{error}</p>}
-      {pane.kind === "roster" ? <DockRoster entries={entries} prefs={prefs} onChange={savePreferences} onClose={close} />
+      {pane.kind === "roster" ? <DockRoster entries={entries} prefs={prefs} replies={replies} onChange={savePreferences} onClose={close} />
+        : pane.kind === "opening" ? <><DockHeader title={selected?.name ?? "Conversa"} entry={selected} onClose={close} /><DockChatSkeleton /></>
         : selected ? <DockConversation key={pane.conversationId} entry={selected} conversationId={pane.conversationId} roster={roster} drafts={drafts} questionDrafts={questionDrafts} onRead={readReply} onClose={close} />
         : <DockHeader title="Conversa indisponível" onClose={close} />}
     </Card>}

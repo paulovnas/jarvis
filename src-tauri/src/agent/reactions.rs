@@ -256,7 +256,8 @@ pub(crate) async fn list_chat_reactions(
                 || !db
                     .query_row(
                         "SELECT EXISTS(SELECT 1 FROM bots WHERE conversation_id=?1
-                        UNION ALL SELECT 1 FROM bot_groups WHERE conversation_id=?1)",
+                        UNION ALL SELECT 1 FROM bot_groups WHERE conversation_id=?1
+                        UNION ALL SELECT 1 FROM bot_project_chats WHERE conversation_id=?1)",
                         [&conversation_id],
                         |row| row.get::<_, bool>(0),
                     )

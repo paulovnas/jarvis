@@ -482,6 +482,58 @@ async fn http_request(socket: &mut TcpStream) -> Value {
 }
 
 #[tokio::test]
+async fn xai_uses_the_responses_tool_loop_and_scopes_reasoning_to_its_account() {
+    let mut credential = CodexCredential::new("fixture", "refresh", i64::MAX, "xai-oauth:subject", None, None);
+    let model = ProviderModel {
+        id: "grok-4.7".into(), name: "Grok 4.7".into(), supports_fast: false,
+        reasoning_levels: vec!["high".into()], default_reasoning_level: None,
+        multi_agent_reasoning_effort: None, context_window: Some(500_000),
+    };
+    credential.inference_model = Some(model.clone());
+    let request = authenticated_request_with_client(&http_client().unwrap(), &credential, "conversation", &json!({})).unwrap().build().unwrap();
+    assert_eq!(request.url().as_str(), "https://api.x.ai/v1/responses");
+    assert_eq!(request.headers()["authorization"], "Bearer fixture");
+    assert_eq!(request.headers()["x-grok-conv-id"], "conversation");
+    assert!(!request.headers().contains_key("chatgpt-account-id"));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    credential.test_responses_endpoint = Some(format!("http://{}/responses", listener.local_addr().unwrap()));
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let request = http_request(&mut socket).await;
+        let event = json!({"type":"response.completed","response":{"status":"completed","output":[
+            {"type":"reasoning","encrypted_content":"fixture-reasoning","summary":[]},
+            {"type":"function_call","call_id":"read-1","name":"read","arguments":"{}"}
+        ]}});
+        let body = format!("data: {event}\n\n");
+        let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        socket.write_all(response.as_bytes()).await.unwrap();
+        request
+    });
+    let mut options = options(&model);
+    options.account = "xai-oauth-personal".into();
+    options.reasoning = Some("high".into());
+    let (_stop, signal) = watch::channel(false);
+    let response = stream(&credential, "conversation", &options, "Use the file tool.", vec![
+        json!({"type":"reasoning","encrypted_content":"foreign-ciphertext"}),
+        json!({"type":"message","role":"user","content":"Read the README."}),
+    ], vec![json!({"type":"function","name":"read","parameters":{"type":"object","anyOf":[{"required":["path"]}]}})],
+    &super::super::telemetry::TraceContext::new("conversation", "transport-test"), signal, |_| Ok(())).await.unwrap();
+    let request = server.await.unwrap();
+    assert_eq!(request["model"], "grok-4.7");
+    assert_eq!(request["reasoning"], json!({"effort":"high"}));
+    assert_eq!(request["store"], false);
+    assert!(request.get("prompt_cache_key").is_none());
+    assert!(request["tools"][0]["parameters"].get("anyOf").is_none());
+    assert!(!request.to_string().contains("foreign-ciphertext"));
+    assert_eq!(response.tool_calls()[0].name, "read");
+    let tagged = response.output.iter().find(|item| item["type"] == "reasoning").unwrap();
+    let scope = tagged["_custom"]["scope"].as_str().unwrap();
+    assert_eq!(xai_responses_input(vec![tagged.clone()], scope)[0]["encrypted_content"], "fixture-reasoning");
+    assert!(xai_responses_input(vec![tagged.clone()], "different-account").is_empty());
+}
+
+#[tokio::test]
 async fn early_websocket_overload_uses_the_http_retry_budget_and_retains_full_input() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

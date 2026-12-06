@@ -5,7 +5,7 @@ import { modelChoiceSchema } from "./workflow-catalog";
 export const sleepModes = {
   off: "Desligado",
   active: "Enquanto houver agentes/chats ativos",
-  open: "Enquanto Jarvis aberto",
+  open: "Enquanto o Mutira estiver aberto",
 } as const;
 
 export const responseLanguageValues = ["pt-BR", "en", "es", "fr", "de", "it", "ja", "zh-CN"] as const;
@@ -45,6 +45,7 @@ export const operationModes = { supervised: "Supervisionado", yolo: "YOLO" } as 
 export const systemSnapshotSchema = z.object({
   preferences: z.object({
     operationMode: z.enum(["supervised", "yolo"]).optional(),
+    userDisplayName: z.string().max(120).optional(),
     preventSleep: z.enum(["off", "active", "open"]),
     closeBehavior: z.enum(["tray", "exit"]).default("tray"),
     notifications: z.boolean(),

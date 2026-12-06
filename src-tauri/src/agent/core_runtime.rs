@@ -97,6 +97,25 @@ pub(super) fn beads_activity() -> Activity {
     )
 }
 
+pub(super) fn beads_for_turn(
+    home: &std::path::Path,
+    owner: &Session,
+    bot_chat: bool,
+    direct_tasks: bool,
+    publication: bool,
+    read_only: bool,
+) -> Result<Option<crate::core::beads::Beads>, AgentError> {
+    if owner.global() || publication || (direct_tasks && !bot_chat) {
+        return Ok(None);
+    }
+    Ok(Some(crate::core::beads::Beads::new(
+        home,
+        owner.project_id()?,
+        &owner.id,
+        read_only,
+    )?))
+}
+
 pub(super) fn record(session: &Session, activities: Vec<Activity>) -> Result<(), AgentError> {
     if activities.is_empty() {
         return Ok(());

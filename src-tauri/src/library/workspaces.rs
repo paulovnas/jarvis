@@ -99,26 +99,3 @@ pub(super) fn usage(
         })
         .collect()
 }
-
-#[tauri::command]
-pub async fn move_project_workspace(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    workspace_id: String,
-) -> Result<LibrarySnapshot, LibraryError> {
-    let result = run(app.clone(), state.inner().clone(), move |db, _| {
-        move_project(db, &id, &workspace_id)
-    })
-    .await?;
-    let _ = app.emit("library:changed", ());
-    Ok(result)
-}
-
-#[tauri::command]
-pub async fn get_workspace_storage(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Vec<WorkspaceStorage>, LibraryError> {
-    run(app, state.inner().clone(), |db, home| usage(db, home)).await
-}

@@ -75,7 +75,9 @@ fn sync_directory(directory: &Path) -> Result<(), LibraryError> {
 
 fn restore(staged: &[(PathBuf, PathBuf)]) -> Result<(), LibraryError> {
     for (original, pending) in staged.iter().rev() {
-        regular_file(pending).map_err(|_| recovery_error())?;
+        if !is_directory(pending).unwrap_or(false) {
+            regular_file(pending).map_err(|_| recovery_error())?;
+        }
         match fs::symlink_metadata(original) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             _ => return Err(recovery_error()),
@@ -102,6 +104,7 @@ fn sync_staged_directories(staged: &[(PathBuf, PathBuf)]) -> Result<(), LibraryE
 pub(super) fn recover(connection: &Connection, home: &Path) -> Result<(), LibraryError> {
     cleanup_context_memory(connection, home)?;
     cleanup_beads_projects(connection, home)?;
+    recover_bot_directories(connection, home)?;
     let Some(root) = history_root(home)? else {
         return Ok(());
     };
@@ -149,6 +152,34 @@ pub(super) fn recover(connection: &Connection, home: &Path) -> Result<(), Librar
                 fs::remove_file(entry.path()).map_err(|_| deletion_error())?;
                 sync_directory(&directory)?;
             }
+        }
+    }
+    Ok(())
+}
+
+fn recover_bot_directories(connection: &Connection, home: &Path) -> Result<(), LibraryError> {
+    let root = crate::bots::workspace::directory(home);
+    if !crate::bots::migration_completed(connection)? || !is_directory(&root)? {
+        return Ok(());
+    }
+    let names = connection.prepare("SELECT id FROM bots")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .map(|id| id.map(|id| crate::bots::workspace::key(&id)))
+        .collect::<Result<std::collections::HashSet<_>, _>>()?;
+    for entry in fs::read_dir(&root).map_err(|_| deletion_error())? {
+        let entry = entry.map_err(|_| deletion_error())?;
+        let filename = entry.file_name();
+        let Some(key) = filename.to_str().and_then(|name| name.strip_suffix(".bot-deleting")) else { continue };
+        if !(valid_id(key) || key.strip_prefix("legacy-").is_some_and(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())))
+            || !is_directory(&entry.path())?
+        {
+            continue;
+        }
+        if names.contains(key) {
+            restore(&[(root.join(key), entry.path())])?;
+        } else {
+            fs::remove_dir_all(entry.path()).map_err(|_| deletion_error())?;
+            sync_directory(&root)?;
         }
     }
     Ok(())
@@ -280,9 +311,7 @@ pub(crate) fn conversation_ids(
     target: &DeleteTarget,
 ) -> Result<Vec<String>, LibraryError> {
     if let DeleteTarget::Bot(id) = target {
-        return Ok(crate::bots::bot_deletion_chat(connection, id)?
-            .into_iter()
-            .collect());
+        return crate::bots::bot_deletion_chats(connection, id);
     }
     if !valid_id(target.id()) {
         return Err(LibraryError::missing());
@@ -293,12 +322,32 @@ pub(crate) fn conversation_ids(
         DeleteTarget::Conversation(_) => "SELECT id FROM conversations WHERE id = ?1",
         DeleteTarget::Bot(_) => unreachable!("Bot conversations are read above"),
     };
-    Ok(connection
+    let mut chats = connection
         .prepare(sql)?
         .query_map([target.id()], |row| row.get(0))?
-        .collect::<Result<_, _>>()?)
+        .collect::<Result<Vec<String>, _>>()?;
+    for bot in owned_bots(connection, target)? {
+        if let Some(id) = connection.query_row("SELECT conversation_id FROM bots WHERE id=?1", [&bot], |row| row.get::<_, Option<String>>(0))? {
+            if !chats.contains(&id) {
+                chats.push(id);
+            }
+        }
+    }
+    Ok(chats)
 }
 
+fn owned_bots(connection: &Connection, target: &DeleteTarget) -> Result<Vec<String>, LibraryError> {
+    let sql = match target {
+        DeleteTarget::Bot(id) => return Ok(vec![id.clone()]),
+        DeleteTarget::Project(_) => "SELECT id FROM bots WHERE scope_project_id=?1",
+        DeleteTarget::Workspace(_) => "SELECT b.id FROM bots b JOIN projects p ON p.id=b.scope_project_id WHERE p.workspace_id=?1",
+        DeleteTarget::Conversation(_) => return Ok(vec![]),
+    };
+    if !crate::bots::migration_completed(connection)? {
+        return Ok(vec![]);
+    }
+    Ok(connection.prepare(sql)?.query_map([target.id()], |row| row.get(0))?.collect::<Result<_, _>>()?)
+}
 pub(super) fn files_to_delete(
     home: &Path,
     project_id: &str,
@@ -363,26 +412,39 @@ pub(crate) fn delete(
     for project_id in &project_ids {
         files.extend(files_to_delete(home, project_id, selected_conversation)?);
     }
-    for id in conversation_ids(connection, target)? {
+    let chat_ids = conversation_ids(connection, target)?;
+    for id in &chat_ids {
         let storage: String = connection.query_row(
             "SELECT COALESCE(journal_project_id,project_id) FROM conversations WHERE id=?1",
             [&id],
             |row| row.get(0),
         )?;
         if !project_ids.contains(&storage) {
-            files.extend(files_to_delete(home, &storage, Some(&id))?);
+            files.extend(files_to_delete(home, &storage, Some(id))?);
         }
     }
     let mut staged = vec![];
+    let bot_ids = owned_bots(connection, target)?;
     let result = (|| {
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let bot_root = crate::bots::workspace::directory(home);
+        if !bot_ids.is_empty() && is_directory(&bot_root)? {
+            for id in &bot_ids {
+                let original = bot_root.join(crate::bots::workspace::key(id));
+                if is_directory(&original)? {
+                    files.push(original);
+                }
+            }
+        }
         for original in files {
             let own_directory = original
                 .parent()
                 .and_then(|path| path.file_name())
                 .and_then(|name| name.to_str())
                 .is_some_and(|id| project_ids.iter().any(|project| project == id));
-            let suffix = if matches!(
+            let suffix = if original.parent() == Some(bot_root.as_path()) {
+                "bot-deleting"
+            } else if matches!(
                 target,
                 DeleteTarget::Workspace(_) | DeleteTarget::Project(_)
             ) && own_directory
@@ -406,6 +468,18 @@ pub(crate) fn delete(
             staged.push((original, pending));
         }
         sync_staged_directories(&staged)?;
+        for id in &bot_ids {
+            tx.execute(
+                "DELETE FROM artifacts WHERE project_id=?1 AND private_owner=?2",
+                params![companion::GLOBAL_PROJECT_ID, format!("bot:{id}")],
+            )?;
+        }
+        if matches!(target, DeleteTarget::Bot(_) | DeleteTarget::Project(_) | DeleteTarget::Workspace(_)) {
+            for id in chat_ids {
+                tx.execute("UPDATE navigation_selection SET conversation_id=NULL WHERE conversation_id=?1", [&id])?;
+                tx.execute("DELETE FROM conversations WHERE id=?1", [&id])?;
+            }
+        }
         match target {
             DeleteTarget::Workspace(id) => {
                 tx.execute("UPDATE navigation_selection SET workspace_id = NULL, project_id = NULL, conversation_id = NULL WHERE workspace_id = ?1", [id])?;
@@ -415,14 +489,19 @@ pub(crate) fn delete(
                 tx.execute("UPDATE navigation_selection SET workspace_id = (SELECT id FROM workspaces ORDER BY created_at, rowid LIMIT 1) WHERE workspace_id IS NULL", [])?;
             }
             DeleteTarget::Conversation(id) => {
-                tx.execute("UPDATE navigation_selection SET conversation_id = NULL WHERE conversation_id = ?1", [id])?;
+                let group_chat = if crate::bots::migration_completed(&tx)? {
+                    tx.query_row(
+                        "SELECT g.conversation_id FROM bot_project_chats c JOIN bot_groups g USING (project_id) WHERE c.conversation_id=?1",
+                        [id],
+                        |row| row.get::<_, Option<String>>(0),
+                    ).optional()?.flatten()
+                } else {
+                    None
+                };
+                tx.execute("UPDATE navigation_selection SET conversation_id=?2 WHERE conversation_id=?1", params![id, group_chat])?;
                 tx.execute("DELETE FROM conversations WHERE id = ?1", [id])?;
             }
             DeleteTarget::Bot(id) => {
-                if let Some(chat) = crate::bots::bot_deletion_chat(&tx, id)? {
-                    tx.execute("UPDATE navigation_selection SET conversation_id = NULL WHERE conversation_id = ?1", [&chat])?;
-                    tx.execute("DELETE FROM conversations WHERE id = ?1", [&chat])?;
-                }
                 tx.execute("DELETE FROM bots WHERE id = ?1", [id])?;
             }
             DeleteTarget::Project(id) => {
@@ -443,7 +522,11 @@ pub(crate) fn delete(
         }
     };
     for (_, pending) in &staged {
-        fs::remove_file(pending).map_err(|_| deletion_error())?;
+        if pending.extension().is_some_and(|suffix| suffix == "bot-deleting") {
+            fs::remove_dir_all(pending).map_err(|_| deletion_error())?;
+        } else {
+            fs::remove_file(pending).map_err(|_| deletion_error())?;
+        }
     }
     sync_staged_directories(&staged)?;
     if matches!(

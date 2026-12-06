@@ -64,6 +64,9 @@ impl PendingQuestion {
 pub(crate) struct Item {
     conversation_id: String,
     agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot_id: Option<String>,
+    bot_replying: bool,
     project_id: String,
     project_name: String,
     global: bool,
@@ -329,6 +332,11 @@ fn project(snapshot: &ChatSnapshot) -> Option<Record> {
         item: Item {
             conversation_id: snapshot.conversation_id.clone(),
             agent_id: None,
+            bot_id: turn.bot_speaker.as_ref().map(|speaker| speaker.id.clone()),
+            bot_replying: status == Status::Running
+                && turn.steps.last().is_some_and(|step| {
+                    !step.text.trim().is_empty() && step.tools.is_empty() && step.retry.is_none()
+                }),
             project_id: String::new(),
             project_name: String::new(),
             global: false,
@@ -433,6 +441,9 @@ struct WorkflowAgent {
     pending_approval: Option<Value>,
     pending_authoring: Option<Value>,
     identity: Option<Identity>,
+    bot_id: Option<String>,
+    #[serde(default)]
+    bot_replying: bool,
     error: Option<String>,
 }
 
@@ -520,6 +531,8 @@ fn add_workflow(items: &mut Vec<Item>, value: WorkflowView) {
         items.push(Item {
             conversation_id: root.conversation_id.clone(),
             agent_id: Some(card.id),
+            bot_id: card.bot_id,
+            bot_replying: status == Status::Running && card.bot_replying,
             project_id: root.project_id.clone(),
             project_name: root.project_name.clone(),
             global: root.global,

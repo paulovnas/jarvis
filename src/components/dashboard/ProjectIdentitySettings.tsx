@@ -196,7 +196,7 @@ export function ProjectIdentitySettings({
           />}
         </div>
         <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
-          {onEditMembers && <Button type="button" variant="ghost" size="sm" onClick={onEditMembers} disabled={updater.pending} className="mr-auto cursor-pointer gap-2"><Users aria-hidden="true" />Participantes</Button>}
+          {onEditMembers && <Button type="button" variant="outline" size="sm" onClick={onEditMembers} disabled={updater.pending} className="mr-auto cursor-pointer gap-2 border-primary/25 bg-primary/8 text-primary hover:bg-primary/14"><Users aria-hidden="true" />Participantes</Button>}
           <Button
             type="button"
             size={groupMode ? "sm" : "default"}

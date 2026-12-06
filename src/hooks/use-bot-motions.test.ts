@@ -44,6 +44,9 @@ it("keeps the public bot and delegated coworkers separate and skips cancelled wo
   expect(result.current.get("helper")?.motion).toBe("thinking");
   rerender({ id: "c1", jobs: { ...workflow, agents: [{ ...worker, botReplying: true }] } });
   expect(result.current.get("helper")?.motion).toBe("replying");
+  rerender({ id: "c1", jobs: { ...workflow, agents: [{ ...worker, status: "waiting" }] } });
+  expect(result.current.get("helper")?.motion).toBe("waiting");
+  expect(result.current.get("speaker")?.motion).toBe("thinking");
   rerender({ id: "c1", jobs: { ...workflow, agents: [{ ...worker, status: "cancelled" }] } });
   expect(result.current.has("helper")).toBe(false);
   rerender({ id: "c2", jobs: workflow });

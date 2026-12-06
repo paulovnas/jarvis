@@ -18,8 +18,8 @@ it("offers destinations compatible with the selected tool", () => {
   const custom = customAccountFixture();
   expect(compatibleModels(custom, "web_search")).toEqual([]);
   expect(compatibleModels(custom, "vision").map(model => model.id)).toEqual(custom.custom!.models.filter(model => model.supportsImages).map(model => model.id));
-  expect(compatibleModels(referenceAccount(), "image_generation")).toEqual([]);
-  expect(compatibleModels({ ...referenceAccount(), providerKind: "antigravity" }, "image_generation")[0].id).toBe("gemini-3.1-flash-image");
+  expect(compatibleModels({ ...referenceAccount(), models: [], modelsAvailable: false }, "image_generation").map(model => model.id)).toEqual(["gpt-image-2"]);
+  expect(compatibleModels(custom, "image_generation")).toEqual([]);
 });
 
 it.each(["opencode-go"])("offers only %s vision models confirmed by the catalog, independent of their name", providerKind => {

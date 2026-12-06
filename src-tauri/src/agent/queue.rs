@@ -51,13 +51,46 @@ fn validate_next_queued_executor(data: &SessionData) -> Result<(), AgentError> {
 }
 
 impl Session {
-    fn enqueue_bot_correction(
+    pub(super) fn record_group_user_message(
+        &self,
+        run_id: &str,
+        message: QueuedMessage,
+    ) -> Result<Option<ChatSnapshot>, AgentError> {
+        let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
+        if self.journal_maintenance.load(Ordering::Acquire) {
+            return Err(journal_maintenance::maintenance_error());
+        }
+        if data.storage_failed {
+            return Err(AgentError::storage());
+        }
+        if !data.active.as_ref().is_some_and(|active| {
+            active.id == run_id && active.accepts_auxiliary() && active.accepts_interaction()
+        }) {
+            return Ok(None);
+        }
+        let mut turn = data
+            .turns
+            .last()
+            .filter(|last| last.turn.id == run_id)
+            .cloned()
+            .ok_or_else(AgentError::internal)?;
+        append_worker_direction(&mut turn, message);
+        self.persist_turn(&mut data, &turn)?;
+        *data.turns.last_mut().ok_or_else(AgentError::internal)? = turn;
+        data.revision = next_revision();
+        Ok(Some(self.snapshot_data(&data)))
+    }
+
+    pub(super) fn enqueue_bot_correction(
         &self,
         speaker: &bot_runtime::Speaker,
         content: &str,
         parts: &[skill_input::MessagePart],
     ) -> Result<Option<QueuedMessage>, AgentError> {
         let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
+        if self.journal_maintenance.load(Ordering::Acquire) {
+            return Err(journal_maintenance::maintenance_error());
+        }
         let Some(active) = data
             .active
             .as_ref()
@@ -98,6 +131,16 @@ impl Session {
         Ok(Some(message))
     }
 
+    pub(super) fn has_pending_bot_correction(&self) -> Result<bool, AgentError> {
+        let data = self.data.lock().map_err(|_| AgentError::internal())?;
+        Ok(data.active.as_ref().is_some_and(|active| {
+            data.extras
+                .queue
+                .iter()
+                .any(|message| message.bot_speaker.is_some() && message.auxiliary_for(&active.id))
+        }))
+    }
+
     pub(super) fn record_bot_correction(
         &self,
         run_id: &str,
@@ -125,17 +168,10 @@ impl Session {
         else {
             return Ok(false);
         };
-        let Some(mut message) = worker.enqueue_bot_correction(speaker, content, parts)? else {
+        let Some(message) = worker.enqueue_bot_correction(speaker, content, parts)? else {
             return Ok(false);
         };
-        message.auxiliary_for = Some(turn.turn.id.clone());
-        message.after_step = Some(turn.turn.steps.len());
-        turn.wire.push(json!({
-            "role":"user","_jarvis_runtime":true,"_jarvis_bot_handoff":true,
-            "content":format!("The user redirected an active worker. This is a receipt for the coordinator, not a request for you to perform that work: {}",
-                json!({"to":message.bot_speaker,"correction":message.content}))
-        }));
-        turn.turn.auxiliary_messages.push(message);
+        append_worker_direction(&mut turn, message);
         self.persist_turn(&mut data, &turn)?;
         *data.turns.last_mut().ok_or_else(AgentError::internal)? = turn;
         data.revision = next_revision();
@@ -572,14 +608,17 @@ impl Session {
             .filter(|turn| turn.turn.id == turn_id)
             .cloned()
             .ok_or_else(AgentError::internal)?;
+        let guidance = if current.turn.bot_speaker.is_some() {
+            "Esta mensagem mais recente do usuário foi dirigida a você. Responda primeiro ao que a pessoa perguntou. Ajuste a tarefa ao que ela pediu, preserve o contexto útil e evite repetir ações já concluídas."
+        } else {
+            "Orientação adicional do usuário recebida enquanto esta execução estava em andamento. Incorpore-a ao trabalho atual sem descartar o contexto nem repetir ações já concluídas:"
+        };
         for (id, content, activities) in &delivered {
             current.wire.push(json!({
                 "role": "user",
                 "_jarvis_auxiliary": true,
                 "_jarvis_queue_id": id,
-                "content": format!(
-                    "Orientação adicional do usuário recebida enquanto esta execução estava em andamento. Incorpore-a ao trabalho atual sem descartar o contexto nem repetir ações já concluídas:\n{content}"
-                ),
+                "content": format!("{guidance}\n{content}"),
             }));
             if !activities.is_empty() {
                 if current.turn.steps.is_empty() {
@@ -661,6 +700,17 @@ impl Session {
         }
         Ok(())
     }
+}
+
+fn append_worker_direction(turn: &mut StoredTurn, mut message: QueuedMessage) {
+    message.auxiliary_for = Some(turn.turn.id.clone());
+    message.after_step = Some(turn.turn.steps.len());
+    turn.wire.push(json!({
+        "role":"user","_jarvis_runtime":true,"_jarvis_bot_handoff":true,
+        "content":format!("The user addressed a different group member. This is a receipt for the coordinator. Let the addressed member respond: {}",
+            json!({"to":message.bot_speaker,"messageId":message.id,"preview":message.content.chars().take(160).collect::<String>()}))
+    }));
+    turn.turn.auxiliary_messages.push(message);
 }
 
 pub(super) async fn inject_pending_auxiliary(
@@ -757,6 +807,9 @@ pub async fn send_queued_message_now(
         .runtime_session(&app, &persistence, &conversation_id)
         .await?;
     let delivered = session.promote_queued(&message_id)?;
+    if delivered {
+        workflow::wake_group_inbox(&agent.workflows, &session);
+    }
     if let Ok(home) = app.path().home_dir() {
         learning::capture::schedule(
             &app,

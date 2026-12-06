@@ -28,6 +28,21 @@ const initial: SystemSnapshot = {
 };
 
 describe("system preferences", () => {
+  it("saves and restores the name that bots use in group mentions", async () => {
+    const user = userEvent.setup();
+    call.mockResolvedValue(initial);
+    const view = render(<SystemSettings />);
+    const name = await screen.findByRole("textbox", { name: "Seu nome" });
+    expect(screen.getByRole("button", { name: "Salvar nome" })).toBeDisabled();
+    await user.type(name, " Paulo ");
+    const preferences = { ...initial.preferences, userDisplayName: "Paulo" };
+    call.mockResolvedValue({ ...initial, preferences });
+    await user.click(screen.getByRole("button", { name: "Salvar nome" }));
+    expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences });
+    view.unmount();
+    render(<SystemSettings />);
+    expect(await screen.findByRole("textbox", { name: "Seu nome" })).toHaveValue("Paulo");
+  });
   it("defaults installations without a saved mode to YOLO and preserves explicit Supervisionado", async () => {
     const legacy = { ...initial, preferences: { ...initial.preferences, operationMode: undefined, computerUseMode: "manual" } };
     call.mockResolvedValue(legacy);
@@ -59,7 +74,7 @@ describe("system preferences", () => {
     call.mockResolvedValue({ ...initial, traySupported: true });
     const user = userEvent.setup();
     const view = render(<SystemSettings />);
-    const control = await screen.findByRole("combobox", { name: "Ao fechar o Jarvis" });
+    const control = await screen.findByRole("combobox", { name: "Ao fechar o Mutira" });
     expect(control).toHaveTextContent("Minimizar na bandeja");
     call.mockResolvedValue({ ...initial, traySupported: true, preferences: { ...initial.preferences, closeBehavior: "exit" } });
     await user.click(control);
@@ -70,7 +85,7 @@ describe("system preferences", () => {
     call.mockResolvedValue(initial);
     render(<SystemSettings />);
     await screen.findByRole("switch", { name: "Notificações do sistema" });
-    expect(screen.queryByRole("combobox", { name: "Ao fechar o Jarvis" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Ao fechar o Mutira" })).not.toBeInTheDocument();
   });
   it("groups application, conversations and editor controls by purpose", async () => {
     render(<SystemSettings />);
@@ -78,9 +93,8 @@ describe("system preferences", () => {
     expect(within(application).getByRole("switch", { name: "Notificações do sistema" })).toBeVisible();
     expect(within(application).getByRole("switch", { name: "Dock na área de trabalho" })).toBeVisible();
     const conversations = screen.getByRole("region", { name: "Preferências das conversas" });
-    expect(within(conversations).getByRole("combobox", { name: "Idioma dos agentes" })).toBeVisible();
+    expect(within(conversations).getByRole("combobox", { name: "Idioma das respostas" })).toBeVisible();
     expect(within(conversations).getByRole("spinbutton", { name: "Tempo para resposta recomendada" })).toBeVisible();
-    expect(within(conversations).getByRole("button", { name: "Modelo para títulos das conversas" })).toBeVisible();
     const editor = screen.getByRole("region", { name: "Preferências do editor" });
     expect(within(editor).getByRole("button", { name: "Modelo para refinar prompts" })).toBeVisible();
     expect(within(editor).getByRole("switch", { name: "Mostrar previsões" })).toBeVisible();
@@ -120,7 +134,6 @@ describe("system preferences", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences: { ...initial.preferences, messagePredictionModel: choice } }));
     expect(picker).toHaveTextContent("Predictor");
-    expect(screen.getByRole("button", { name: "Modelo para títulos das conversas" })).toHaveTextContent("Automático");
     call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, messagePredictionModel: null } });
     await user.click(picker);
     await user.click(await screen.findByRole("menuitem", { name: "Automático" }));
@@ -130,7 +143,7 @@ describe("system preferences", () => {
   it("keeps compact controls in the application and conversation groups", async () => {
     render(<SystemSettings />);
     const panel = await screen.findByRole("region", { name: "Preferências do aplicativo" });
-    expect(screen.getByRole("combobox", { name: "Idioma dos agentes" })).toHaveAttribute("data-size", "sm");
+    expect(screen.getByRole("combobox", { name: "Idioma das respostas" })).toHaveAttribute("data-size", "sm");
     expect(within(panel).getByRole("combobox", { name: "Impedir repouso" })).toHaveAttribute("data-size", "sm");
     expect(within(panel).getByRole("switch", { name: "Notificações do sistema" })).toHaveAttribute("data-size", "sm");
     expect(screen.getByRole("spinbutton", { name: "Tempo para resposta recomendada" })).toBeVisible();
@@ -152,7 +165,7 @@ describe("system preferences", () => {
   it("hides the companion toggle on unsupported systems and exposes native window failures", async () => {
     call.mockResolvedValue({ ...initial, companionSupported: false });
     const view = render(<SystemSettings />);
-    await screen.findByRole("combobox", { name: "Idioma dos agentes" });
+    await screen.findByRole("combobox", { name: "Idioma das respostas" });
     expect(screen.queryByRole("switch", { name: "Dock na área de trabalho" })).not.toBeInTheDocument();
     view.unmount();
     call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, companionEnabled: true }, companionError: "Não foi possível abrir o assistente." });
@@ -160,7 +173,7 @@ describe("system preferences", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível abrir o assistente");
     expect(screen.getByRole("switch", { name: "Dock na área de trabalho" })).toBeChecked();
   });
-  it.each([["open", "Enquanto Jarvis aberto"], ["off", "Desligado"], ["active", "Enquanto houver agentes/chats ativos"]])("saves sleep mode %s without changing notifications", async (value, label) => {
+  it.each([["open", "Enquanto o Mutira estiver aberto"], ["off", "Desligado"], ["active", "Enquanto houver agentes/chats ativos"]])("saves sleep mode %s without changing notifications", async (value, label) => {
     const user = userEvent.setup();
     call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, preventSleep: value === "active" ? "off" : "active", notifications: true } });
     render(<SystemSettings />);
@@ -197,7 +210,7 @@ describe("system preferences", () => {
   });
   it("uses pt-BR by default and saves the agents response language", async () => {
     const user = userEvent.setup(); render(<SystemSettings />);
-    const select = await screen.findByRole("combobox", { name: "Idioma dos agentes" });
+    const select = await screen.findByRole("combobox", { name: "Idioma das respostas" });
     expect(select).toHaveTextContent("Português (Brasil)");
     call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, responseLanguage: "en" } });
     await user.click(select); await user.click(await screen.findByRole("option", { name: "English" }));
@@ -214,57 +227,18 @@ describe("system preferences", () => {
     const choice = { account: account.alias, model: "hy4-flash", reasoning: "high" };
     call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, chatTitleModel: choice, messagePredictionModel: choice } });
     const view = render(<SystemSettings accounts={[]} accountsReady={false} />);
-    const titles = await screen.findByRole("button", { name: "Modelo para títulos das conversas" });
-    const predictions = screen.getByRole("button", { name: "Modelo para previsão de mensagens" });
+    const predictions = await screen.findByRole("button", { name: "Modelo para previsão de mensagens" });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     view.rerender(<SystemSettings accounts={[{ ...account, modelsAvailable: false, models: [] }]} />);
-    expect(within(screen.getByRole("region", { name: "Preferências das conversas" })).getByRole("alert")).toHaveTextContent("Atualize os modelos em Configurações → Provedores.");
     expect(within(screen.getByRole("region", { name: "Preferências do editor" })).getByRole("alert")).toHaveTextContent("Atualize os modelos em Configurações → Provedores.");
-    expect(titles).toHaveAttribute("aria-invalid", "true");
 
     view.rerender(<SystemSettings accounts={[account]} />);
-    expect(titles).toHaveTextContent("Hy4 Flash");
     expect(predictions).toHaveTextContent("Hy4 Flash");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(call).toHaveBeenCalledExactlyOnceWith("get_system_preferences");
   });
-  it("saves an independent title model and restores automatic mode without changing other settings", async () => {
-    const user = userEvent.setup();
-    const account: ProviderAccount = {
-      alias: "openai-codex-pessoal", providerKind: "openai-codex", enabled: true,
-      createdAt: 1, email: null, accountType: "unknown", modelsAvailable: true,
-      models: [{ id: "gpt-6-luna", name: "GPT 6 Luna", reasoningLevels: [], defaultReasoningLevel: null }],
-    };
-    render(<SystemSettings accounts={[account]} />);
-    const picker = await screen.findByRole("button", { name: "Modelo para títulos das conversas" });
-    expect(picker).toHaveTextContent("Automático");
-    expect(screen.getByText(/com Claude Code, usa um título local/)).toBeVisible();
-    const choice = { executor: "jarvis", account: account.alias, model: "gpt-6-luna", reasoning: null };
-    call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, chatTitleModel: choice } });
-    await user.click(picker);
-    await user.hover(await screen.findByRole("menuitem", { name: account.alias }));
-    const model = await screen.findByRole("menuitem", { name: "GPT 6 Luna" });
-    act(() => model.focus());
-    await user.keyboard("{Enter}");
-    await waitFor(() => expect(call).toHaveBeenLastCalledWith("save_system_preferences", {
-      preferences: { ...initial.preferences, chatTitleModel: choice },
-    }));
-    expect(picker).toHaveTextContent("pessoal · GPT 6 Luna");
-    call.mockRejectedValueOnce("Não foi possível salvar o modelo.");
-    await user.click(picker);
-    await user.click(await screen.findByRole("menuitem", { name: "Automático" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível salvar o modelo");
-    expect(picker).toHaveTextContent("GPT 6 Luna");
-    call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, chatTitleModel: null } });
-    await user.click(picker);
-    await user.click(await screen.findByRole("menuitem", { name: "Automático" }));
-    await waitFor(() => expect(call).toHaveBeenLastCalledWith("save_system_preferences", {
-      preferences: { ...initial.preferences, chatTitleModel: null },
-    }));
-    expect(picker).toHaveTextContent("Automático");
-  });
-  it("saves a separate refinement model with reasoning and restores or clears it without changing chat titles", async () => {
+  it("saves a separate refinement model with reasoning and restores or clears it independently of other preferences", async () => {
     const user = userEvent.setup();
     const account: ProviderAccount = {
       alias: "openai-codex-refiner", providerKind: "openai-codex", enabled: true,
@@ -285,7 +259,6 @@ describe("system preferences", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Alto" }));
     await waitFor(() => expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences: saved.preferences }));
     expect(picker).toHaveTextContent("Refiner · Alto");
-    expect(screen.getByRole("button", { name: "Modelo para títulos das conversas" })).toHaveTextContent("Automático");
     view.unmount();
     render(<SystemSettings accounts={[account]} />);
     const restored = await screen.findByRole("button", { name: "Modelo para refinar prompts" });

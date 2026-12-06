@@ -35,6 +35,29 @@ describe("bots interface", () => {
     await user.click(screen.getByRole("button", { name: "Salvar" }));
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ sectionId: "team" }));
   });
+  it("opts in to computer use for this bot and can turn it off again", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      const user = userEvent.setup();
+      const onSave = vi.fn();
+      const { unmount } = render(<BotProfileForm bot={bot} modelGroups={[]} onSave={onSave} onClose={vi.fn()} />);
+      const toggle = screen.getByRole("switch", { name: "Uso do computador" });
+      expect(toggle).not.toBeChecked();
+      await user.click(toggle);
+      await user.click(screen.getByRole("button", { name: "Salvar" }));
+      expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ computerUseEnabled: true }));
+      unmount();
+
+      render(<BotProfileForm bot={{ ...bot, computerUseEnabled: true }} modelGroups={[]} onSave={onSave} onClose={vi.fn()} />);
+      const saved = screen.getByRole("switch", { name: "Uso do computador" });
+      expect(saved).toBeChecked();
+      await user.click(saved);
+      await user.click(screen.getByRole("button", { name: "Salvar" }));
+      expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ computerUseEnabled: false }));
+    } finally {
+      platform.mockRestore();
+    }
+  });
   it("does not overwrite unchanged bot-owned documents", async () => {
     const user = userEvent.setup(); const save = vi.fn();
     render(<BotDialog bot={{ ...bot, soul: "Identidade", memory: "Memória anterior" }} modelGroups={[]} onSave={save} onClose={vi.fn()} />);
@@ -140,6 +163,44 @@ describe("bots interface", () => {
     expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ model: { ...primary, fallback: null } }));
   });
 
+  it("configures multiple temporary worker models and a parallel limit per bot", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn();
+    const groups = [
+      { provider: "Conta A", models: [{ value: "a/deepseek", label: "DeepSeek", reasoningLevels: ["low", "high"], defaultReasoningLevel: "low" }] },
+      { provider: "Conta B", models: [{ value: "b/spark", label: "Spark", reasoningLevels: [], defaultReasoningLevel: null }] },
+    ];
+    render(<BotProfileForm bot={bot} modelGroups={groups} onSave={save} onClose={vi.fn()} />);
+    const toggle = screen.getByRole("switch", { name: "Subagentes" });
+    expect(toggle).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: "Adicionar modelo de subagente" })).not.toBeInTheDocument();
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Adicione pelo menos um modelo");
+    expect(save).not.toHaveBeenCalled();
+
+    await user.click(screen.getByLabelText("Limite simultâneo"));
+    await user.click(await screen.findByRole("option", { name: "3" }));
+    const chooseProvider = async (name: string) => {
+      await user.click(screen.getByRole("button", { name: "Adicionar modelo de subagente" }));
+      (await screen.findByRole("menuitem", { name })).focus();
+      await user.keyboard("{ArrowRight}");
+    };
+    await chooseProvider("Conta A");
+    (await screen.findByRole("menuitem", { name: "DeepSeek" })).focus();
+    await user.keyboard("{ArrowRight}");
+    await user.click(await screen.findByRole("menuitem", { name: "Alto" }));
+    await chooseProvider("Conta B");
+    await user.click(await screen.findByRole("menuitem", { name: "Spark" }));
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ subagents: {
+      enabled: true, maxParallel: 3, models: [
+        { executor: "jarvis", account: "a", model: "deepseek", reasoning: "high" },
+        { executor: "jarvis", account: "b", model: "spark", reasoning: null },
+      ],
+    } }));
+  });
+
   it("validates and saves a custom avatar color", async () => {
     const user = userEvent.setup(); const save = vi.fn();
     render(<BotDialog modelGroups={[]} onSave={save} onClose={vi.fn()} />);
@@ -162,7 +223,11 @@ describe("bots interface", () => {
     expect(screen.queryByRole("combobox", { name: "Seção" })).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("Nome"), "Equipe"); await user.click(screen.getByRole("button", { name: "Salvar" })); expect(screen.getByRole("alert")).toHaveTextContent("selecione participantes");
     await user.click(screen.getByRole("checkbox", { name: "Aurora" })); await user.click(screen.getByRole("button", { name: "Salvar" }));
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ name: "Equipe", memberBotIds: ["bot"], adminBotId: "bot" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Selecione a pasta raiz");
+    expect(save).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Pasta raiz do grupo"), "/projetos/equipe");
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ name: "Equipe", memberBotIds: ["bot"], adminBotId: "bot", path: "/projetos/equipe" }));
   });
   it("connects a chosen folder and starts the group with Jarvito", async () => {
     const user = userEvent.setup();
@@ -171,9 +236,28 @@ describe("bots interface", () => {
     render(<GroupDialog bots={[jarvito, bot]} onSave={save} onClose={vi.fn()} />);
     await user.type(screen.getByLabelText("Nome"), "Equipe");
     await user.click(screen.getByRole("button", { name: "Selecionar pasta do grupo" }));
-    expect(screen.getByLabelText("Pasta do grupo (opcional)")).toHaveValue("/projetos/equipe");
+    expect(screen.getByLabelText("Pasta raiz do grupo")).toHaveValue("/projetos/equipe");
     await user.click(screen.getByRole("button", { name: "Salvar" }));
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ path: "/projetos/equipe", memberBotIds: ["main"], adminBotId: "main" }));
+  });
+  it("can pick a project scope and import a separate profile in the group editor", async () => {
+    const user = userEvent.setup(), save = vi.fn();
+    const project = { id: "a", workspaceId: "workspace", name: "Entrega", path: "/projetos/a", icon: "", color: "", sectionId: null, adminBotId: jarvito.id, memberBotIds: [jarvito.id], conversationId: "chat" };
+    const other = { ...project, id: "b", name: "Pesquisa" };
+    const view = render(<BotDialog groups={[project, other]} modelGroups={[]} onSave={save} onClose={vi.fn()} />);
+    await user.type(screen.getByLabelText("Nome"), "Construtor");
+    await user.click(screen.getByRole("combobox", { name: "Escopo do bot" }));
+    await user.click(await screen.findByRole("option", { name: "Entrega" }));
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ scope: { kind: "group", projectId: "a" } }));
+    view.unmount();
+
+    render(<GroupDialog group={project} groups={[project, other]} bots={[jarvito, { ...bot, id: "peer", name: "Construtor", scopeProjectId: "b" }]} onSave={save} onClose={vi.fn()} />);
+    expect(within(screen.getByRole("group", { name: "Participantes" })).queryByRole("checkbox", { name: /Construtor/ })).not.toBeInTheDocument();
+    const imports = screen.getByRole("group", { name: "Importar de outro grupo" });
+    await user.click(within(imports).getByRole("checkbox", { name: /^Construtor\s*·\s*Pesquisa$/ }));
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ memberBotIds: [jarvito.id], importBotIds: ["peer"] }));
   });
   it("requires a section name", async () => {
     const user = userEvent.setup(); const save = vi.fn(); render(<SectionDialog onSave={save} onClose={vi.fn()} />);

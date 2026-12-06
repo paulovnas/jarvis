@@ -4,14 +4,14 @@ use std::path::Path;
 
 pub(super) use tools::{definitions, handles, INSTRUCTIONS, LIST, PUBLISH, READ};
 
-pub(super) fn personal_definitions() -> [Value; 4] {
+pub(super) fn personal_definitions() -> [Value; 5] {
     let mut definitions = definitions();
     for definition in &mut definitions {
         if definition["name"] == PUBLISH {
             if let Some(properties) = definition["parameters"]["properties"].as_object_mut() {
                 properties.remove("path");
                 if let Some(content) = properties.get_mut("content") {
-                    content["description"] = Value::String("Complete UTF-8 content.".into());
+                    content["description"] = Value::String(tools::CONTENT_DESCRIPTION.into());
                 }
             }
             definition["parameters"]["required"] =

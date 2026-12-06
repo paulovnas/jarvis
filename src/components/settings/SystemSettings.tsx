@@ -26,10 +26,12 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [timeoutDraft, setTimeoutDraft] = useState("30");
+  const [nameDraft, setNameDraft] = useState("");
   const lock = useRef(false);
   const applySnapshot = useCallback((next: SystemSnapshot) => {
     setSnapshot(next);
     setTimeoutDraft(String(next.preferences.askUserTimeoutSeconds));
+    setNameDraft(next.preferences.userDisplayName ?? "");
   }, []);
   useEffect(() => {
     let alive = true; let changed = false; let unlisten: (() => void) | undefined;
@@ -58,7 +60,7 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
   const test = async () => {
     if (lock.current) return;
     lock.current = true; setBusy(true); setError(null);
-    try { await invoke("test_system_notification"); toast.success("Notificação enviada ao sistema", { description: "Se o aviso não aparecer, confira as notificações do Jarvis e o modo Não incomodar nos ajustes do sistema." }); }
+    try { await invoke("test_system_notification"); toast.success("Notificação enviada ao sistema", { description: "Se o aviso não aparecer, confira as notificações do Mutira e o modo Não incomodar nos ajustes do sistema." }); }
     catch (cause) { setError(systemError(cause, "Não foi possível enviar a notificação.")); }
     finally { lock.current = false; setBusy(false); }
   };
@@ -76,20 +78,30 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
   const operationMode = snapshot?.preferences.operationMode ?? "yolo";
   const configuredModelProblem = (choice: ModelChoice | null | undefined, kind: ReferenceKind) =>
     accountsReady && choice ? modelProblem(choice, accounts, kind) : null;
-  const titleProblem = configuredModelProblem(snapshot?.preferences.chatTitleModel, "chat_title");
   const refinementProblem = configuredModelProblem(snapshot?.preferences.promptRefinementModel, "prompt_refinement");
   const predictionProblem = configuredModelProblem(snapshot?.preferences.messagePredictionModel, "message_prediction");
   return <section aria-labelledby="system-settings-title" className="space-y-3">
     <h2 id="system-settings-title" className="settings-section-title"><Monitor aria-hidden="true" className="size-4" />Aplicativo</h2>
     {!snapshot ? error ? <div className="space-y-2"><p role="alert" className="text-xs text-destructive">{error}</p><Button size="sm" variant="outline" className="cursor-pointer" onClick={() => { setError(null); setAttempt(n => n + 1); }}>Tentar novamente</Button></div> : <Card role="status" aria-label="Carregando preferências do sistema" size="sm" className="settings-group">{[0, 1, 2, 3, 4, 5, 6, 7].map((key) => <div key={key} className="settings-row"><div className="settings-row-copy space-y-2"><Skeleton className="h-4 w-36" /><Skeleton className="h-3 w-3/4" /></div><Skeleton className="h-8 w-56 max-w-full" /></div>)}</Card> : <>
       <Card role="region" aria-label="Preferências do aplicativo" size="sm" className="settings-group">
+        <div id="user-display-name" className="settings-row">
+          <div className="settings-row-copy">
+            <Label htmlFor="preferred-name" className="text-sm font-medium">Seu nome</Label>
+            <p id="preferred-name-help" className="mt-1 text-xs leading-5 text-muted-foreground">Os bots usam este nome ao falar com você e ao marcar você nos grupos.</p>
+          </div>
+          <div className="settings-row-control flex w-full items-center gap-2 sm:w-64">
+            <Input id="preferred-name" aria-describedby="preferred-name-help" placeholder="Como quer ser chamado?" maxLength={60} className="h-8 min-w-0" value={nameDraft} disabled={busy} onChange={event => setNameDraft(event.target.value)}
+              onKeyDown={event => { if (event.key === "Enter" && nameDraft.trim() && nameDraft.trim() !== snapshot.preferences.userDisplayName) void save({ userDisplayName: nameDraft.trim() }); }} />
+            <Button type="button" size="sm" variant="outline" className="cursor-pointer" disabled={busy || !nameDraft.trim() || nameDraft.trim() === snapshot.preferences.userDisplayName} onClick={() => void save({ userDisplayName: nameDraft.trim() })}>Salvar nome</Button>
+          </div>
+        </div>
         <div className="settings-row">
           <div className="settings-row-copy">
             <Label htmlFor="operation-mode" className="cursor-pointer text-sm font-medium">Modo de operação</Label>
             <p id="operation-mode-description" className="mt-1 text-xs leading-5 text-muted-foreground">
               {operationMode === "yolo"
-                ? "Os agentes podem executar comandos no Mac e concluir tarefas de Git sem aprovações do Jarvis. Vale para tarefas novas ou retomadas."
-                : "O Jarvis pede aprovação nas ações previstas pelo fluxo. O modo YOLO dá autonomia aos agentes em tarefas novas ou retomadas."}
+                ? "Os agentes podem executar comandos no Mac e concluir tarefas de Git sem aprovações do Mutira. Vale para tarefas novas ou retomadas."
+                : "O Mutira pede aprovação nas ações previstas pelo fluxo. O modo YOLO dá autonomia aos agentes em tarefas novas ou retomadas."}
             </p>
           </div>
           <div className="settings-row-control w-full sm:w-64">
@@ -103,8 +115,8 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
         </div>
         {snapshot.traySupported && <div className="settings-row">
           <div className="settings-row-copy">
-            <Label htmlFor="close-behavior" className="cursor-pointer text-sm font-medium">Ao fechar o Jarvis</Label>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">Na bandeja, as tarefas continuam e o Jarvito permanece ativo. Use Encerrar no menu da bandeja para sair.</p>
+            <Label htmlFor="close-behavior" className="cursor-pointer text-sm font-medium">Ao fechar o Mutira</Label>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">Na bandeja, as tarefas continuam e o dock dos bots permanece ativo. Use Encerrar no menu da bandeja para sair.</p>
           </div>
           <div className="settings-row-control w-full sm:w-64">
             <Select value={snapshot.preferences.closeBehavior} disabled={busy} onValueChange={value => { if (value === "tray" || value === "exit") void save({ closeBehavior: value }); }}>
@@ -116,7 +128,7 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
         <div className="settings-row">
           <div className="settings-row-copy">
             <Label htmlFor="prevent-sleep" className="flex cursor-pointer items-center gap-2 text-sm font-medium"><Moon aria-hidden="true" className="size-4 text-muted-foreground" />Impedir repouso</Label>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">Evita o repouso durante tarefas ou enquanto o Jarvis estiver aberto.</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">Evita o repouso durante tarefas ou enquanto o Mutira estiver aberto.</p>
           </div>
           <div className="settings-row-control w-full sm:w-80">
             <Select value={snapshot.preferences.preventSleep} disabled={busy} onValueChange={value => { if (value && value in sleepModes) void save({ preventSleep: value as SystemPreferences["preventSleep"] }); }}>
@@ -138,7 +150,7 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
         {snapshot.companionSupported && <div className="settings-row">
           <div className="settings-row-copy">
             <Label htmlFor="desktop-companion" className="flex cursor-pointer items-center gap-2 text-sm font-medium"><Bot aria-hidden="true" className="size-4 text-muted-foreground" />Dock na área de trabalho</Label>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">Fixe bots e grupos na lateral da tela para abrir conversas, responder perguntas e acompanhar atividades com o Jarvis minimizado.</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">Fixe bots e grupos na lateral da tela para abrir conversas, responder perguntas e acompanhar atividades com o Mutira minimizado.</p>
           </div>
           <div className="settings-row-control"><Switch id="desktop-companion" size="sm" checked={snapshot.preferences.companionEnabled} disabled={busy} onCheckedChange={companionEnabled => void save({ companionEnabled })} className="shrink-0 cursor-pointer" /></div>
         </div>}
@@ -147,7 +159,7 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
       <Card role="region" aria-label="Preferências das conversas" size="sm" className="settings-group">
         <div className="settings-row">
           <div className="settings-row-copy">
-            <Label htmlFor="response-language" className="cursor-pointer text-sm font-medium">Idioma dos agentes</Label>
+            <Label htmlFor="response-language" className="cursor-pointer text-sm font-medium">Idioma das respostas</Label>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">Define o idioma das respostas. A interface permanece em pt-BR.</p>
           </div>
           <div className="settings-row-control w-full sm:w-64">
@@ -167,21 +179,10 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
             <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[10px] text-muted-foreground">segundos</span>
           </div>
         </div>
-        <div className="settings-row">
-          <div className="settings-row-copy">
-            <p className="flex items-center gap-2 text-sm font-medium"><MessageSquareText aria-hidden="true" className="size-4 text-muted-foreground" />Títulos das conversas</p>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">Escolha um modelo de um provedor conectado só para gerar títulos, sem alterar o modelo dos agentes.</p>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">Automático segue o modelo da conversa; com Claude Code, usa um título local sem abrir outra sessão.</p>
-            {titleProblem && <p role="alert" className="mt-1 text-xs text-destructive">{titleProblem}</p>}
-          </div>
-          <div className="settings-row-control min-w-0 flex-wrap gap-2">
-            <ModelPicker modelGroups={accountGroups(accounts)} selection={executionSelection(snapshot.preferences.chatTitleModel)} disabled={busy} invalid={Boolean(titleProblem)} ariaLabel="Modelo para títulos das conversas" showProviderIdentity clearLabel="Automático" onClear={() => void save({ chatTitleModel: null })} onSelect={selection => void save({ chatTitleModel: executionChoice(selection) })} />
-          </div>
-        </div>
       </Card>
       <h2 className="settings-section-title pt-3"><MessageSquareText aria-hidden="true" className="size-4" />Editor</h2>
       <Card role="region" aria-label="Preferências do editor" size="sm" className="settings-group">
-        <div className="settings-row">
+        <div id="settings-prompt-refinement" tabIndex={-1} className="settings-row">
           <div className="settings-row-copy">
             <p className="flex items-center gap-2 text-sm font-medium"><Sparkles aria-hidden="true" className="size-4 text-muted-foreground" />Refinar prompt</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">Escolha o modelo e o nível de raciocínio usados para refinar seus rascunhos com CO-STAR, sem alterar o modelo do chat.</p>
