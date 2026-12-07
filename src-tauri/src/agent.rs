@@ -5733,6 +5733,7 @@ fn finish(session: &Session, result: Result<(), AgentError>) {
                 Ok(()) => {
                     current.turn.status = TurnStatus::Completed;
                     bot_runtime::keep_only_reaction(&mut current.turn);
+                    bot_runtime::keep_only_group_reply(&mut current.turn);
                 }
                 Err(error) => {
                     current.turn.status = match error.code.as_str() {

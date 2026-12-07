@@ -127,6 +127,61 @@ impl Session {
     }
 }
 
+pub(in crate::agent) fn keep_only_group_reply(turn: &mut Turn) {
+    let Some(speaker) = turn.bot_speaker.as_ref() else {
+        return;
+    };
+    let Some(index) = turn.steps.iter().rposition(|step| !step.tools.is_empty()) else {
+        return;
+    };
+    let Some(tool) = turn.steps[index].tools.last() else {
+        return;
+    };
+    if tool.name != MESSAGE
+        || tool.status != "completed"
+        || tool.args["botId"] != HUMAN
+        || !matches!(tool.args.get("finish"), None | Some(Value::Bool(true)))
+    {
+        return;
+    }
+    let message_id = format!("post:main:{}", tool.id);
+    if !serde_json::from_str::<Value>(&tool.output)
+        .is_ok_and(|result| result["posted"] == true && result["messageId"] == message_id)
+    {
+        return;
+    }
+    let Some(position) = turn.bot_messages.iter().position(|message| {
+        message.id == message_id
+            && message.kind == GroupMessageKind::Message
+            && message.sender.id == speaker.id
+            && message.recipient.id == HUMAN
+    }) else {
+        return;
+    };
+    if position + 1 != turn.bot_messages.len()
+        || turn
+            .auxiliary_messages
+            .iter()
+            .any(|message| message.after_step.is_none_or(|after| after > index))
+    {
+        return;
+    }
+    if tool.args.get("finish").is_none() {
+        let mut final_text = turn.steps[index + 1..]
+            .iter()
+            .map(|step| step.text.trim())
+            .filter(|text| !text.is_empty());
+        if final_text.next() != Some(turn.bot_messages[position].content.trim())
+            || final_text.next().is_some()
+        {
+            return;
+        }
+    }
+    for step in &mut turn.steps[index..] {
+        step.text.clear();
+    }
+}
+
 fn excerpt(value: &str) -> &str {
     let mut end = value.len().min(EXCERPT_BYTES);
     while !value.is_char_boundary(end) {
@@ -426,6 +481,82 @@ pub(super) fn archive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_human_reply_suppresses_only_the_redundant_final() {
+        for scenario in [
+            "legacy_repeated",
+            "legacy_distinct",
+            "explicit_finish",
+            "interim",
+            "failure",
+            "missing_receipt",
+            "rejected_receipt",
+            "peer",
+            "later_work",
+            "correction",
+            "peer_reply",
+            "turn_error",
+        ] {
+            let fixture = crate::agent::tests::Fixture::new();
+            let session = crate::agent::tests::session(&fixture);
+            let options = crate::agent::tests::options(ApprovalMode::Yolo);
+            session.reserve("Pergunta".into(), options.clone()).unwrap();
+            let admin = Speaker {
+                id: "admin".into(),
+                name: "Muti".into(),
+            };
+            let human = Speaker {
+                id: HUMAN.into(),
+                name: "Linho".into(),
+            };
+            let peer = Speaker {
+                id: "peer".into(),
+                name: "Outro".into(),
+            };
+            session.update(false, |data| {
+                let stored = &mut data.turns[0];
+                let turn = &mut stored.turn;
+                turn.bot_speaker = Some(admin.clone());
+                let mut args = json!({"botId":if scenario == "peer" { "peer" } else { HUMAN },"message":"Resposta"});
+                if scenario == "interim" { args["finish"] = json!(false); }
+                else if !scenario.starts_with("legacy_") { args["finish"] = json!(true); }
+                turn.steps = vec![Step { tools: vec![ToolCall {
+                    id: "call".into(), name: MESSAGE.into(), args,
+                    status: if scenario == "failure" { "error" } else { "completed" }.into(),
+                    output: json!({"posted":scenario != "rejected_receipt","messageId":"post:main:call"}).to_string(), duration_ms: 0,
+                }], ..Default::default() }, Step { text: if scenario == "legacy_repeated" { " Resposta " } else { "Complemento final" }.into(), ..Default::default() }];
+                if scenario != "missing_receipt" {
+                    turn.bot_messages.push(GroupMessage::new("post:main:call".into(), admin.clone(), if scenario == "peer" { peer.clone() } else { human.clone() }, "Resposta".into(), GroupMessageKind::Message));
+                }
+                if scenario == "later_work" {
+                    turn.steps[1].tools.push(ToolCall { id: "work".into(), name: "read".into(), args: json!({}), status: "completed".into(), output: String::new(), duration_ms: 0 });
+                }
+                if scenario == "correction" {
+                    turn.auxiliary_messages.push(queue::QueuedMessage { id: "new".into(), content: "Nova pergunta".into(), options: options.clone(), parts: vec![], bot_speaker: None, auxiliary_for: Some(turn.id.clone()), sent_at: None, after_step: Some(1) });
+                }
+                if scenario == "peer_reply" {
+                    turn.bot_messages.push(GroupMessage::new("peer-reply".into(), peer.clone(), admin.clone(), "Resultado novo".into(), GroupMessageKind::Reply));
+                }
+                let call = &turn.steps[0].tools[0];
+                stored.wire.extend([
+                    json!({"type":"function_call","call_id":call.id,"name":call.name,"arguments":call.args.to_string()}),
+                    json!({"type":"function_call_output","call_id":call.id,"output":call.output}),
+                ]);
+            }).unwrap();
+            if scenario == "turn_error" {
+                finish(&session, Err(AgentError::internal()));
+            } else {
+                finish(&session, Ok(()));
+            }
+            let turn = &session.snapshot().unwrap().turns[0];
+            assert_eq!(
+                turn.steps[1].text.is_empty(),
+                matches!(scenario, "legacy_repeated" | "explicit_finish"),
+                "{scenario}"
+            );
+        }
+    }
 
     #[test]
     fn reads_a_long_message_from_an_earlier_turn_without_replaying_the_group() {
