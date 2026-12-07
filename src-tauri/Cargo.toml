@@ -1,6 +1,6 @@
 [package]
 name = "jarvis"
-version = "2.1.0"
+version = "2.1.1"
 description = "Mutira — ambiente de desenvolvimento com agentes de IA"
 authors = ["Paulo Vitor Nascimento"]
 edition = "2021"
