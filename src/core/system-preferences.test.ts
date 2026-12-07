@@ -22,6 +22,14 @@ it("reads older settings while dropping retired CLI preferences and preserving s
   expect(snapshot.preferences.askUserTimeoutSeconds).toBe(90);
 });
 
+it("defaults older snapshots to queued Bot sends and validates an explicit mode", () => {
+  const preferences = { preventSleep: "off", notifications: false, askUserTimeoutSeconds: 30 };
+  const snapshot = { preferences, sleepInhibited: false, sleepError: null, notificationError: null };
+  expect(systemSnapshotSchema.parse(snapshot).preferences.chatSendMode).toBe("queued");
+  expect(systemSnapshotSchema.parse({ ...snapshot, preferences: { ...preferences, chatSendMode: "instant" } }).preferences.chatSendMode).toBe("instant");
+  expect(systemSnapshotSchema.safeParse({ ...snapshot, preferences: { ...preferences, chatSendMode: "invalid" } }).success).toBe(false);
+});
+
 it("preserves Firefox selection while old browser preferences keep their Chromium defaults", () => {
   expect(browserPreferencesSchema.parse({})).toEqual({ mode: "embedded", application: "chrome" });
   expect(browserPreferencesSchema.parse({ mode: "extension", application: "firefox" })).toEqual({ mode: "extension", application: "firefox" });

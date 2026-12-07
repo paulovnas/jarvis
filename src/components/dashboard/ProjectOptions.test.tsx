@@ -21,6 +21,13 @@ const projectUpdater = {
   clearError: vi.fn(),
   updateProject: vi.fn().mockResolvedValue(true),
 };
+const groupOptions = {
+  members: [],
+  adminBotId: "admin",
+  pending: false,
+  onEditBot: vi.fn(),
+  onEditMembers: vi.fn(),
+};
 const settings = {
   projectId: "p1",
   publishPrompt: "Review the diff and propose a cohesive commit.",
@@ -61,7 +68,7 @@ it("checks Beads availability only in group knowledge and keeps the import hidde
   expect(call).not.toHaveBeenCalledWith("get_project_beads_import_status", expect.anything());
   standalone.unmount();
 
-  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={vi.fn()} />);
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} group={groupOptions} />);
   await user.click(screen.getByRole("button", { name: "Conhecimento" }));
   expect(call).toHaveBeenCalledWith("get_project_beads_import_status", { projectId: project.id });
   expect(screen.queryByRole("button", { name: "Importar tarefas do Beads" })).not.toBeInTheDocument();
@@ -73,7 +80,7 @@ it("explains the Beads migration, requires confirmation, and reports counts afte
   beadsStatus = async () => "available";
   importBeads = () => new Promise(resolve => { finish = resolve; });
   const user = userEvent.setup();
-  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={vi.fn()} />);
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} group={groupOptions} />);
   await user.click(screen.getByRole("button", { name: "Conhecimento" }));
   const trigger = await screen.findByRole("button", { name: "Importar tarefas do Beads" });
   await user.click(trigger);
@@ -102,7 +109,7 @@ it("refreshes the state after an import failure and retries a pending follow-up 
     throw "Fila temporariamente indisponível.";
   };
   const user = userEvent.setup();
-  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={vi.fn()} />);
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} group={groupOptions} />);
   await user.click(screen.getByRole("button", { name: "Conhecimento" }));
   await user.click(await screen.findByRole("button", { name: "Importar tarefas do Beads" }));
   await user.click(screen.getByRole("button", { name: "Confirmar importação" }));
@@ -125,7 +132,7 @@ it("refreshes the state after an import failure and retries a pending follow-up 
 it("reports a pending follow-up with its counts and recovers from an unavailable status check", async () => {
   beadsStatus = async () => { throw { message: "Não foi possível consultar a pasta." }; };
   const user = userEvent.setup();
-  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={vi.fn()} />);
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} group={groupOptions} />);
   await user.click(screen.getByRole("button", { name: "Conhecimento" }));
   const recheck = await screen.findByRole("button", { name: "Verificar novamente" });
   expect(screen.getByRole("alert")).toHaveTextContent("Não foi possível consultar a pasta.");
@@ -145,11 +152,10 @@ it("ignores a previous group's status and checks the current group when document
   let oldStatus!: (status: string) => void;
   beadsStatus = id => id === project.id ? new Promise(resolve => { oldStatus = resolve; }) : Promise.resolve("unavailable");
   const user = userEvent.setup();
-  const onEditMembers = vi.fn();
-  const view = render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={onEditMembers} />);
+  const view = render(<ProjectOptions project={project} projectUpdater={projectUpdater} group={groupOptions} />);
   await user.click(screen.getByRole("button", { name: "Conhecimento" }));
   const nextProject = { ...project, id: "next-project" };
-  view.rerender(<ProjectOptions project={nextProject} projectUpdater={projectUpdater} onEditMembers={onEditMembers} />);
+  view.rerender(<ProjectOptions project={nextProject} projectUpdater={projectUpdater} group={groupOptions} />);
   expect(call).toHaveBeenCalledWith("get_project_beads_import_status", { projectId: nextProject.id });
   await act(async () => oldStatus("available"));
   expect(screen.queryByRole("button", { name: "Importar tarefas do Beads" })).not.toBeInTheDocument();
@@ -178,11 +184,10 @@ it("loads HTTP options on demand and keeps its draft when switching sections", a
 
 it("gives group settings a full-width menu and preserves identity drafts and appearance", async () => {
   const user = userEvent.setup();
-  const editMembers = vi.fn();
-  render(<ProjectOptions project={project} projectUpdater={projectUpdater} onEditMembers={editMembers} />);
+  render(<ProjectOptions project={project} projectUpdater={projectUpdater} group={groupOptions} />);
   const navigation = screen.getByRole("navigation", { name: "Opções do grupo" });
   expect(within(navigation).getAllByRole("button").map(button => button.textContent)).toEqual([
-    "Identidade", "Conhecimento", "Aprendizados", "Repositórios", "Cliente HTTP", "Commit",
+    "Identidade", "Bots", "Conhecimento", "Aprendizados", "Repositórios", "Cliente HTTP", "Commit",
   ]);
   const identity = within(navigation).getByRole("button", { name: "Identidade" });
   await user.click(identity);
@@ -201,7 +206,7 @@ it("gives group settings a full-width menu and preserves identity drafts and app
   await user.click(identity);
   expect(name).toHaveValue("Equipe Jarvis");
   await user.click(screen.getByRole("button", { name: "Participantes" }));
-  expect(editMembers).toHaveBeenCalledOnce();
+  expect(groupOptions.onEditMembers).toHaveBeenCalledOnce();
   await user.click(screen.getByRole("button", { name: "Salvar grupo" }));
   expect(projectUpdater.updateProject).toHaveBeenCalledWith(project.id, {
     name: "Equipe Jarvis", path: project.path, icon: project.icon, color: project.color,

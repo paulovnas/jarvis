@@ -1,5 +1,5 @@
 import { type CSSProperties } from "react";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, CircleHelp } from "lucide-react";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,6 +51,7 @@ export function ProviderUsage({ account, now }: { account: Pick<ProviderAccount,
   const windows = data?.windows ?? [];
   const groups = [...new Set(windows.map(window => window.group))];
   const failed = error || Boolean(data?.error);
+  const stale = failed || !data?.fetchedAt || now - data.fetchedAt > 5 * 60_000;
   const compactCandidates = account.providerKind === "openai-codex"
     ? windows.filter(window => window.group === "Codex")
     : account.providerKind === "opencode-go"
@@ -61,16 +62,26 @@ export function ProviderUsage({ account, now }: { account: Pick<ProviderAccount,
       ? account.showFiveHourUsage !== false
       : window.durationSeconds === 604_800 && account.showWeeklyUsage !== false)
     : compactCandidates;
+  const visibleWindows = compact.slice(0, 4).map(window => {
+    const reserve = stale ? null : quotaReserve(window, now);
+    return { window, deficit: reserve !== null && reserve < 0 ? quotaPercent(-reserve) : null };
+  });
+  const deficitDescription = visibleWindows
+    .flatMap(({ window, deficit }) => deficit ? [`${deficit} em déficit na janela ${window.label}`] : [])
+    .join(". ");
   const credits = data?.resetCredits;
   const name = providerDisplayName(account);
   return <Popover>
-    <PopoverTrigger render={<Button variant="ghost" />} aria-label={`Limites de ${name}`} openOnHover delay={250} closeDelay={150} className="h-6 shrink-0 cursor-pointer gap-1.5 rounded-sm px-2 font-mono text-[10px] font-normal tabular-nums">
+    <PopoverTrigger render={<Button variant="ghost" />} aria-label={`Limites de ${name}`} aria-description={deficitDescription || undefined} openOnHover delay={250} closeDelay={150} className="h-6 shrink-0 cursor-pointer gap-1.5 rounded-sm px-2 font-mono text-[10px] font-normal tabular-nums">
       <ProviderIcon kind={account.providerKind} />
       <span className="max-w-24 truncate" title={name}>{name}</span>
-      {!data && !error ? <Skeleton aria-label={`Carregando limites de ${name}`} className="h-3 w-28" /> : compact.length ? compact.slice(0, 4).map((window, index) => <span key={window.id} className="flex items-center gap-1">
+      {!data && !error ? <Skeleton aria-label={`Carregando limites de ${name}`} className="h-3 w-28" /> : visibleWindows.length ? visibleWindows.map(({ window, deficit }, index) => <span key={window.id} className="flex items-center gap-1">
         {index > 0 && <span aria-hidden="true" className="mx-1 text-muted-foreground/50">|</span>}
         <span className="text-muted-foreground">{window.label}</span><span style={{ color: quotaColor(window.remainingPercent) }}>{quotaPercent(window.remainingPercent)}</span>
         {window.resetsAt !== null && <span className="text-muted-foreground">({remainingTime(window.resetsAt, now)})</span>}
+        {deficit !== null && <span className="inline-flex items-center gap-0.5 text-onedark-red">
+          <CircleHelp aria-hidden="true" className="size-3" />{deficit}
+        </span>}
       </span>) : <span className="text-muted-foreground">—</span>}
       {compact.length > 4 && <span className="text-muted-foreground">+{compact.length - 4}</span>}
       {failed && <AlertCircle aria-label="Limites desatualizados" className="size-3 text-onedark-yellow" />}
@@ -81,7 +92,7 @@ export function ProviderUsage({ account, now }: { account: Pick<ProviderAccount,
       {failed && <p role="status" className="mb-3 text-[11px] text-onedark-yellow">{data?.fetchedAt ? "Limites desatualizados" : "Limites indisponíveis"}</p>}
       {(claude || muse || xai) && data?.error && <p className="mb-3 text-xs text-muted-foreground">{data.error}</p>}
       {data && !windows.length && !failed && <p className="text-xs text-muted-foreground">Nenhuma janela informada.</p>}
-      <div className={`grid gap-5 ${groups.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>{groups.map(group => <section key={group} className="min-w-0 space-y-4"><Hint content={group} whenTruncated><h3 className="micro-label truncate text-muted-foreground">{group}</h3></Hint>{windows.filter(window => window.group === group).map(window => <WindowBar key={window.id} window={window} now={now} stale={Boolean(failed) || !data?.fetchedAt || now - data.fetchedAt > 5 * 60_000} />)}</section>)}</div>
+      <div className={`grid gap-5 ${groups.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>{groups.map(group => <section key={group} className="min-w-0 space-y-4"><Hint content={group} whenTruncated><h3 className="micro-label truncate text-muted-foreground">{group}</h3></Hint>{windows.filter(window => window.group === group).map(window => <WindowBar key={window.id} window={window} now={now} stale={stale} />)}</section>)}</div>
       {credits && <section className="mt-4 border-t border-border pt-3"><div className="flex items-center justify-between text-xs"><span>Resets disponíveis</span><span className="font-mono text-primary">{credits.availableCount}</span></div>{credits.availableCount > 0 && <div className="mt-2 space-y-1 text-[10px] text-muted-foreground">{credits.detailsAvailable && credits.expirations.length ? credits.expirations.map((expiry, index) => <p key={index}>{expiry ? `Expira em ${new Date(expiry).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : "Validade não informada"}</p>) : <p>Validade indisponível</p>}</div>}</section>}
       {account.providerKind === "opencode-go" && <FreeGoModels />}
       {data?.fetchedAt && <p className="mt-4 font-mono text-[9px] text-muted-foreground/70">Atualizado às {new Date(data.fetchedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</p>}

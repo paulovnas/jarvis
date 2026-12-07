@@ -371,6 +371,8 @@ pub(crate) fn scoped_command(command: &str) -> bool {
             | "get_chat_tool_call"
             | "list_chat_reactions"
             | "set_chat_reaction"
+            | "list_chat_message_receipts"
+            | "mark_chat_messages_seen"
             | "companion_open_conversation"
             | "answer_agent_question"
             | "pause_agent_question"

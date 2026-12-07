@@ -67,7 +67,7 @@ async fn native_mcp_actions_use_jarvis_receipts_and_disconnect_never_replays_the
                 &control,
                 &account,
                 id,
-                &mut json!([{"type":"text","text":"Ler arquivo"}]),
+                (&mut json!([{"type":"text","text":"Ler arquivo"}]), vec![]),
                 &mut server,
                 &mut active,
             ),
@@ -155,6 +155,28 @@ async fn native_mcp_actions_use_jarvis_receipts_and_disconnect_never_replays_the
             );
         }
     }
+}
+
+#[test]
+fn muse_tool_receipt_requires_settlement_of_the_same_native_call_and_fresh_progress() {
+    let fixture = crate::agent::tests::Fixture::new();
+    let session = crate::agent::tests::session(&fixture);
+    let mut receipts = MuseReceipts::new(&session, "session", "turn");
+    let target = receipt_runtime::target("run", reactions::MessageKind::Correction, "guidance");
+    receipts.tools.insert("tool".into(), vec![target.clone()]);
+    let message = |method, id, text| json!({"method":method,"params":{"sessionId":"session","item":{"turnId":"turn","itemId":id,"kind":"agentMessage","text":text}}});
+    receipts.observe(&message("item/started", "old", ""));
+    let settled = |turn, status| json!({"method":"item/completed","params":{"sessionId":"session","item":{"turnId":turn,"itemId":"tool","kind":"toolCall","status":status}}});
+    receipts.observe(&settled("old-turn", "completed"));
+    receipts.observe(&settled("turn", "failed"));
+    assert_eq!(receipts.tools["tool"].as_slice(), std::slice::from_ref(&target));
+    receipts.observe(&settled("turn", "completed"));
+    assert!(receipts.tools.is_empty());
+    assert_eq!(receipts.progress.pending(), [target]);
+    receipts.observe(&message("item/completed", "old", "Buffered reply"));
+    assert_eq!(receipts.progress.pending().len(), 1);
+    receipts.observe(&message("item/completed", "new", "Generated after settlement"));
+    assert!(receipts.progress.pending().is_empty());
 }
 
 #[test]

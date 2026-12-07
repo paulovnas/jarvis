@@ -61,6 +61,7 @@ pub(super) struct StepContext {
     instructions: Arc<str>,
     tools: Arc<[Value]>,
     input: Arc<[Value]>,
+    receipt_targets: Arc<[super::reactions::MessageTarget]>,
     input_bytes: u64,
     authorization: UserAuthorization,
     capabilities: Arc<super::provider::ModelCapabilities>,
@@ -123,6 +124,13 @@ impl StepContext {
         for item in &typed {
             digest.update(item.kind.label().as_bytes());
         }
+        let receipt_targets: Vec<_> = data.turns.last().into_iter().flat_map(|current| {
+            typed.iter().filter_map(|item| {
+                let targets = super::receipt_runtime::targets(&item.value);
+                // A historical replay, summary or shortened reference is not a fresh handoff.
+                (!targets.is_empty() && current.wire.contains(&item.value)).then_some(targets)
+            }).flatten()
+        }).collect();
         let mut input: Vec<Value> = typed
             .into_iter()
             .map(ContextItem::into_provider_value)
@@ -179,6 +187,7 @@ impl StepContext {
             instructions: Arc::from(instructions.as_ref()),
             tools: Arc::from(tools.to_vec()),
             input: Arc::from(input),
+            receipt_targets: Arc::from(receipt_targets),
             input_bytes: encoded_input.len() as u64,
             authorization: UserAuthorization {
                 values: Arc::from(authorized),
@@ -205,6 +214,10 @@ impl StepContext {
 
     pub(super) fn input(&self) -> &[Value] {
         &self.input
+    }
+
+    pub(super) fn receipt_targets(&self) -> &[super::reactions::MessageTarget] {
+        &self.receipt_targets
     }
 
     pub(super) fn input_bytes(&self) -> u64 {
@@ -354,6 +367,35 @@ mod tests {
             &credential,
             &model,
         ))
+    }
+
+    #[test]
+    fn receipts_follow_complete_current_input_and_never_a_compacted_preview() {
+        use super::super::{bot_runtime::Speaker, reactions::MessageKind, receipt_runtime};
+        let fixture = Fixture::new();
+        let session = session(&fixture);
+        let options = options(ApprovalMode::Yolo);
+        let speaker = Speaker { id: "bot".into(), name: "Bot".into() };
+        session.submit_bot_message("Complete user request".into(), options.clone(), vec![], speaker, false).unwrap();
+        let capture = || StepContext::capture(&session, &options, "", &[], &capabilities()).unwrap();
+        let step = capture();
+        let target = &step.receipt_targets()[0];
+        let original_id = target.message_id.clone();
+        assert!(matches!(target.kind, MessageKind::User));
+        assert!(step.input()[0].get("_jarvis_receipt_targets").is_none());
+        session.update(false, |data| {
+            let item = data.turns[0].wire[0].clone();
+            let mut preview = item.clone();
+            preview["content"] = json!("Complete user…");
+            assert_eq!(receipt_runtime::targets(&preview)[0].message_id, original_id);
+            data.extras.context = Some(compaction::Checkpoint {
+                through: 1,
+                summary: "Summary of opening".into(),
+                preserved_users: vec![preview],
+                ..Default::default()
+            });
+        }).unwrap();
+        assert!(capture().receipt_targets().is_empty());
     }
 
     #[test]

@@ -29,7 +29,7 @@ pub(super) async fn request(
         if !job.status.active() { return Err(AgentError::cancelled()); }
         job.status = Status::Waiting;
         let request = Request { id: id.clone(), from: exec.id.clone(), to: job.parent_id.clone(), run_id: state.run_id.clone(), question: question.into(), answer: None };
-        state.messages.push(Message { from: exec.id.clone(), to: request.to.clone(), text: format!("Guidance required. Resolve from available context or ask the user, then hub_respond_guidance with this requestId. {}", json!({"requestId":id,"question":question})) });
+        state.messages.push(Message { from: exec.id.clone(), to: request.to.clone(), text: format!("Guidance required. Resolve from available context or ask the user, then hub_respond_guidance with this requestId. {}", json!({"requestId":id,"question":question})), public_target: None });
         state.guidance.insert(id.clone(), request); Ok(())
     })?;
     let result = async {
@@ -155,6 +155,7 @@ mod tests {
                 from: "main".into(),
                 to: child.id.clone(),
                 text: "Other context".into(),
+                public_target: None,
             });
             Ok(())
         })

@@ -20,6 +20,7 @@ const initial: SystemSnapshot = {
     companionEnabled: false, messagePredictionsEnabled: true,
     askUserTimeoutSeconds: 45,
     responseLanguage: "pt-BR",
+    chatSendMode: "queued",
     terminal: { shell: null, arguments: [], fontFamily: null, fontSize: 13 },
     browser: { mode: "embedded", application: "chrome" },
   },

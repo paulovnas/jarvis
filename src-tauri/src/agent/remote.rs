@@ -140,6 +140,14 @@ struct Conversation {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SeenMessages {
+    #[serde(deserialize_with = "identifier")]
+    conversation_id: String,
+    targets: Vec<reactions::MessageTarget>,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Usage {
     refresh: Option<bool>,
@@ -351,7 +359,33 @@ async fn chat_result(app: &tauri::AppHandle, chat: ChatSnapshot) -> Result<Value
         )?;
         options
     };
-    Ok(json!({"chat":chat,"workflow":workflow,"options":options,"botManaged":route.is_some()}))
+    let receipts = if route.is_some() {
+        page_receipts(app, &chat.conversation_id, &chat.turns).await
+    } else {
+        None
+    };
+    let mut result = json!({"chat":chat,"workflow":workflow,"options":options,"botManaged":route.is_some()});
+    if let Some(receipts) = receipts {
+        result["messageReceipts"] = encode(receipts)?;
+    }
+    Ok(result)
+}
+
+async fn page_receipts(
+    app: &tauri::AppHandle,
+    conversation_id: &str,
+    turns: &[Turn],
+) -> Option<Vec<message_receipts::ChatMessageReceipt>> {
+    let state = app.state::<AppState>().inner().clone();
+    let home = app.path().home_dir().ok()?;
+    let conversation_id = conversation_id.to_owned();
+    let turn_ids: Vec<_> = turns.iter().map(|turn| turn.id.clone()).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        message_receipts::list(&state, &home, &conversation_id, &turn_ids).ok()
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 async fn workflow_view(app: &tauri::AppHandle, id: String) -> Result<Value, AgentError> {
@@ -873,18 +907,34 @@ pub(crate) async fn dispatch(
             {
                 return Err(invalid());
             }
-            return encode(
-                history::get_chat_history(
-                    app.clone(),
-                    app.state::<AppState>(),
-                    app.state::<AgentState>(),
-                    params.conversation_id,
-                    params.before,
-                    params.after,
-                    params.around,
-                )
-                .await?,
-            );
+            let page = history::get_chat_history(
+                app.clone(),
+                app.state::<AppState>(),
+                app.state::<AgentState>(),
+                params.conversation_id.clone(),
+                params.before,
+                params.after,
+                params.around,
+            )
+            .await?;
+            let receipts = page_receipts(&app, &params.conversation_id, &page.turns).await;
+            let mut result = encode(page)?;
+            if let Some(receipts) = receipts {
+                result["messageReceipts"] = encode(receipts)?;
+            }
+            return Ok(result);
+        }
+        "messages_seen" => {
+            let request: SeenMessages = decode(params)?;
+            message_receipts::mark_chat_messages_seen(
+                app.clone(),
+                app.state::<AppState>(),
+                app.state::<AgentState>(),
+                request.conversation_id,
+                request.targets,
+            )
+            .await?;
+            return Ok(Value::Null);
         }
         "queue_edit" => {
             let params: QueueEdit = decode(params)?;
@@ -1181,6 +1231,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(edit.message_id, "exact-queue-id");
+    }
+
+    #[test]
+    fn remote_seen_mutation_carries_only_public_message_targets() {
+        let request = json!({
+            "conversationId":"chat-a",
+            "targets":[{"turnId":"turn-a","kind":"group","messageId":"post-a"}]
+        });
+        let parsed = decode::<SeenMessages>(request.clone()).unwrap();
+        assert_eq!(parsed.conversation_id, "chat-a");
+        assert_eq!(parsed.targets[0].message_id, "post-a");
+        let mut forged_actor = request.clone();
+        forged_actor["actorId"] = json!("another-bot");
+        assert!(decode::<SeenMessages>(forged_actor).is_err());
+        let mut forged_time = request;
+        forged_time["targets"][0]["seenAt"] = json!(42);
+        assert!(decode::<SeenMessages>(forged_time).is_err());
     }
 
     #[test]

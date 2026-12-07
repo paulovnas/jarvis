@@ -29,6 +29,7 @@ pub(super) use capabilities::ModelCapabilities;
 const MAX_EVENT: usize = 4 * 1024 * 1024;
 const MAX_STREAM: usize = 16 * 1024 * 1024;
 pub(super) enum Delta {
+    RequestAccepted,
     Text(String),
     Summary(String),
     Generation(super::generation::Metrics),
@@ -1021,6 +1022,10 @@ fn http_error_metadata(
         request_id(response),
     );
     if let Some(metadata) = error.provider_metadata.as_mut() {
+        if matches!(response.status().as_u16(), 401 | 403) {
+            // Status inferred from an SSE error cannot prove a pre-acceptance rejection.
+            metadata.transport_stage = Some(crate::diagnostics::ProviderTransportStage::ResponseHeaders);
+        }
         metadata.retry_declined =
             header("x-should-retry").is_some_and(|value| value.trim() == "false");
     }
@@ -1683,6 +1688,7 @@ pub(super) async fn receive(
     if !response.status().is_success() {
         return Err(http_failure(&mut response, &mut signal, false).await);
     }
+    on_delta(Delta::RequestAccepted)?;
     let mut parser = Sse::default();
     let mut output = StreamOutput::default();
     let mut size = 0;
@@ -1729,6 +1735,7 @@ fn stream_event(
     on_delta: &mut impl FnMut(Delta) -> Result<(), AgentError>,
 ) -> Result<Option<Response>, AgentError> {
     match event["type"].as_str() {
+        Some("response.created") => on_delta(Delta::RequestAccepted)?,
         Some("response.output_item.added") => output.item(event, false)?,
         Some("response.output_item.done") => {
             output.item(event, true)?;

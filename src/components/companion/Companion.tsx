@@ -157,7 +157,7 @@ function DockConversation({ entry, conversationId, roster, onClose, drafts, ques
     {error && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{error}</p>}
     {chat.snapshot && entry.speaker ? (
       chat.snapshot.turns.length || chat.pendingTurn || entry.welcome ? <Transcript snapshot={chat.snapshot} chat={chat} bots={roster.bots} botMotions={motions} questionDrafts={questionDrafts} onLatestVisibility={onLatestVisibility}
-        compact={{ presentation: "dock", fallback: entry.speaker, welcome: entry.welcome, workers: workflow.data?.agents, awaitingUser: Boolean(chat.snapshot.pendingQuestion || chat.snapshot.pendingApproval || chat.snapshot.pendingAuthoring) }} />
+        compact={{ presentation: "dock", fallback: entry.speaker, group: entry.target.kind === "group", welcome: entry.welcome, workers: workflow.data?.agents, awaitingUser: Boolean(chat.snapshot.pendingQuestion || chat.snapshot.pendingApproval || chat.snapshot.pendingAuthoring) }} />
         : <div className="grid min-h-0 flex-1 place-items-center px-6 text-center text-xs text-muted-foreground">Envie uma mensagem a {entry.name}.</div>
     ) : chat.error ? <div className="min-h-0 flex-1 space-y-2 p-3"><p role="alert" className="text-xs text-destructive">{chat.error}</p><Button size="sm" variant="outline" onClick={chat.retry} className="cursor-pointer">Tentar novamente</Button></div>
       : <DockChatSkeleton />}

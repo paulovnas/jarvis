@@ -100,6 +100,44 @@ fn bot_peer_message_reaches_the_addressed_durable_inbox() {
     assert_eq!(hub.drain("main").unwrap().len(), 1);
 }
 
+#[test]
+fn public_peer_input_stays_pending_until_its_addressed_journal_commits_once() {
+    let (_fixture, hub) = hub();
+    let run_id = hub.root.snapshot().unwrap().active_turn_id.unwrap();
+    let sender = bot_runtime::Speaker { id: "sender".into(), name: "Sender".into() };
+    let recipient = bot_runtime::Speaker { id: "peer".into(), name: "Peer".into() };
+    let mut job = job(&hub, Role::Builder, ".");
+    job.bot = Some(recipient.clone());
+    job.run_id = run_id.clone();
+    let (worker, _signal) = storage::worker(&hub, &job, None).unwrap();
+    let exec = Execution { hub: hub.clone(), id: job.id.clone(), role: Role::Builder, flow: Flow::Standard, scope: vec![".".into()] };
+    let target = receipt_runtime::target(&run_id, reactions::MessageKind::Group, "public-post");
+    hub.root.record_group_message(&run_id, bot_runtime::GroupMessage::new(
+        "public-post".into(), sender, recipient, "Full peer input".into(), bot_runtime::GroupMessageKind::Message,
+    )).unwrap();
+    let message = Message { from: "main".into(), to: job.id, text: "Full peer input".into(), public_target: Some(target) };
+    let enqueue = || hub.mutate(|state| { state.messages.push(message.clone()); Ok(()) }).unwrap();
+    enqueue();
+
+    exec.deliver(&hub.root).unwrap();
+    assert_eq!(hub.manifest.lock().unwrap().messages.len(), 1);
+    worker.data.lock().unwrap().storage_failed = true;
+    assert!(exec.deliver(&worker).is_err());
+    assert_eq!(hub.manifest.lock().unwrap().messages.len(), 1);
+    worker.data.lock().unwrap().storage_failed = false;
+    exec.deliver(&worker).unwrap();
+    assert!(hub.manifest.lock().unwrap().messages.is_empty());
+
+    // A manifest restored after the destination write must not duplicate the payload.
+    enqueue();
+    exec.deliver(&worker).unwrap();
+    let (saved, _) = journal::read_only(&worker.journal).unwrap();
+    let targets: Vec<_> = saved[0].wire.iter().flat_map(receipt_runtime::targets).collect();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].message_id, "public-post");
+    assert!(hub.manifest.lock().unwrap().messages.is_empty());
+}
+
 #[tokio::test]
 async fn bot_handoff_posts_its_own_reply_after_the_addressed_assignment() {
     use bot_runtime::{GroupMessage, GroupMessageKind, Speaker};
@@ -400,6 +438,11 @@ async fn a_group_correction_reaches_the_active_native_worker_and_stays_out_of_ro
     assert!(turn.wire.iter().any(|item| item["_jarvis_runtime"] == true
         && item["content"].as_str().unwrap().contains("cenário B")));
     assert_eq!(turn.turn.auxiliary_messages.len(), 1);
+    assert!(turn.wire.iter().all(|item| receipt_runtime::targets(item).is_empty()));
+    let targets: Vec<_> = worker_data.turns.last().unwrap().wire.iter().flat_map(receipt_runtime::targets).collect();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].turn_id, worker_job.run_id);
+    assert_eq!(targets[0].message_id, turn.turn.auxiliary_messages[0].id);
 }
 
 #[test]
@@ -2273,6 +2316,11 @@ async fn native_completion_delivers_a_human_message_received_during_its_wait() {
 #[tokio::test]
 async fn coordinator_can_use_one_bot_reply_while_another_keeps_working() {
     let (_fixture, hub) = hub();
+    let run_id = hub.root.snapshot().unwrap().active_turn_id.unwrap();
+    let coordinator = bot_runtime::Speaker { id: "coordinator".into(), name: "Coordinator".into() };
+    hub.root.update(true, |data| {
+        data.turns[0].turn.bot_speaker = Some(coordinator.clone());
+    }).unwrap();
     let mut builder = job(&hub, Role::Builder, ".");
     let mut reviewer = job(&hub, Role::Reviewer, ".");
     for (job, id, name) in [
@@ -2280,12 +2328,14 @@ async fn coordinator_can_use_one_bot_reply_while_another_keeps_working() {
         (&mut reviewer, "reviewer", "Revisor"),
     ] {
         job.status = Status::Running;
+        job.run_id.clone_from(&run_id);
         job.bot = Some(bot_runtime::Speaker {
             id: id.into(),
             name: name.into(),
         });
     }
     hub.mutate(|state| {
+        state.run_id.clone_from(&run_id);
         state.jobs.insert(builder.id.clone(), builder.clone());
         state.jobs.insert(reviewer.id.clone(), reviewer.clone());
         Ok(())
@@ -2299,7 +2349,8 @@ async fn coordinator_can_use_one_bot_reply_while_another_keeps_working() {
         scope: vec![".".into()],
     };
     let signal = hub.root_signal.clone();
-    let waiting = tokio::spawn(async move { exec.wait_for_bots(signal).await });
+    let wait_exec = exec.clone();
+    let waiting = tokio::spawn(async move { wait_exec.wait_for_bots(signal).await });
     tokio::time::timeout(Duration::from_secs(2), async {
         while hub.manifest.lock().unwrap().root_status != Status::Waiting {
             tokio::task::yield_now().await;
@@ -2308,12 +2359,23 @@ async fn coordinator_can_use_one_bot_reply_while_another_keeps_working() {
     .await
     .unwrap();
 
+    let public_reply = bot_runtime::GroupMessage::new(
+        format!("reply:{}", builder.id), builder.bot.clone().unwrap(), coordinator,
+        "Public verification result".into(), bot_runtime::GroupMessageKind::Reply,
+    );
+    hub.root.record_group_message(&run_id, public_reply.clone()).unwrap();
+    let public_target = receipt_runtime::target(&run_id, reactions::MessageKind::Group, &public_reply.id);
     hub.mutate(|state| {
         state.jobs.get_mut(&builder.id).unwrap().status = Status::Completed;
         state.messages.push(Message {
             from: builder.id.clone(),
             to: "main".into(),
             text: "PONG".into(),
+            public_target: None,
+        });
+        state.messages.push(Message {
+            from: builder.id.clone(), to: "main".into(), text: public_reply.content,
+            public_target: Some(public_target.clone()),
         });
         Ok(())
     })
@@ -2325,6 +2387,14 @@ async fn coordinator_can_use_one_bot_reply_while_another_keeps_working() {
         .unwrap();
     let output: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(output["internalHandoffs"][0]["text"], "PONG");
+    assert_eq!(output["internalHandoffs"].as_array().unwrap().len(), 1);
+    assert_eq!(output["publicMessagesPending"], true);
+    assert!(!result.contains("publicTarget") && !result.contains("Public verification result"));
+    exec.deliver(&hub.root).unwrap();
+    exec.deliver(&hub.root).unwrap();
+    let (turns, _) = journal::read_only(&hub.root.journal).unwrap();
+    let targets: Vec<_> = turns.last().unwrap().wire.iter().flat_map(receipt_runtime::targets).collect();
+    assert_eq!(targets, [public_target]);
     assert_eq!(
         output["pendingBots"],
         json!([{"id":"reviewer","name":"Revisor"}])

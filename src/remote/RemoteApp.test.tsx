@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { emptyChat, savedTurn } from "@/test/chat-fixtures";
 import { populatedLibrary } from "@/test/library-fixtures";
+import { chatMessageReceiptAnchor, type ChatMessageReceipt } from "@/core/chat-message-receipts";
 import type { WorkflowAgent } from "@/core/workflow";
 import { customAgent, customCatalog } from "@/test/workflow-fixtures";
 import { remoteTurnOptions } from "./remote-choices";
@@ -30,6 +31,123 @@ async function openFirst(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Primeira conversa" }));
   await screen.findByRole("textbox", { name: "Mensagem" });
 }
+
+function botBundle(id = "c1") {
+  const data = bundle(id);
+  const turn = data.chat.turns[0];
+  const human = { id: "human", name: "Você" };
+  const sender = { id: "lead", name: "Coordenador" };
+  const recipient = { id: "reviewer", name: "Revisor" };
+  const target = { turnId: turn.id, kind: "group", messageId: "public-1" } as const;
+  const receipt: ChatMessageReceipt = { target, sender, recipient, participants: [
+    { participant: recipient, deliveredAt: null, seenAt: null, unavailableAt: null },
+    { participant: human, deliveredAt: turn.createdAt, seenAt: null, unavailableAt: null },
+  ] };
+  data.botManaged = true;
+  data.messageReceipts = [receipt];
+  turn.botSpeaker = sender;
+  turn.steps[0].text = "Resposta final do coordenador";
+  turn.botMessages = [{ id: target.messageId, kind: "message", sender, recipient, content: "Revise a alteração no plano.", createdAt: turn.createdAt + 5, afterStep: null }];
+  turn.auxiliaryMessages = [{ id: "correction", content: "Confira os dados.", sentAt: turn.createdAt + 3, options: turn.options, parts: [] }];
+  return { data, receipt };
+}
+
+it("shows public Bot posts in order and updates receipts at the same chat revision", async () => {
+  const user = userEvent.setup(); const { client, chat, mutate } = fixtures();
+  const { data, receipt } = botBundle();
+  chat.mockResolvedValue(data);
+  render(<RemoteApp client={client} />);
+  await openFirst(user);
+  const post = (await screen.findByText("Revise a alteração no plano.")).closest<HTMLElement>('[role="group"]')!;
+  const transcript = screen.getByLabelText("Conversa").textContent ?? "";
+  expect(transcript.indexOf("Confira os dados.")).toBeLessThan(transcript.indexOf("Revise a alteração no plano."));
+  expect(transcript.indexOf("Revise a alteração no plano.")).toBeLessThan(transcript.indexOf("Resposta final do coordenador"));
+  expect(within(post).getByText("· para Revisor")).toBeVisible();
+  expect(within(post).getByRole("button", { name: "Aguardando destinatário · detalhes da mensagem" })).toHaveAttribute(chatMessageReceiptAnchor);
+  const participants = [{ ...receipt.participants[0], deliveredAt: 1000, seenAt: 2000 }, receipt.participants[1]];
+  chat.mockResolvedValue({ ...data, messageReceipts: [{ ...receipt, participants }] });
+  act(() => window.dispatchEvent(new Event("focus")));
+  await user.click(await screen.findByRole("button", { name: "Visto · detalhes da mensagem" }));
+  const details = await screen.findByRole("dialog", { name: "Detalhes da mensagem" });
+  expect(within(details).getByText("Revisor")).toBeVisible();
+  expect(within(details).getByText("Você")).toBeVisible();
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+it("shows scoped receipt details from an older transcript page", async () => {
+  const user = userEvent.setup(); const { client, chat, mutate } = fixtures();
+  const { data, receipt } = botBundle();
+  const older = data.chat.turns[0];
+  data.chat.turns = [{ ...savedTurn(), id: "current", user: "Pedido recente", createdAt: older.createdAt + 100 }];
+  data.chat.history = { start: 1, total: 2 };
+  data.messageReceipts = [];
+  chat.mockImplementation(async id => id === "c1" ? data : bundle(id));
+  const history = vi.spyOn(client, "history").mockResolvedValue({
+    conversationId: "c1", history: { start: 0, total: 2 }, turns: [older], compactions: [], navigation: [],
+    messageReceipts: [{ ...receipt, participants: [{ ...receipt.participants[0], deliveredAt: 1000, seenAt: 2000 }, receipt.participants[1]] }],
+  });
+  render(<RemoteApp client={client} />);
+  await openFirst(user);
+  await user.click(await screen.findByRole("button", { name: "Carregar mensagens anteriores" }));
+  expect(history).toHaveBeenCalledWith("c1", 1, expect.any(AbortSignal));
+  await user.click(await screen.findByRole("button", { name: "Visto · detalhes da mensagem" }));
+  expect(await screen.findByRole("dialog", { name: "Detalhes da mensagem" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  for (let index = 0; index < 2; index++) await user.click(screen.getByRole("button", { name: "Voltar" }));
+  await user.click(screen.getByRole("button", { name: "Outro projeto" }));
+  await user.click(screen.getByRole("button", { name: "Conversa do trabalho" }));
+  expect(await screen.findByText("Mensagem c2")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /detalhes da mensagem/ })).not.toBeInTheDocument();
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+it("does not acknowledge a hidden, offline, or expired transcript and sends an exposed public target once", async () => {
+  const user = userEvent.setup(); const { client, chat, mutate } = fixtures();
+  const { data, receipt } = botBundle();
+  chat.mockResolvedValue(data);
+  let notify: (() => void) | undefined;
+  let hidden = false;
+  let online = true;
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => hidden ? "hidden" : "visible");
+  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private callback: (records: Pick<IntersectionObserverEntry, "target" | "isIntersecting" | "intersectionRatio">[]) => void) {}
+    observe(element: Element) { notify = () => this.callback([{ target: element, isIntersecting: true, intersectionRatio: 1 }]); }
+    disconnect() { notify = undefined; }
+    unobserve() {}
+  });
+  render(<RemoteApp client={client} />);
+  await openFirst(user);
+  const anchor = await screen.findByRole("button", { name: "Aguardando destinatário · detalhes da mensagem" });
+  vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 40, 44, 44));
+  vi.spyOn(screen.getByLabelText("Conversa"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 390, 600));
+  vi.spyOn(document, "elementFromPoint").mockReturnValue(anchor);
+  const dwell = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)); }); };
+  act(() => { hidden = true; document.dispatchEvent(new Event("visibilitychange")); notify?.(); });
+  await dwell();
+  expect(mutate).not.toHaveBeenCalled();
+  act(() => {
+    hidden = false; online = false;
+    window.dispatchEvent(new Event("offline"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await dwell();
+  expect(mutate).not.toHaveBeenCalled();
+  mutate.mockImplementation(async () => {
+    chat.mockResolvedValue({ ...data, messageReceipts: [{ ...receipt, participants: [receipt.participants[0], { ...receipt.participants[1], seenAt: receipt.participants[1].deliveredAt }] }] });
+  });
+  act(() => { online = true; window.dispatchEvent(new Event("online")); });
+  await screen.findByLabelText("Conectado");
+  act(() => { notify?.(); });
+  await waitFor(() => expect(mutate).toHaveBeenCalledExactlyOnceWith("messages_seen", { conversationId: "c1", targets: [receipt.target] }));
+  await waitFor(() => expect(anchor).not.toHaveAttribute(chatMessageReceiptAnchor));
+  chat.mockRejectedValue(new RemoteError("session_expired", "Expirou", 401));
+  act(() => window.dispatchEvent(new Event("focus")));
+  expect(await screen.findByText(/Este acesso expirou ou foi revogado/)).toBeVisible();
+  expect(screen.queryByLabelText("Conversa")).not.toBeInTheDocument();
+  expect(mutate).toHaveBeenCalledTimes(1);
+});
 
 it("opens the remote library directly at the project list", async () => {
   const { client } = fixtures();

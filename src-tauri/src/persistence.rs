@@ -860,6 +860,7 @@ pub(crate) fn initialize_database(connection: &mut Connection) -> Result<(), Per
     }
     transaction.execute_batch(include_str!("artifacts/schema.sql"))?;
     transaction.execute_batch(include_str!("agent/reactions.sql"))?;
+    transaction.execute_batch(include_str!("agent/message_receipts.sql"))?;
     if crate::bots::migration_completed(&transaction)? {
         crate::bots::ensure_schema(&transaction)?;
         if current_version < CURRENT_SCHEMA_VERSION {

@@ -389,6 +389,21 @@ pub(super) fn fixture(package: &Path) {
     install::graft_fixture(package);
     fs::write(package.join(ENTRY), ADAPTER).unwrap();
 }
+
+fn runtime_path(path: &Path) -> Result<std::borrow::Cow<'_, str>, CoreError> {
+    let value = path
+        .to_str()
+        .ok_or_else(|| unavailable("Caminho incompatível com o Graft."))?;
+    // Node's realpath walker cannot resolve Win32 verbatim drive paths.
+    let path = crate::library::strip_verbatim(value);
+    if !Path::new(path.as_ref()).is_absolute() {
+        return Err(unavailable(
+            "O Graft precisa de um caminho absoluto compatível.",
+        ));
+    }
+    Ok(path)
+}
+
 async fn invoke(
     package: &Path,
     root: &Path,
@@ -397,6 +412,8 @@ async fn invoke(
     name: &str,
     args: &Value,
 ) -> Result<Value, CoreError> {
+    let root = runtime_path(root)?;
+    let cache = runtime_path(cache)?;
     let mut cmd = tokio::process::Command::new(install::node_path(package));
     cmd.env_clear()
         .arg(package.join(ENTRY))
@@ -406,8 +423,8 @@ async fn invoke(
             cmd.env(key, value);
         }
     }
-    cmd.env("HOME", cache)
-        .env("USERPROFILE", cache)
+    cmd.env("HOME", cache.as_ref())
+        .env("USERPROFILE", cache.as_ref())
         .env("NODE_OPTIONS", "")
         .env("DO_NOT_TRACK", "1")
         .env("GRAFT_NO_GITIGNORE", "1")
@@ -439,6 +456,8 @@ pub(super) async fn verify(package: &Path) -> Result<(), CoreError> {
     let cache = test.path().join("cache");
     fs::create_dir(&root)?;
     fs::create_dir(&cache)?;
+    let root = fs::canonicalize(root)?;
+    let cache = fs::canonicalize(cache)?;
     fs::write(root.join("math.ts"), "export function copperLighthouse(a: number): number { return a + 1; }\nexport function useCopper(): number { return copperLighthouse(3); }\n")?;
     fs::write(
         root.join("proof.rs"),

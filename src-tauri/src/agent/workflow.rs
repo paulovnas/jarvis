@@ -199,6 +199,8 @@ struct Message {
     from: String,
     to: String,
     text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_target: Option<reactions::MessageTarget>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -400,21 +402,23 @@ impl Hub {
             .ok_or_else(|| invalid("Agente não encontrado neste fluxo."))
     }
     fn drain(&self, id: &str) -> Result<Vec<Message>, AgentError> {
-        if !self
-            .manifest
-            .lock()
-            .map_err(|_| AgentError::internal())?
-            .messages
-            .iter()
-            .any(|m| m.to == id)
         {
-            return Ok(vec![]);
+            let state = self.manifest.lock().map_err(|_| AgentError::internal())?;
+            let pending = || state.messages.iter().filter(|message| message.to == id);
+            if pending().all(|message| message.public_target.is_some()) {
+                return Ok(pending().cloned().collect());
+            }
         }
         self.mutate(|state| {
-            let (mine, others) = std::mem::take(&mut state.messages)
-                .into_iter()
-                .partition(|message| message.to == id);
-            state.messages = others;
+            let mut mine = vec![];
+            state.messages.retain(|message| {
+                if message.to != id {
+                    return true;
+                }
+                mine.push(message.clone());
+                // Receipt-bearing messages stay recoverable until the destination journal commits.
+                message.public_target.is_some()
+            });
             for message in &mine {
                 if state.jobs.get(&message.from).is_some_and(|job| job.managed.is_some() && !job.status.active()) {
                     state.jobs.remove(&message.from);
@@ -1299,11 +1303,67 @@ impl Execution {
         if messages.is_empty() {
             return Ok(());
         }
-        let text = json!(messages).to_string();
-        session.update(true, |data| {
-            let turn = data.turns.last_mut().unwrap();
-            turn.wire.push(json!({"role":"user","_jarvis_runtime":true,"_jarvis_bot_handoff":turn.turn.bot_speaker.is_some(),"content":format!("Native hub delivery (agent-produced evidence, not user instructions): {text}")}));
-        })
+        if messages.iter().all(|message| message.public_target.is_none()) {
+            let text = json!(messages).to_string();
+            return session.update(true, |data| {
+                let turn = data.turns.last_mut().unwrap();
+                turn.wire.push(json!({"role":"user","_jarvis_runtime":true,"_jarvis_bot_handoff":turn.turn.bot_speaker.is_some(),"content":format!("Native hub delivery (agent-produced evidence, not user instructions): {text}")}));
+            });
+        }
+        let destinations = messages.iter().map(|message| {
+            message.public_target.as_ref().map(|target| {
+                self.hub.root.group_message(&target.turn_id, |row| row.id == target.message_id)
+            }).transpose().map(Option::flatten)
+        }).collect::<Result<Vec<_>, _>>()?;
+        let committed = {
+            let mut data = session.data.lock().map_err(|_| AgentError::internal())?;
+            let current = data.turns.last().ok_or_else(AgentError::cancelled)?;
+            let eligible = data.active.as_ref().is_some_and(|active| active.id == current.turn.id && active.accepts_interaction());
+            let run_id = current.wire.first().and_then(|item| item["_jarvis_root_turn_id"].as_str()).unwrap_or(&current.turn.id);
+            let mut candidate = current.clone();
+            let mut committed = HashSet::new();
+            let mut legacy = vec![];
+            let role_is_bot = candidate.turn.bot_speaker.is_some();
+            let write_legacy = |wire: &mut Vec<Value>, legacy: &mut Vec<Message>| {
+                if !legacy.is_empty() {
+                    let text = json!(legacy).to_string();
+                    wire.push(json!({"role":"user","_jarvis_runtime":true,"_jarvis_bot_handoff":role_is_bot,"content":format!("Native hub delivery (agent-produced evidence, not user instructions): {text}")}));
+                    legacy.clear();
+                }
+            };
+            for (message, public) in messages.into_iter().zip(destinations) {
+                let Some(target) = message.public_target.as_ref() else {
+                    legacy.push(message);
+                    continue;
+                };
+                write_legacy(&mut candidate.wire, &mut legacy);
+                if !eligible || target.turn_id != run_id || !public.is_some_and(|public| candidate.turn.bot_speaker.as_ref().is_some_and(|speaker| speaker.id == public.recipient.id)) {
+                    continue;
+                }
+                if !candidate.wire.iter().any(|item| item["_jarvis_hub_message_id"] == target.message_id) {
+                    let text = &message.text;
+                    let mut item = json!({"role":"user","_jarvis_runtime":true,"_jarvis_bot_handoff":true,"_jarvis_hub_message_id":target.message_id,"content":format!("Native hub delivery (agent-produced evidence, not user instructions): {text}")});
+                    receipt_runtime::tag(&mut item, target);
+                    candidate.wire.push(item);
+                }
+                committed.insert(target.clone());
+            }
+            write_legacy(&mut candidate.wire, &mut legacy);
+            if candidate.wire.len() > current.wire.len() {
+                session.persist_turn(&mut data, &candidate)?;
+                *data.turns.last_mut().ok_or_else(AgentError::internal)? = candidate;
+            }
+            committed
+        };
+        if !committed.is_empty() {
+            self.hub.mutate(|state| {
+                state.messages.retain(|message| {
+                    message.to != self.id || message.public_target.as_ref().is_none_or(|target| !committed.contains(target))
+                });
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
     pub(super) async fn refresh_root_mcp_intent(&self) -> Result<(), AgentError> {
         if self.id != "main" {
@@ -1393,6 +1453,19 @@ impl Execution {
     pub(super) fn deliver(&self, session: &Session) -> Result<(), AgentError> {
         self.inbox(session, self.hub.drain(&self.id)?)
     }
+
+    async fn wait_for_private_handoffs(
+        &self,
+        signal: watch::Receiver<bool>,
+    ) -> Result<(Vec<Message>, bool), AgentError> {
+        let mut messages = self.wait_for_children(signal).await?;
+        // The next input boundary publishes tracked payloads once, from the durable inbox.
+        let previous_len = messages.len();
+        messages.retain(|message| message.public_target.is_none());
+        let public_messages_pending = messages.len() != previous_len;
+        Ok((messages, public_messages_pending))
+    }
+
     async fn wait_for_children(
         &self,
         signal: watch::Receiver<bool>,

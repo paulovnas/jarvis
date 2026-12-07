@@ -225,6 +225,13 @@ impl ActiveTurn {
         !*self.cancel.borrow() && !matches!(self.phase, TurnPhase::Draining | TurnPhase::Cancelling)
     }
 
+    pub(super) fn accepts_bot_message(&self) -> bool {
+        self.accepts_auxiliary()
+            && self.accepts_interaction()
+            && !self.is_waiting()
+            && !matches!(self.phase, TurnPhase::WaitingForUser | TurnPhase::WaitingForApproval)
+    }
+
     pub(super) fn claim_interaction(&mut self) -> InteractionReceipt {
         self.interactions.retain_mut(|receipt| {
             matches!(receipt.try_recv(), Err(oneshot::error::TryRecvError::Empty))

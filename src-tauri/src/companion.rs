@@ -464,7 +464,11 @@ fn show_nonactivating(window: &tauri::WebviewWindow) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::show(window)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     window.show().map_err(|e| e.to_string())
 }
 
@@ -1244,7 +1248,7 @@ mod macos {
             panel.setCollectionBehavior(
                 NSWindowCollectionBehavior::CanJoinAllSpaces
                     | NSWindowCollectionBehavior::Stationary
-                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::FullScreenNone
                     | NSWindowCollectionBehavior::IgnoresCycle,
             );
             // SAFETY: Retained ownership is managed exclusively by MainThreadBound, not AppKit close().

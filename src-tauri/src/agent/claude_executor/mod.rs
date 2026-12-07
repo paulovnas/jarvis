@@ -173,13 +173,14 @@ pub(super) async fn run(
     ));
     // Snapshot input and cursor together, after Core has prepared its references.
     // Messages arriving during process initialization remain queued for delivery.
-    let (input, delivered_wire, mut parts) = {
+    let (input, delivered_wire, mut parts, receipt_targets) = {
         let data = session.data.lock().map_err(|_| AgentError::internal())?;
         let current = data.turns.last().ok_or_else(AgentError::internal)?;
         (
             bridge.with_bot_reference(initial_input(&data, resume)?),
             current.wire.len(),
             current.turn.parts.clone(),
+            current.wire.iter().flat_map(receipt_runtime::targets).collect(),
         )
     };
     let owner = bridge
@@ -211,7 +212,7 @@ pub(super) async fn run(
         &mut bridge,
         &mut process,
         &native_id,
-        (input, delivered_wire),
+        (input, delivered_wire, receipt_targets),
         &mut run_signal,
         ) => result,
     };
@@ -232,13 +233,14 @@ async fn drive(
     bridge: &mut bridge::Bridge<'_>,
     process: &mut ClaudeProcess,
     native_id: &str,
-    input: (Value, usize),
+    input: (Value, usize, Vec<reactions::MessageTarget>),
     signal: &mut watch::Receiver<bool>,
 ) -> Result<(), AgentError> {
     let control = process.control();
     let initialize = control.initialize(json!({}));
     tokio::pin!(initialize);
     let mut projection = projection::Projection::default();
+    let mut receipts = ClaudeReceipts::new(session, native_id);
     let mut queued = VecDeque::new();
     loop {
         tokio::select! {
@@ -248,13 +250,13 @@ async fn drive(
             event = process.next_event() => {
                 let event = event.map_err(runtime_error)?.ok_or_else(|| runtime_error("O Claude encerrou antes de inicializar a sessão.".into()))?;
                 record_native_session(session, native_id, &event).await?;
-                if event["type"] == "control_request" { handle_control(bridge, &event, process, &mut projection, &mut queued, signal).await?; }
-                else { projection.apply(session, &event)?; }
+                if event["type"] == "control_request" { handle_control(bridge, &event, process, &mut projection, &mut queued, signal, &mut receipts).await?; }
+                else { receipts.observe(&event); projection.apply(session, &event)?; }
             }
         }
     }
     session.transition(turn_state::TurnPhase::Sampling)?;
-    let (input, delivered_wire) = input;
+    let (input, delivered_wire, targets) = input;
     bridge.delivered_wire = delivered_wire;
     control
         .send_user(
@@ -263,6 +265,7 @@ async fn drive(
         )
         .await
         .map_err(runtime_error)?;
+    receipts.acknowledge(targets);
     let mut reminders = HashSet::new();
     let mut hook_continuations = 0;
     let mut tick = tokio::time::interval(Duration::from_millis(500));
@@ -293,9 +296,13 @@ async fn drive(
                 &mut projection,
                 &mut queued,
                 signal,
+                &mut receipts,
             )
             .await?;
         } else {
+            if !*signal.borrow() {
+                receipts.observe(&event);
+            }
             projection.apply(session, &event)?;
         }
         if let Some(result) = projection.final_result(&event) {
@@ -304,31 +311,33 @@ async fn drive(
             if let Some(exec) = &bridge.execution {
                 exec.deliver(session)?;
             }
-            let mut continuation = pending_input(session, &mut bridge.delivered_wire)?;
-            if let Some(feedback) = bridge.completion_feedback(&continuation).await? {
+            let mut continuation = take_pending_input(session, &mut bridge.delivered_wire)?;
+            if let Some(feedback) = bridge.completion_feedback(&continuation.text).await? {
                 if !reminders.insert(feedback.clone()) {
                     return Err(AgentError::new(
                         "claude_incomplete",
                         &format!("O Claude encerrou sem cumprir o contrato da tarefa: {feedback}"),
                     ));
                 }
-                continuation.push(feedback);
+                continuation.text.push(feedback);
             }
-            continuation.extend(pending_input(session, &mut bridge.delivered_wire)?);
-            if !continuation.is_empty() {
+            continuation.extend(take_pending_input(session, &mut bridge.delivered_wire)?);
+            if !continuation.text.is_empty() {
                 control
-                    .send_user(json!(continuation.join("\n\n")), None)
+                    .send_user(json!(continuation.text.join("\n\n")), None)
                     .await
                     .map_err(runtime_error)?;
+                receipts.acknowledge(continuation.targets);
                 continue;
             }
             if session.continue_for_auxiliary()? {
                 queue::inject_pending_auxiliary(session, bridge.runtime.home).await?;
-                let messages = pending_input(session, &mut bridge.delivered_wire)?;
+                let messages = take_pending_input(session, &mut bridge.delivered_wire)?;
                 control
-                    .send_user(json!(messages.join("\n\n")), None)
+                    .send_user(json!(messages.text.join("\n\n")), None)
                     .await
                     .map_err(runtime_error)?;
+                receipts.acknowledge(messages.targets);
                 continue;
             }
             let reply = event["result"].as_str().unwrap_or_default();
@@ -362,11 +371,12 @@ async fn drive(
             )
             .await?
             {
-                let messages = pending_input(session, &mut bridge.delivered_wire)?;
+                let messages = take_pending_input(session, &mut bridge.delivered_wire)?;
                 control
-                    .send_user(json!(messages.join("\n\n")), None)
+                    .send_user(json!(messages.text.join("\n\n")), None)
                     .await
                     .map_err(runtime_error)?;
+                receipts.acknowledge(messages.targets);
                 continue;
             }
             bridge
@@ -412,16 +422,122 @@ pub(super) fn pending_input(
     session: &Session,
     cursor: &mut usize,
 ) -> Result<Vec<String>, AgentError> {
+    Ok(take_pending_input(session, cursor)?.text)
+}
+
+pub(super) struct PendingInput {
+    pub text: Vec<String>,
+    pub targets: Vec<reactions::MessageTarget>,
+}
+
+impl PendingInput {
+    pub(super) fn extend(&mut self, other: Self) {
+        self.text.extend(other.text);
+        self.targets.extend(other.targets);
+    }
+}
+
+pub(super) fn take_pending_input(
+    session: &Session,
+    cursor: &mut usize,
+) -> Result<PendingInput, AgentError> {
     let data = session.data.lock().map_err(|_| AgentError::internal())?;
     let wire = &data.turns.last().ok_or_else(AgentError::internal)?.wire;
-    let messages = wire
-        .iter()
-        .skip(*cursor)
-        .filter(|item| item["role"] == "user")
-        .filter_map(|item| item["content"].as_str().map(str::to_owned))
-        .collect();
+    let mut input = PendingInput { text: vec![], targets: vec![] };
+    for item in wire.iter().skip(*cursor).filter(|item| item["role"] == "user") {
+        if let Some(text) = item["content"].as_str() {
+            input.text.push(text.to_owned());
+            input.targets.extend(receipt_runtime::targets(item));
+        }
+    }
     *cursor = wire.len();
-    Ok(messages)
+    Ok(input)
+}
+
+struct ClaudeReceipts<'a> {
+    progress: receipt_runtime::Progress<'a>,
+    native_id: &'a str,
+    observed: HashSet<String>,
+    fresh: Option<String>,
+}
+
+impl<'a> ClaudeReceipts<'a> {
+    fn new(session: &'a Session, native_id: &'a str) -> Self {
+        Self { progress: receipt_runtime::Progress::new(session), native_id, observed: HashSet::new(), fresh: None }
+    }
+
+    fn acknowledge(&mut self, targets: Vec<reactions::MessageTarget>) {
+        if !targets.is_empty() {
+            self.fresh = None;
+            self.progress.acknowledge(targets);
+        }
+    }
+
+    fn observe(&mut self, event: &Value) {
+        if self.is_progress(event) {
+            self.progress.seen();
+        }
+    }
+
+    fn is_progress(&mut self, event: &Value) -> bool {
+        if event["session_id"] != self.native_id
+            || !event["parent_tool_use_id"].is_null()
+            || event["isReplay"] == true
+            || event["is_replay"] == true
+        {
+            return false;
+        }
+        if event["type"] == "stream_event" && event["event"]["type"] == "message_start" {
+            self.fresh = event["event"]["message"]["id"]
+                .as_str()
+                .filter(|id| !id.is_empty() && self.observed.insert((*id).to_owned()))
+                .map(str::to_owned);
+            return false;
+        }
+        if event["type"] == "assistant" {
+            let id = event["message"]["id"].as_str();
+            let fresh = id.is_some() && id == self.fresh.as_deref();
+            if let Some(id) = id {
+                self.observed.insert(id.to_owned());
+            }
+            return fresh && event["error"].is_null() && meaningful_frame(event);
+        }
+        self.fresh.is_some() && event["type"] == "stream_event" && meaningful_frame(event)
+    }
+}
+
+pub(super) fn meaningful_frame(event: &Value) -> bool {
+    let nonempty = |value: &Value| value.as_str().is_some_and(|text| !text.trim().is_empty());
+    if event["type"] == "assistant" {
+        return event["message"]["content"].as_array().is_some_and(|blocks| {
+            blocks.iter().any(|block| match block["type"].as_str() {
+                Some("text") => nonempty(&block["text"]),
+                Some("thinking") => nonempty(&block["thinking"]),
+                Some("tool_use") => nonempty(&block["id"]) && nonempty(&block["name"]) && block["input"].is_object(),
+                _ => false,
+            })
+        });
+    }
+    let stream = &event["event"];
+    stream["type"] == "content_block_delta"
+        && (nonempty(&stream["delta"]["text"]) || nonempty(&stream["delta"]["thinking"]))
+}
+
+#[test]
+fn claude_receipts_exclude_old_child_and_status_frames_after_a_write() {
+    let fixture = crate::agent::tests::Fixture::new();
+    let session = crate::agent::tests::session(&fixture);
+    let mut receipts = ClaudeReceipts::new(&session, "native-id");
+    let start = |id| json!({"session_id":"native-id","type":"stream_event","event":{"type":"message_start","message":{"id":id}}});
+    let delta = |parent| json!({"session_id":"native-id","parent_tool_use_id":parent,"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Generated"}}});
+    assert!(!receipts.is_progress(&start("old")));
+    receipts.acknowledge(vec![receipt_runtime::target("run", reactions::MessageKind::Correction, "new")]);
+    assert!(!receipts.is_progress(&delta(Value::Null)));
+    assert!(!receipts.is_progress(&start("old")));
+    assert!(!receipts.is_progress(&delta(Value::Null)));
+    assert!(!receipts.is_progress(&start("fresh")));
+    assert!(!receipts.is_progress(&delta(json!("child-call"))));
+    assert!(receipts.is_progress(&delta(Value::Null)));
 }
 
 async fn handle_control(
@@ -431,6 +547,7 @@ async fn handle_control(
     projection: &mut projection::Projection,
     queued: &mut VecDeque<Value>,
     signal: &mut watch::Receiver<bool>,
+    receipts: &mut ClaudeReceipts<'_>,
 ) -> Result<(), AgentError> {
     let id = event["request_id"]
         .as_str()
@@ -462,27 +579,31 @@ async fn handle_control(
     {
         projection.pause_generation(session)?;
     }
-    let operation = control_request(bridge, id, request, native_tool);
-    tokio::pin!(operation);
-    let response = loop {
-        tokio::select! {
-            biased;
-            _ = cancelled(signal) => return Err(AgentError::cancelled()),
-            result = &mut operation => break result?,
-            next = process.next_event() => {
-                let next = next.map_err(runtime_error)?.ok_or_else(|| runtime_error("O Claude encerrou durante uma solicitação de ferramenta. Verifique o resultado antes de repetir a ação.".into()))?;
-                if next["type"] == "control_cancel_request" && next["request_id"] == id { return Err(control_cancellation(signal)); }
-                if next["type"] == "control_request" || next["type"] == "result" {
-                    if queued.len() >= 64 { return Err(runtime_error("O Claude excedeu a fila de solicitações pendentes.".into())); }
-                    queued.push_back(next);
-                } else { projection.apply(session, &next)?; }
+    let response = {
+        let operation = control_request(bridge, id, request, native_tool);
+        tokio::pin!(operation);
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancelled(signal) => return Err(AgentError::cancelled()),
+                result = &mut operation => break result?,
+                next = process.next_event() => {
+                    let next = next.map_err(runtime_error)?.ok_or_else(|| runtime_error("O Claude encerrou durante uma solicitação de ferramenta. Verifique o resultado antes de repetir a ação.".into()))?;
+                    if next["type"] == "control_cancel_request" && next["request_id"] == id { return Err(control_cancellation(signal)); }
+                    if next["type"] == "control_request" || next["type"] == "result" {
+                        if queued.len() >= 64 { return Err(runtime_error("O Claude excedeu a fila de solicitações pendentes.".into())); }
+                        queued.push_back(next);
+                    } else { receipts.observe(&next); projection.apply(session, &next)?; }
+                }
             }
         }
     };
     control
         .respond_control(id, response)
         .await
-        .map_err(runtime_error)
+        .map_err(runtime_error)?;
+    receipts.acknowledge(std::mem::take(&mut bridge.tool_receipt_targets));
+    Ok(())
 }
 
 pub(super) async fn control_request(
@@ -683,7 +804,7 @@ pub(super) async fn execute_tool(
     if let Some(exec) = &bridge.execution {
         exec.deliver(bridge.session)?;
     }
-    let guidance = pending_input(bridge.session, &mut bridge.delivered_wire)?;
+    let guidance = take_pending_input(bridge.session, &mut bridge.delivered_wire)?;
     let mut content = vec![json!({"type":"text","text":replay})];
     // Keep schemas outside context-mode compaction and in the durable native
     // receipt, even when the CLI keeps its initial tools/list catalog.
@@ -695,8 +816,8 @@ pub(super) async fn execute_tool(
             content.push(json!({"type":"text","text":exec.context()?}));
         }
     }
-    if !guidance.is_empty() {
-        content.push(json!({"type":"text","text":format!("Additional live user guidance and Jarvis task state for the current execution. Incorporate it without repeating confirmed actions:\n{}", guidance.join("\n\n"))}));
+    if !guidance.text.is_empty() {
+        content.push(json!({"type":"text","text":format!("Additional live user guidance and Jarvis task state for the current execution. Incorporate it without repeating confirmed actions:\n{}", guidance.text.join("\n\n"))}));
     }
     if let Some(history) = bridge.refreshed_group_history()? {
         content.push(json!({"type":"text","text":history}));
@@ -724,6 +845,7 @@ pub(super) async fn execute_tool(
     core_runtime::record(bridge.session, bridge.context.take_activity())?;
     core_runtime::record(bridge.session, bridge.graft.take_activity())?;
     bridge.session.transition(turn_state::TurnPhase::Sampling)?;
+    bridge.tool_receipt_targets = guidance.targets;
     with_native_images(
         bridge,
         &tool.name,
@@ -746,7 +868,14 @@ fn with_native_images(
                 .extend(images),
             Err(error) => {
                 response["isError"] = json!(true);
-                response["content"] = json!([{"type":"text","text":error.message}]);
+                let blocks = response["content"].as_array_mut().ok_or_else(AgentError::internal)?;
+                let failure = json!({"type":"text","text":error.message});
+                // Only the tool result describes the missing image. Later blocks carry live input.
+                if let Some(tool_result) = blocks.first_mut() {
+                    *tool_result = failure;
+                } else {
+                    blocks.push(failure);
+                }
             }
         }
     } else if computer::driver::captures(name) && response["isError"] != true {

@@ -183,13 +183,14 @@ async fn start(
         bridge.clients.instructions()
     ));
     let existing = reference(&*session.data.lock().map_err(|_| AgentError::internal())?);
-    let (input, delivered, mut parts) = {
+    let (input, delivered, mut parts, receipt_targets) = {
         let data = session.data.lock().map_err(|_| AgentError::internal())?;
         let current = data.turns.last().ok_or_else(AgentError::internal)?;
         (
             bridge.with_bot_reference(initial_input(&data, existing.is_some())?),
             current.wire.len(),
             current.turn.parts.clone(),
+            current.wire.iter().flat_map(receipt_runtime::targets).collect(),
         )
     };
     let owner = bridge
@@ -278,7 +279,7 @@ async fn start(
         &control,
         &account,
         &native_id,
-        &mut input,
+        (&mut input, receipt_targets),
         &mut server,
         active,
     )
@@ -301,7 +302,7 @@ async fn drive(
     control: &MuseControl,
     account: &Value,
     native_id: &str,
-    input: &mut Value,
+    input: (&mut Value, Vec<reactions::MessageTarget>),
     server: &mut server::Server,
     active: &mut Option<(String, String)>,
 ) -> Result<(), AgentError> {
@@ -317,6 +318,7 @@ async fn drive(
     let mut feedback_seen = HashSet::new();
     let mut hook_continuations = 0;
     let mut reply = String::new();
+    let (input, mut receipt_targets) = input;
     loop {
         let turn = begin_turn(
             control,
@@ -327,6 +329,8 @@ async fn drive(
         .await?;
         *active = Some((native_id.into(), turn.clone()));
         session.transition(turn_state::TurnPhase::Sampling)?;
+        let mut receipts = MuseReceipts::new(session, native_id, &turn);
+        receipts.progress.acknowledge(std::mem::take(&mut receipt_targets));
         loop {
             let mut unmatched = VecDeque::new();
             while let Some(call) = pending.pop_front() {
@@ -369,15 +373,19 @@ async fn drive(
                                 result = &mut operation => break result?,
                                 next = process.next_event() => {
                                     let event = next.map_err(error)?.ok_or_else(|| error("O Muse encerrou durante uma ferramenta. Confira o resultado antes de tentar novamente."))?;
-                                    if event["method"] == "turn/completed" && event["params"]["sessionId"] == native_id {
+                                    if event["method"] == "turn/completed" && event["params"]["sessionId"] == native_id && event["params"]["turnId"] == turn {
                                         return Err(error("O Muse encerrou o turno antes de confirmar a ferramenta. O resultado do Mutira foi preservado."));
                                     }
                                     apply_event(session, control, home, account, native_id, &turn, &event, &mut projection, &mut messages, &mut native_calls, &mut reply).await?;
+                                    if !*signal.borrow() { receipts.observe(&event); }
                                 }
                             }
                         }
                     };
-                    let _ = call.reply.send(result);
+                    let targets = std::mem::take(&mut bridge.tool_receipt_targets);
+                    if call.reply.send(result).is_ok() && !targets.is_empty() {
+                        receipts.tools.insert(id.clone(), targets);
+                    }
                 } else if candidates.len() > 1 || call.received.elapsed() >= Duration::from_secs(5)
                 {
                     used.extend(candidates);
@@ -406,6 +414,7 @@ async fn drive(
                         break;
                     }
                     apply_event(session, control, home, account, native_id, &turn, &event, &mut projection, &mut messages, &mut native_calls, &mut reply).await?;
+                    if !*signal.borrow() { receipts.observe(&event); }
                 }
             }
         }
@@ -413,27 +422,27 @@ async fn drive(
         if let Some(exec) = &bridge.execution {
             exec.deliver(session)?;
         }
-        let mut continuation = claude_executor::pending_input(session, &mut bridge.delivered_wire)?;
-        if let Some(feedback) = bridge.completion_feedback(&continuation).await? {
+        let mut continuation = claude_executor::take_pending_input(session, &mut bridge.delivered_wire)?;
+        if let Some(feedback) = bridge.completion_feedback(&continuation.text).await? {
             if !feedback_seen.insert(feedback.clone()) {
                 return Err(error(
                     "O Muse encerrou sem cumprir o contrato da tarefa. O progresso foi preservado.",
                 ));
             }
-            continuation.push(feedback);
+            continuation.text.push(feedback);
         }
-        continuation.extend(claude_executor::pending_input(
+        continuation.extend(claude_executor::take_pending_input(
             session,
             &mut bridge.delivered_wire,
         )?);
-        if continuation.is_empty() && session.continue_for_auxiliary()? {
+        if continuation.text.is_empty() && session.continue_for_auxiliary()? {
             queue::inject_pending_auxiliary(session, bridge.runtime.home).await?;
-            continuation.extend(claude_executor::pending_input(
+            continuation.extend(claude_executor::take_pending_input(
                 session,
                 &mut bridge.delivered_wire,
             )?);
         }
-        if continuation.is_empty()
+        if continuation.text.is_empty()
             && check_completion_hooks(
                 session,
                 &bridge.manual_hooks,
@@ -444,12 +453,12 @@ async fn drive(
             )
             .await?
         {
-            continuation.extend(claude_executor::pending_input(
+            continuation.extend(claude_executor::take_pending_input(
                 session,
                 &mut bridge.delivered_wire,
             )?);
         }
-        if continuation.is_empty() {
+        if continuation.text.is_empty() {
             bridge
                 .context
                 .hooks
@@ -457,7 +466,70 @@ async fn drive(
                 .await?;
             return Ok(());
         }
-        *input = json!([{"type":"text","text":continuation.join("\n\n")}]);
+        *input = json!([{"type":"text","text":continuation.text.join("\n\n")}]);
+        receipt_targets = continuation.targets;
+    }
+}
+
+struct MuseReceipts<'a> {
+    progress: receipt_runtime::Progress<'a>,
+    session: &'a str,
+    turn: &'a str,
+    tools: HashMap<String, Vec<reactions::MessageTarget>>,
+    observed: HashSet<String>,
+    fresh: HashSet<String>,
+}
+
+impl<'a> MuseReceipts<'a> {
+    fn new(session: &'a Session, native_id: &'a str, turn: &'a str) -> Self {
+        Self { progress: receipt_runtime::Progress::new(session), session: native_id, turn, tools: HashMap::new(), observed: HashSet::new(), fresh: HashSet::new() }
+    }
+
+    fn observe(&mut self, event: &Value) {
+        let params = &event["params"];
+        let item = &params["item"];
+        if params["sessionId"] != self.session {
+            return;
+        }
+        let nonempty = |value: &Value| value.as_str().is_some_and(|text| !text.trim().is_empty());
+        if event["method"] == "item/delta" {
+            if params["itemId"].as_str().is_some_and(|id| self.fresh.contains(id))
+                && params["turnId"].as_str().is_none_or(|turn| turn == self.turn)
+                && params["field"] == "text" && nonempty(&params["delta"])
+            {
+                self.progress.seen();
+            }
+            return;
+        }
+        if !matches!(event["method"].as_str(), Some("item/started" | "item/completed"))
+            || item["turnId"].as_str().or_else(|| params["turnId"].as_str()) != Some(self.turn)
+        {
+            return;
+        }
+        let Some(id) = item["itemId"].as_str().filter(|id| !id.is_empty()) else { return };
+        if item["kind"] == "toolCall" {
+            if event["method"] == "item/completed" && item["status"] == "completed" {
+                if let Some(targets) = self.tools.remove(id) {
+                    // Native settlement of this exact tool proves the bridge result reached Muse.
+                    self.fresh.clear();
+                    self.progress.acknowledge(targets);
+                    return;
+                }
+            }
+            if self.observed.insert(id.into()) && wire::tool(item).is_some() {
+                self.progress.seen();
+            }
+        } else if matches!(item["kind"].as_str(), Some("reasoning" | "agentMessage")) {
+            if self.observed.insert(id.into()) {
+                self.fresh.insert(id.into());
+            }
+            if self.fresh.contains(id) && nonempty(&item["text"]) {
+                self.progress.seen();
+            }
+            if event["method"] == "item/completed" {
+                self.fresh.remove(id);
+            }
+        }
     }
 }
 
@@ -512,6 +584,11 @@ async fn apply_event(
         return Ok(());
     }
     let method = event["method"].as_str().unwrap_or_default();
+    if method.starts_with("item/")
+        && params["item"]["turnId"].as_str().or_else(|| params["turnId"].as_str()).is_some_and(|id| id != native_turn)
+    {
+        return Ok(());
+    }
     if method == "session/tokenUsage" {
         if params["sessionId"] != native_id || params["turnId"] != native_turn {
             return Ok(());

@@ -64,8 +64,8 @@ impl Session {
             return Err(AgentError::storage());
         }
         if !data.active.as_ref().is_some_and(|active| {
-            active.id == run_id && active.accepts_auxiliary() && active.accepts_interaction()
-        }) {
+            active.id == run_id && active.accepts_bot_message()
+        }) || message.bot_speaker.as_ref().is_some_and(|speaker| has_scheduled_bot(&data, speaker)) {
             return Ok(None);
         }
         let mut turn = data
@@ -74,11 +74,14 @@ impl Session {
             .filter(|last| last.turn.id == run_id)
             .cloned()
             .ok_or_else(AgentError::internal)?;
-        append_worker_direction(&mut turn, message);
+        append_worker_direction(&mut turn, message.clone());
         self.persist_turn(&mut data, &turn)?;
         *data.turns.last_mut().ok_or_else(AgentError::internal)? = turn;
         data.revision = next_revision();
-        Ok(Some(self.snapshot_data(&data)))
+        let snapshot = self.snapshot_data(&data);
+        drop(data);
+        self.track_correction(run_id, &message);
+        Ok(Some(snapshot))
     }
 
     pub(super) fn enqueue_bot_correction(
@@ -88,18 +91,35 @@ impl Session {
         parts: &[skill_input::MessagePart],
     ) -> Result<Option<QueuedMessage>, AgentError> {
         let mut data = self.data.lock().map_err(|_| AgentError::internal())?;
+        let message = self.enqueue_bot_correction_locked(&mut data, speaker, content, parts)?;
+        drop(data);
+        if let Some(message) = &message {
+            if let Some(turn_id) = &message.auxiliary_for {
+                self.track_correction(turn_id, message);
+            }
+        }
+        Ok(message)
+    }
+
+    fn enqueue_bot_correction_locked(
+        &self,
+        data: &mut SessionData,
+        speaker: &bot_runtime::Speaker,
+        content: &str,
+        parts: &[skill_input::MessagePart],
+    ) -> Result<Option<QueuedMessage>, AgentError> {
         if self.journal_maintenance.load(Ordering::Acquire) {
             return Err(journal_maintenance::maintenance_error());
         }
         let Some(active) = data
             .active
             .as_ref()
-            .filter(|active| active.accepts_auxiliary())
+            .filter(|active| active.accepts_bot_message())
         else {
             return Ok(None);
         };
         let last = data.turns.last().ok_or_else(AgentError::internal)?;
-        if last
+        if last.turn.id != active.id || has_scheduled_bot(data, speaker) || last
             .turn
             .bot_speaker
             .as_ref()
@@ -125,7 +145,7 @@ impl Session {
         };
         let mut queue = data.extras.queue.clone();
         queue.push(message.clone());
-        self.checkpoint(&mut data, "queue_checkpoint", &queue)?;
+        self.checkpoint(data, "queue_checkpoint", &queue)?;
         data.extras.queue = queue;
         data.revision = next_revision();
         Ok(Some(message))
@@ -153,7 +173,8 @@ impl Session {
         if data
             .active
             .as_ref()
-            .is_none_or(|active| active.id != run_id)
+            .is_none_or(|active| active.id != run_id || !active.accepts_bot_message())
+            || has_scheduled_bot(&data, speaker)
         {
             return Ok(false);
         }
@@ -168,13 +189,28 @@ impl Session {
         else {
             return Ok(false);
         };
-        let Some(message) = worker.enqueue_bot_correction(speaker, content, parts)? else {
+        let mut worker_data = worker.data.lock().map_err(|_| AgentError::internal())?;
+        if worker_data.turns.last().and_then(|turn| turn.wire.first())
+            .is_none_or(|item| item["_jarvis_root_turn_id"] != run_id) {
+            return Ok(false);
+        }
+        let Some(message) = worker.enqueue_bot_correction_locked(&mut worker_data, speaker, content, parts)? else {
             return Ok(false);
         };
-        append_worker_direction(&mut turn, message);
-        self.persist_turn(&mut data, &turn)?;
+        append_worker_direction(&mut turn, message.clone());
+        if let Err(error) = self.persist_turn(&mut data, &turn) {
+            let mut queue = worker_data.extras.queue.clone();
+            queue.retain(|queued| queued.id != message.id);
+            if worker.checkpoint(&mut worker_data, "queue_checkpoint", &queue).is_ok() {
+                worker_data.extras.queue = queue;
+            }
+            return Err(error);
+        }
         *data.turns.last_mut().ok_or_else(AgentError::internal)? = turn;
         data.revision = next_revision();
+        drop(data);
+        drop(worker_data);
+        self.track_correction(run_id, &message);
         Ok(true)
     }
 
@@ -200,10 +236,11 @@ impl Session {
         if self.journal_maintenance.load(Ordering::Acquire) {
             return Err(journal_maintenance::maintenance_error());
         }
-        let signal =
-            self.reserve_routed_locked(&mut data, content, options, None, parts, speaker)?;
+        let signal = self.reserve_routed_locked(&mut data, content, options, None, parts, speaker.map(|bot| (bot, true)))?;
         // The old interrupted turn remains in the journal; only explicit user retry can resume it.
         data.recovery = None;
+        drop(data);
+        self.track_opening();
         Ok(signal)
     }
 
@@ -340,9 +377,10 @@ impl Session {
             validate_next_queued_executor(&data)?;
         }
         if data.active.is_none() && data.recovery.is_none() && data.extras.queue.is_empty() {
-            return self
-                .reserve_routed_locked(&mut data, content, options, None, parts, bot_speaker)
-                .map(Some);
+            let signal = self.reserve_routed_locked(&mut data, content, options, None, parts, bot_speaker.map(|bot| (bot, true)))?;
+            drop(data);
+            self.track_opening();
+            return Ok(Some(signal));
         }
         if data.extras.queue.len() >= 20 {
             return Err(AgentError::new(
@@ -366,13 +404,13 @@ impl Session {
         }
         options.approval_mode = ApprovalMode::Yolo;
         options.executor.require_available()?;
-        let auxiliary_for = if correction {
+        let auxiliary_for = if correction && bot_speaker.as_ref().is_some_and(|speaker| !has_scheduled_bot(&data, speaker)) {
             data.active
                 .as_ref()
-                .filter(|active| active.accepts_auxiliary())
-                .filter(|_| {
+                .filter(|active| active.accepts_bot_message())
+                .filter(|active| {
                     data.turns.last().is_some_and(|turn| {
-                        turn.turn.bot_speaker.as_ref().map(|speaker| &speaker.id)
+                        turn.turn.id == active.id && turn.turn.bot_speaker.as_ref().map(|speaker| &speaker.id)
                             == bot_speaker.as_ref().map(|speaker| &speaker.id)
                     })
                 })
@@ -385,7 +423,7 @@ impl Session {
             .as_ref()
             .and_then(|_| data.turns.last().map(|turn| turn.turn.steps.len()));
         let mut queue = data.extras.queue.clone();
-        queue.push(QueuedMessage {
+        let message = QueuedMessage {
             id: library::new_id()?,
             content,
             options,
@@ -394,10 +432,15 @@ impl Session {
             auxiliary_for,
             sent_at,
             after_step,
-        });
+        };
+        queue.push(message.clone());
         self.checkpoint(&mut data, "queue_checkpoint", &queue)?;
         data.extras.queue = queue;
         data.revision = next_revision();
+        drop(data);
+        if let Some(turn_id) = &message.auxiliary_for {
+            self.track_correction(turn_id, &message);
+        }
         Ok(None)
     }
 
@@ -438,9 +481,11 @@ impl Session {
             message.options,
             Some(message.id),
             message.parts,
-            message.bot_speaker,
+            message.bot_speaker.map(|bot| (bot, true)),
         )?;
         data.extras.queue.remove(index);
+        drop(data);
+        self.track_opening();
         Ok(Some(signal))
     }
 
@@ -581,7 +626,7 @@ impl Session {
                 )
             })?;
         if let Some(destination) = data.extras.queue[index].bot_speaker.as_ref() {
-            if data
+            if !active.accepts_bot_message() || data
                 .turns
                 .last()
                 .and_then(|stored| stored.turn.bot_speaker.as_ref())
@@ -594,14 +639,22 @@ impl Session {
         queue[index].auxiliary_for = Some(turn_id);
         queue[index].sent_at = Some(now());
         queue[index].after_step = Some(data.turns.last().map_or(0, |turn| turn.turn.steps.len()));
+        let message = queue[index].clone();
         self.checkpoint(&mut data, "queue_checkpoint", &queue)?;
         data.extras.queue = queue;
         data.revision = next_revision();
+        drop(data);
+        if let Some(turn_id) = &message.auxiliary_for {
+            self.track_correction(turn_id, &message);
+        }
         Ok(true)
     }
 
     fn pending_auxiliary(&self) -> Result<(String, Vec<QueuedMessage>), AgentError> {
         let data = self.data.lock().map_err(|_| AgentError::internal())?;
+        if data.storage_failed {
+            return Err(AgentError::storage());
+        }
         let turn_id = data
             .active
             .as_ref()
@@ -629,20 +682,20 @@ impl Session {
         if !data
             .active
             .as_ref()
-            .is_some_and(|active| active.id == turn_id)
+            .is_some_and(|active| active.id == turn_id && active.accepts_interaction())
         {
             return Err(AgentError::cancelled());
         }
-        let available: std::collections::HashSet<_> = data
+        let available: HashMap<_, _> = data
             .extras
             .queue
             .iter()
             .filter(|message| message.auxiliary_for(turn_id))
-            .map(|message| message.id.as_str())
+            .map(|message| (message.id.as_str(), message))
             .collect();
         let delivered: Vec<_> = rendered
             .into_iter()
-            .filter(|(id, _, _)| available.contains(id.as_str()))
+            .filter(|(id, _, _)| available.contains_key(id.as_str()))
             .collect();
         if delivered.is_empty() {
             return Ok(());
@@ -660,13 +713,23 @@ impl Session {
         } else {
             "Orientação adicional do usuário recebida enquanto esta execução estava em andamento. Incorpore-a ao trabalho atual sem descartar o contexto nem repetir ações já concluídas:"
         };
+        let public_turn_id = current.wire.first()
+            .and_then(|item| item["_jarvis_root_turn_id"].as_str())
+            .unwrap_or(turn_id)
+            .to_owned();
+        let mut receipts = vec![];
         for (id, content, activities) in &delivered {
-            current.wire.push(json!({
+            let mut item = json!({
                 "role": "user",
                 "_jarvis_auxiliary": true,
                 "_jarvis_queue_id": id,
                 "content": format!("{guidance}\n{content}"),
-            }));
+            });
+            if let Some(message) = available.get(id.as_str()).filter(|message| message.bot_speaker.is_some()) {
+                receipt_runtime::tag(&mut item, &receipt_runtime::target(&public_turn_id, reactions::MessageKind::Correction, id));
+                receipts.push((*message).clone());
+            }
+            current.wire.push(item);
             if !activities.is_empty() {
                 if current.turn.steps.is_empty() {
                     current.turn.steps.push(Step::default());
@@ -699,6 +762,9 @@ impl Session {
         let snapshot = self.snapshot_data(&data);
         data.last_emit = std::time::Instant::now();
         drop(data);
+        for message in receipts {
+            self.track_correction(&public_turn_id, &message);
+        }
         (self.emit)(snapshot);
         Ok(())
     }
@@ -733,9 +799,15 @@ impl Session {
             active.transition(turn_state::TurnPhase::Draining);
         }
         let mut queue = data.extras.queue.clone();
+        let root_turn_id = data.turns.last().and_then(|turn| turn.wire.first())
+            .and_then(|item| item["_jarvis_root_turn_id"].as_str()).map(str::to_owned);
+        let mut unavailable = vec![];
         let mut restored = false;
         for message in &mut queue {
             if message.auxiliary_for(&turn_id) {
+                if let (Some(public_turn), Some(speaker)) = (&root_turn_id, &message.bot_speaker) {
+                    unavailable.push((receipt_runtime::target(public_turn, reactions::MessageKind::Correction, &message.id), speaker.clone(), message.clone()));
+                }
                 message.auxiliary_for = None;
                 restored = true;
             }
@@ -745,8 +817,21 @@ impl Session {
             data.extras.queue = queue;
             data.revision = next_revision();
         }
+        drop(data);
+        if let Some(store) = &self.receipts {
+            for (target, speaker, message) in unavailable {
+                self.track_correction(&target.turn_id, &message);
+                store.advance(&[target], &speaker, message_receipts::Stage::Unavailable);
+            }
+        }
         Ok(())
     }
+}
+
+fn has_scheduled_bot(data: &SessionData, speaker: &bot_runtime::Speaker) -> bool {
+    data.extras.queue.iter().any(|message| {
+        message.scheduled() && message.bot_speaker.as_ref().is_some_and(|bot| bot.id == speaker.id)
+    })
 }
 
 fn append_worker_direction(turn: &mut StoredTurn, mut message: QueuedMessage) {
@@ -1001,6 +1086,38 @@ mod tests {
     use super::*;
     use crate::agent::tests::Fixture;
     use std::fs;
+
+    #[tokio::test]
+    async fn bot_receipt_uses_the_visible_turn_and_queue_identity_at_the_right_boundary() {
+        let fixture = Fixture::new();
+        let session = crate::agent::tests::session(&fixture);
+        let bot = bot_runtime::Speaker { id: "bot".into(), name: "Bot".into() };
+        session.submit_bot_message("Open".into(), tests_options(), vec![], bot.clone(), false).unwrap();
+        let opening_id = session.snapshot().unwrap().active_turn_id.unwrap();
+        let current = session.data.lock().unwrap().turns[0].clone();
+        assert_eq!(receipt_runtime::targets(&current.wire[0])[0].message_id, opening_id);
+
+        session.transition(turn_state::TurnPhase::WaitingForUser).unwrap();
+        assert!(session.enqueue_bot_correction(&bot, "Waiting for a decision", &[]).unwrap().is_none());
+        session.transition(turn_state::TurnPhase::Sampling).unwrap();
+        let instant = session.enqueue_bot_correction(&bot, "Safe live input", &[]).unwrap().unwrap();
+        inject_pending_auxiliary(&session, &fixture.root).await.unwrap();
+        let (saved, _) = journal::read_only(&session.journal).unwrap();
+        let targets = receipt_runtime::targets(saved[0].wire.last().unwrap());
+        assert_eq!(targets[0].turn_id, opening_id);
+        assert_eq!(targets[0].message_id, instant.id);
+        assert!(matches!(targets[0].kind, reactions::MessageKind::Correction));
+
+        assert!(session.submit_bot_message("Queued input".into(), tests_options(), vec![], bot.clone(), false).unwrap().is_none());
+        let queued_id = session.snapshot().unwrap().queued_messages[0].id.clone();
+        assert!(session.enqueue_bot_correction(&bot, "An instant send cannot overtake", &[]).unwrap().is_none());
+        finish(&session, Ok(()));
+        session.reserve_next().unwrap().unwrap();
+        let (saved, _) = journal::read_only(&session.journal).unwrap();
+        let target = receipt_runtime::targets(&saved[1].wire[0]).pop().unwrap();
+        assert_eq!(target.turn_id, queued_id);
+        assert!(matches!(target.kind, reactions::MessageKind::User));
+    }
 
     #[test]
     fn beads_import_follow_up_is_queued_once_behind_earlier_requests() {

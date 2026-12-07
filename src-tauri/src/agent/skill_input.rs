@@ -97,7 +97,7 @@ async fn load_authorized(
         render_authorized(home, &session.root, &content, &parts, snapshot).await?;
     session.update(true, |data| {
         let turn = data.turns.last_mut().unwrap();
-        turn.wire[0] = json!({"role":"user", "content": rendered});
+        turn.wire[0]["content"] = json!(rendered);
         if !activities.is_empty() {
             if turn.turn.steps.is_empty() {
                 turn.turn.steps.push(Step::default());

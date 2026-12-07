@@ -262,11 +262,12 @@ export function Home({ initialBots }: { initialBots?: BotsSnapshot } = {}) {
   const selectedGroup = botWorkspace.selectedGroup;
   const selectedProjectChat = botWorkspace.selectedProjectChat;
   const groupProject = library.snapshot?.projects.find(project => project.id === selectedGroup?.id);
-  const groupMembers = selectedProjectChat ? [] : bots?.bots.filter(bot => selectedGroup?.memberBotIds.includes(bot.id)) ?? [];
-  const groupHeaderMembers = [...groupMembers].sort((left, right) => Number(botMotions.has(right.id)) - Number(botMotions.has(left.id))).slice(0, 3);
+  const groupMembers = bots?.bots.filter(bot => selectedGroup?.memberBotIds.includes(bot.id)) ?? [];
+  const conversationMembers = selectedProjectChat ? [] : groupMembers;
+  const groupHeaderMembers = [...conversationMembers].sort((left, right) => Number(botMotions.has(right.id)) - Number(botMotions.has(left.id))).slice(0, 3);
   const selectedBot = botWorkspace.selectedBot;
-  const recipient = selectedBot ?? groupMembers.find(bot => bot.id === selectedGroup?.adminBotId);
-  const botConversation = recipient && bots ? { recipient, members: groupMembers, bots: bots.bots, welcome: selectedProjectChat ? undefined : selectedGroup?.welcome } : undefined;
+  const recipient = selectedBot ?? conversationMembers.find(bot => bot.id === selectedGroup?.adminBotId);
+  const botConversation = recipient && bots ? { recipient, members: conversationMembers, bots: bots.bots, welcome: selectedProjectChat ? undefined : selectedGroup?.welcome } : undefined;
   const openingError = botWorkspace.openingError;
   const identity = selectedBot ? { name: selectedGroup ? `${selectedBot.name} · ${selectedGroup.name}` : selectedBot.name, participants: [selectedBot], group: false } : selectedGroup ? { name: selectedGroup.name, participants: groupHeaderMembers, group: true } : null;
   const chatSnapshot = chat.snapshot?.conversationId === conversationId ? chat.snapshot : null;
@@ -316,7 +317,13 @@ export function Home({ initialBots }: { initialBots?: BotsSnapshot } = {}) {
   const rightDetails = activeDetails?.kind === "group" && selectedGroup && groupProject ? (
     <ConversationDetails name={selectedGroup.name} title="Opções do grupo" onClose={closeDetails}>
       <Suspense fallback={<DocumentSkeleton label="Carregando opções do grupo" />}>
-        <ProjectOptions key={groupProject.id} project={groupProject} projectUpdater={library} onEditMembers={() => botWorkspace.showEditor({ kind: "group", id: selectedGroup.id })} />
+        <ProjectOptions key={groupProject.id} project={groupProject} projectUpdater={library} group={{
+          members: groupMembers,
+          adminBotId: selectedGroup.adminBotId,
+          pending: botWorkspace.pending,
+          onEditBot: id => botWorkspace.showEditor({ kind: "bot", id }),
+          onEditMembers: () => botWorkspace.showEditor({ kind: "group", id: selectedGroup.id }),
+        }} />
       </Suspense>
     </ConversationDetails>
   ) : activeDetails?.kind === "bot" && selectedBot && conversationId ? (

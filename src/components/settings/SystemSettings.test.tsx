@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
 const call = vi.mocked(invoke);
 const initial: SystemSnapshot = {
-  preferences: { operationMode: "supervised", preventSleep: "off", closeBehavior: "tray", notifications: false, companionEnabled: false, messagePredictionsEnabled: true, askUserTimeoutSeconds: 30, responseLanguage: "pt-BR", terminal: { shell: null, arguments: [], fontFamily: null, fontSize: 13 }, browser: { mode: "embedded", application: "chrome" } },
+  preferences: { operationMode: "supervised", preventSleep: "off", closeBehavior: "tray", notifications: false, companionEnabled: false, messagePredictionsEnabled: true, askUserTimeoutSeconds: 30, responseLanguage: "pt-BR", chatSendMode: "queued", terminal: { shell: null, arguments: [], fontFamily: null, fontSize: 13 }, browser: { mode: "embedded", application: "chrome" } },
   sleepInhibited: false,
   sleepError: null,
   notificationError: null,
@@ -151,6 +151,24 @@ describe("system preferences", () => {
     expect(within(panel).getByRole("combobox", { name: "Impedir repouso" })).toHaveAttribute("data-size", "sm");
     expect(within(panel).getByRole("switch", { name: "Notificações do sistema" })).toHaveAttribute("data-size", "sm");
     expect(screen.getByRole("spinbutton", { name: "Tempo para resposta recomendada" })).toBeVisible();
+  });
+  it("shows the legacy queued default and saves instant Bot sends by keyboard", async () => {
+    const user = userEvent.setup();
+    call.mockResolvedValue({ ...initial, preferences: { ...initial.preferences, chatSendMode: undefined } });
+    render(<SystemSettings />);
+    const group = await screen.findByRole("region", { name: "Preferências das conversas" });
+    const control = within(group).getByRole("combobox", { name: "Envio de mensagens aos bots" });
+    expect(control).toHaveTextContent("Em fila");
+    expect(control).toHaveAccessibleDescription(/próximo ponto seguro/);
+    const preferences = { ...initial.preferences, chatSendMode: "instant" };
+    call.mockResolvedValue({ ...initial, preferences });
+    act(() => control.focus());
+    await user.keyboard("{Enter}");
+    const instant = await screen.findByRole("option", { name: "Instantâneo" });
+    act(() => instant.focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(call).toHaveBeenLastCalledWith("save_system_preferences", { preferences }));
+    expect(control).toHaveTextContent("Instantâneo");
   });
   it("enables and disables the Windows dock independently of the close behavior", async () => {
     const windows: SystemSnapshot = { ...initial, traySupported: true, preferences: { ...initial.preferences, closeBehavior: "exit" } };

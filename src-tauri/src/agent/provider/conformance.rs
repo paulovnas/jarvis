@@ -17,6 +17,28 @@ const PROVIDERS: [FixtureProvider; 4] = [
     FixtureProvider::CustomMessages,
 ];
 
+#[test]
+fn request_acceptance_precedes_meaningful_progress_and_rejection_never_accepts() {
+    let mut output = StreamOutput::default();
+    let mut milestones = vec![];
+    let mut observe = |delta| {
+        if matches!(delta, Delta::RequestAccepted) {
+            milestones.push("delivered");
+        }
+        if retry::has_progress(&delta) {
+            milestones.push("seen");
+        }
+        Ok(())
+    };
+    let failed = json!({"type":"error","error":{"message":"Rejected"}});
+    assert!(stream_event(&mut output, &failed, &mut observe).is_err());
+    let accepted = json!({"type":"response.created","response":{"id":"next","status":"in_progress"}});
+    assert!(stream_event(&mut output, &accepted, &mut observe).unwrap().is_none());
+    let delta = json!({"type":"response.output_text.delta","delta":"Generated"});
+    assert!(stream_event(&mut output, &delta, &mut observe).unwrap().is_none());
+    assert_eq!(milestones, ["delivered", "seen"]);
+}
+
 fn options(model: &str) -> TurnOptions {
     TurnOptions {
         service_tier: None,
@@ -241,6 +263,7 @@ async fn interrupted_turn_compacts_reloads_and_continues_through_the_transport()
         journal_maintenance: Default::default(),
         writer,
         transports: Default::default(),
+        receipts: None,
         emit: Arc::new(|_| {}),
         data: Mutex::new(super::super::SessionData {
             turns: replay.turns,

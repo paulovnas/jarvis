@@ -31,6 +31,7 @@ pub(in crate::agent) struct Bridge<'a> {
     computer_driver: Option<computer::driver::TurnDriver>,
     pub prompt: String,
     pub delivered_wire: usize,
+    pub tool_receipt_targets: Vec<reactions::MessageTarget>,
     pub request_scope: String,
 }
 
@@ -328,6 +329,7 @@ impl<'a> Bridge<'a> {
             computer_driver,
             prompt,
             delivered_wire: 0,
+            tool_receipt_targets: vec![],
             request_scope: crate::claude::new_session_id().map_err(super::runtime_error)?,
         })
     }
@@ -1294,6 +1296,7 @@ pub(in crate::agent) mod tests {
             computer_driver: None,
             prompt: String::new(),
             delivered_wire: 0,
+            tool_receipt_targets: vec![],
             request_scope: "gateway-test".into(),
         }
     }

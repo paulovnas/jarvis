@@ -358,6 +358,7 @@ async fn receive(
     if !response.status().is_success() {
         return Err(http_failure(&mut response, &mut signal, true).await);
     }
+    on_delta(Delta::RequestAccepted)?;
     let mut parser = Sse::default();
     let mut completions = completions::Stream::default();
     let mut messages = messages::Stream::default();

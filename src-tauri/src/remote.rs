@@ -730,7 +730,7 @@ fn mutation(method: &str) -> Option<bool> {
     match method {
         "library" | "chat" | "history" | "beads" | "choices" | "usage" => Some(false),
         "message" | "question" | "approval" | "validation" | "authoring" | "cancel"
-        | "queue_edit" | "queue_delete" | "queue_send_now" | "chat_model" => Some(true),
+        | "queue_edit" | "queue_delete" | "queue_send_now" | "chat_model" | "messages_seen" => Some(true),
         _ => None,
     }
 }

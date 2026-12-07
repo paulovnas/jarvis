@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn chat_send_mode_defaults_to_queue_and_round_trips_instant() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("system.json");
+    std::fs::write(&path, r#"{"preventSleep":"active"}"#).unwrap();
+    let mut store = Store::open(path.clone()).unwrap();
+    assert_eq!(store.preferences.chat_send_mode, ChatSendMode::Queued);
+    store.save(Preferences {
+        chat_send_mode: ChatSendMode::Instant,
+        ..store.preferences.clone()
+    }).unwrap();
+    let mut store = Store::open(path.clone()).unwrap();
+    assert_eq!(store.preferences.chat_send_mode, ChatSendMode::Instant);
+    assert_eq!(store.preferences.prevent_sleep, SleepMode::Active);
+    store.save(Preferences {
+        chat_send_mode: ChatSendMode::Queued,
+        ..store.preferences.clone()
+    }).unwrap();
+    let disk = std::fs::read_to_string(&path).unwrap();
+    assert!(!disk.contains("chatSendMode"));
+    assert_eq!(Store::open(path).unwrap().preferences.chat_send_mode, ChatSendMode::Queued);
+}
+
+#[test]
 fn brand_accent_defaults_for_old_preferences_and_persists_custom_color() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("system.json");
@@ -435,6 +458,7 @@ fn preferences_restore_all_modes_without_touching_layout() {
     for mode in [SleepMode::Active, SleepMode::Open, SleepMode::Off] {
         let preferences = Preferences {
             operation_mode: OperationMode::Supervised,
+            chat_send_mode: ChatSendMode::Queued,
             accent_color: "#79b5fa".into(),
             user_display_name: "Paulo".into(),
             prevent_sleep: mode,
@@ -483,6 +507,7 @@ fn unreadable_preferences_are_preserved_and_failed_saves_do_not_change_runtime()
     assert!(store
         .save(Preferences {
             operation_mode: OperationMode::Supervised,
+            chat_send_mode: ChatSendMode::Instant,
             accent_color: DEFAULT_ACCENT_COLOR.into(),
             user_display_name: String::new(),
             prevent_sleep: SleepMode::Open,

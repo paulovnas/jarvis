@@ -208,10 +208,26 @@ pub(crate) enum OperationMode {
     Yolo,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ChatSendMode {
+    #[default]
+    Queued,
+    Instant,
+}
+
+impl ChatSendMode {
+    fn is_queued(&self) -> bool {
+        *self == Self::Queued
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Preferences {
     pub(crate) operation_mode: OperationMode,
+    #[serde(skip_serializing_if = "ChatSendMode::is_queued")]
+    pub(crate) chat_send_mode: ChatSendMode,
     pub(crate) accent_color: String,
     pub(crate) user_display_name: String,
     pub prevent_sleep: SleepMode,
@@ -250,6 +266,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             operation_mode: OperationMode::default(),
+            chat_send_mode: ChatSendMode::default(),
             accent_color: DEFAULT_ACCENT_COLOR.into(),
             user_display_name: String::new(),
             prevent_sleep: SleepMode::Off,

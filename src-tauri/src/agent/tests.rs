@@ -927,6 +927,7 @@ pub(super) fn session_with_id(fixture: &Fixture, id: &str) -> Arc<Session> {
         journal_maintenance: Default::default(),
         writer,
         transports: Default::default(),
+        receipts: None,
         emit: Arc::new(|_| {}),
         data: Mutex::new(SessionData {
             turns: vec![],
@@ -2773,6 +2774,7 @@ fn ipc_snapshot_never_contains_provider_replay_or_credentials() {
         writer: session_writer::SessionWriter::start(journal.clone(), "conversation".into(), None)
             .unwrap(),
         transports: Default::default(),
+        receipts: None,
         emit: Arc::new(|_| {}),
         data: Mutex::new(SessionData {
             revision: 3,

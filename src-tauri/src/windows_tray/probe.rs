@@ -10,7 +10,6 @@ fn native_menu_labels(menu: &Menu<tauri::DynRuntime>) -> Result<Vec<String>, Str
         GetMenuItemCount, GetMenuStringW, MF_BYPOSITION,
     };
     let handle = menu.hpopupmenu().map_err(|e| e.to_string())? as *mut std::ffi::c_void;
-    // Muda's text getter removes the tab-separated right column; inspect the actual Win32 labels.
     let count = unsafe { GetMenuItemCount(handle) };
     if count < 0 {
         return Err("Could not inspect the native menu".into());
@@ -107,22 +106,7 @@ async fn check(app: &tauri::AppHandle, preferences: &std::path::Path) -> Result<
     if tray.rect().map_err(|e| e.to_string())?.is_none() {
         return Err("The operating system did not register the tray icon".into());
     }
-    let menu = build_menu(
-        app,
-        &Chats {
-            running: vec![Chat {
-                id: "running".into(),
-                title: "Uma conversa muito longa para caber aqui".into(),
-                project: "Um projeto muito comprido".into(),
-            }],
-            recent: vec![Chat {
-                id: "recent".into(),
-                title: "Conversa recente".into(),
-                project: "Global".into(),
-            }],
-        },
-    )
-    .map_err(|e| e.to_string())?;
+    let menu = build_menu(app).map_err(|e| e.to_string())?;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let inspected = menu.clone();
     app.run_on_main_thread(move || {
@@ -130,24 +114,10 @@ async fn check(app: &tauri::AppHandle, preferences: &std::path::Path) -> Result<
     })
     .map_err(|e| e.to_string())?;
     let labels = receiver.await.map_err(|e| e.to_string())??;
-    let expected = [
-        "Rodando",
-        "Uma conversa muito longa ...\tUm projeto muit...",
-        "---",
-        "Recentes",
-        "Conversa recente\tGlobal",
-        "---",
-        "Abrir Mutira",
-        "---",
-        "Configurações",
-        "Sobre",
-        "---",
-        "Encerrar",
-    ];
+    let expected = ["Abrir", "Configurações", "Sobre", "Encerrar"];
     if labels != expected {
         return Err(format!("Unexpected native menu labels: {labels:?}"));
     }
-    tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     check_native_popup(app).await?;
     main.close().map_err(|e| e.to_string())?;
@@ -169,7 +139,7 @@ async fn check(app: &tauri::AppHandle, preferences: &std::path::Path) -> Result<
     tokio::time::sleep(Duration::from_millis(200)).await;
     act(app, TrayAction::Open);
     if !main.is_visible().map_err(|e| e.to_string())? {
-        return Err("Open Jarvis did not restore the window".into());
+        return Err("Open did not restore the window".into());
     }
     for (action, label) in [
         (TrayAction::Settings, "settings"),
@@ -217,10 +187,6 @@ pub(crate) fn run() {
             let preferences = profile.path().join("system.json");
             app.state::<crate::system::SystemState>()
                 .initialize_tray_probe(preferences.clone())?;
-            app.state::<crate::persistence::AppState>()
-                .with_connection(profile.path(), |db| {
-                    crate::persistence::initialize_database(db)
-                })?;
             app.manage(profile);
             for label in ["main", "companion"] {
                 tauri::WebviewWindowBuilder::new(

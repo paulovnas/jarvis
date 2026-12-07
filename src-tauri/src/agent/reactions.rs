@@ -8,7 +8,7 @@ pub(super) const EMOJIS: &[&str] = &[
 ];
 const MAX_IDS: usize = 64;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum MessageKind {
     User,
@@ -18,7 +18,7 @@ pub(super) enum MessageKind {
 }
 
 impl MessageKind {
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Self::User => "user",
             Self::Correction => "correction",
@@ -28,16 +28,16 @@ impl MessageKind {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct MessageTarget {
+pub(crate) struct MessageTarget {
     pub(super) turn_id: String,
     pub(super) kind: MessageKind,
     pub(super) message_id: String,
 }
 
 impl MessageTarget {
-    fn exists_in(&self, turn: &Turn) -> bool {
+    pub(super) fn exists_in(&self, turn: &Turn) -> bool {
         match self.kind {
             MessageKind::User => self.message_id == turn.id,
             MessageKind::Response => {

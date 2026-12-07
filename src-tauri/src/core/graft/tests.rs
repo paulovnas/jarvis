@@ -4,6 +4,24 @@ async fn query(graft: &Graft, signal: &watch::Receiver<bool>, name: &str, args: 
     serde_json::from_str(&graft.execute(name, &args, signal.clone()).await.unwrap()).unwrap()
 }
 
+#[cfg(windows)]
+#[test]
+fn runtime_paths_keep_canonical_drive_and_unc_locations() {
+    let temp = tempfile::tempdir().unwrap();
+    let canonical = fs::canonicalize(temp.path()).unwrap();
+    let path = runtime_path(&canonical).unwrap();
+    assert!(!path.starts_with(r"\\?\"));
+    assert_eq!(fs::canonicalize(path.as_ref()).unwrap(), canonical);
+
+    let unc = Path::new(r"\\?\UNC\server\share\code with spaces");
+    assert_eq!(
+        runtime_path(unc).unwrap(),
+        r"\\server\share\code with spaces"
+    );
+    assert!(runtime_path(Path::new(r"C:relative")).is_err());
+    assert!(runtime_path(Path::new(r"\\?\Volume{example}\code")).is_err());
+}
+
 #[test]
 fn configured_repositories_are_normalized_deduplicated_and_order_independent() {
     assert_eq!(

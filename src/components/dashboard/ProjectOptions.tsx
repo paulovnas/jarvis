@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Tabs as OptionsTabs } from "@base-ui/react/tabs";
-import { AlertTriangle, BookOpen, Brain, Bug, ChevronLeft, ChevronRight, FolderCog, FolderGit2, GitCommitHorizontal, Globe2, Save, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertTriangle, BookOpen, Brain, Bug, ChevronLeft, ChevronRight, FolderCog, FolderGit2, GitCommitHorizontal, Globe2, Save, ShieldCheck, Sparkles, Users } from "lucide-react";
 import { toast } from "sonner";
+import { BotAvatar } from "@/components/bots/BotAvatar";
+import type { BotItem } from "@/components/bots/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,17 +39,33 @@ const SECTIONS = [
   { value: "execution", label: "Autorizações", Icon: ShieldCheck, description: "Autorizações de execução reutilizáveis neste projeto." },
 ] as const;
 
-export function ProjectOptions({ project, projectUpdater, onEditMembers }: { project: Project; projectUpdater: Pick<LibraryController, "pending" | "error" | "clearError" | "updateProject">; onEditMembers?: () => void }) {
-  const groupMode = onEditMembers !== undefined;
+const GROUP_SECTIONS = [
+  { ...SECTIONS[0], label: "Identidade" },
+  { value: "bots", label: "Bots", Icon: Users, description: "Perfis dos bots que participam do grupo." },
+  ...SECTIONS.slice(1).filter(section => section.value !== "execution"),
+] as const;
+
+type GroupBotOptions = {
+  members: readonly BotItem[];
+  adminBotId: string;
+  pending: boolean;
+  onEditBot: (id: string) => void;
+  onEditMembers: () => void;
+};
+
+export function ProjectOptions({ project, projectUpdater, group }: {
+  project: Project;
+  projectUpdater: Pick<LibraryController, "pending" | "error" | "clearError" | "updateProject">;
+  group?: GroupBotOptions;
+}) {
+  const groupMode = group !== undefined;
   const [active, setActive] = useState<string | null>(groupMode ? null : "general");
   const [visited, setVisited] = useState(groupMode ? [] : ["general"]);
   const previousOption = useRef<HTMLButtonElement | null>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const compact = useIsMobile();
   const selfDevelopment = useSelfDevelopment(project.id);
-  const standardSections = groupMode ? SECTIONS.filter(section => section.value !== "execution").map(section =>
-    section.value === "general" ? { ...section, label: "Identidade" } : section
-  ) : SECTIONS;
+  const standardSections = groupMode ? GROUP_SECTIONS : SECTIONS;
   const sections = [...standardSections, ...(selfDevelopment.status?.eligible ? [{ value: "self-development", label: "Autodesenvolvimento", Icon: Bug, description: "Diagnósticos locais compartilhados explicitamente para corrigir o próprio Mutira." }] : [])];
   const selected = sections.find(section => section.value === active);
   const selectedValue = selected?.value;
@@ -61,7 +79,8 @@ export function ProjectOptions({ project, projectUpdater, onEditMembers }: { pro
     else previousOption.current?.focus();
   }, [groupMode, selectedValue]);
   const panels = {
-    general: <ProjectIdentitySettings key={`${project.id}:${project.name}:${project.path}:${project.icon ?? ""}:${project.color ?? ""}`} project={project} updater={projectUpdater} onEditMembers={onEditMembers} />,
+    general: <ProjectIdentitySettings key={`${project.id}:${project.name}:${project.path}:${project.icon ?? ""}:${project.color ?? ""}`} project={project} updater={projectUpdater} onEditMembers={group?.onEditMembers} />,
+    bots: group ? <GroupBotsSettings {...group} /> : null,
     knowledge: <ProjectKnowledgeSettings key={`${project.id}:${project.path}`} projectId={project.id} showBeadsImport={groupMode} />,
     learning: <ProjectLearningSettings key={`${project.id}:${project.path}`} projectId={project.id} />,
     repositories: <ProjectRepositoriesSettings key={`${project.id}:${project.path}`} projectId={project.id} projectPath={project.path} />,
@@ -118,6 +137,32 @@ export function ProjectOptions({ project, projectUpdater, onEditMembers }: { pro
       </TabsList>
     </nav>
   </OptionsTabs.Root>;
+}
+
+function GroupBotsSettings({ members, adminBotId, pending, onEditBot, onEditMembers }: GroupBotOptions) {
+  return <div className="space-y-3">
+    <Card size="sm" className="gap-0 py-0">
+      {members.length ? <ul aria-label="Bots do grupo" className="divide-y divide-border">
+        {members.map(bot => <li key={bot.id} className="flex items-center gap-2 px-3 py-2">
+          <BotAvatar appearance={bot.appearance} size="small" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium [overflow-wrap:anywhere]">{bot.name}</p>
+            <p className="text-xs text-muted-foreground">
+              {bot.id === adminBotId && "Administrador · "}
+              {bot.scopeProjectId ? "Só neste grupo" : "Global"}
+            </p>
+          </div>
+          <Button type="button" variant="ghost" size="sm" className="shrink-0 cursor-pointer" aria-label={`Editar ${bot.name}`} disabled={pending} onClick={() => onEditBot(bot.id)}>
+            Editar
+          </Button>
+        </li>)}
+      </ul> : <p className="px-3 py-3 text-sm text-muted-foreground">Nenhum bot no grupo.</p>}
+    </Card>
+    <Button type="button" variant="outline" size="sm" className="max-w-full cursor-pointer" disabled={pending} onClick={onEditMembers}>
+      <Users aria-hidden="true" />
+      Gerenciar participantes
+    </Button>
+  </div>;
 }
 
 type Draft = Pick<PublicationSettings, "publishPrompt" | "prMode" | "prPrompt">;

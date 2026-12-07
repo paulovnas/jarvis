@@ -244,7 +244,10 @@ pub(super) async fn execute(
                 .map_err(|_| AgentError::internal())?;
             Ok(json!({"agents":state.jobs.values().map(|job| json!({"id":job.id,"parent":job.parent_id,"role":job.role,"status":job.status,"beadId":job.bead_id,"summary":job.handoff.as_ref().map(|h|h.summary.chars().take(300).collect::<String>()),"error":job.error})).collect::<Vec<_>>()}).to_string())
         }
-        "hub_wait" => Ok(json!({"messages": exec.wait_for_children(signal).await?}).to_string()),
+        "hub_wait" => {
+            let (messages, public_messages_pending) = exec.wait_for_private_handoffs(signal).await?;
+            Ok(json!({"messages":messages,"publicMessagesPending":public_messages_pending}).to_string())
+        }
         "hub_send" => {
             let to = tool.args["to"].as_str().unwrap();
             let message = tool.args["message"].as_str().unwrap();
@@ -266,6 +269,7 @@ pub(super) async fn execute(
                     from: exec.id.clone(),
                     to: to.into(),
                     text: message.into(),
+                    public_target: None,
                 });
                 Ok(())
             })?;
@@ -1631,7 +1635,15 @@ fn settle_generation(
         let parent = job.parent_id.clone();
         let completed = job.status == Status::Completed;
         let run_id = job.run_id.clone();
-        state.messages.push(Message { from: job.id.clone(), to: job.parent_id.clone(), text });
+        let public_target = if result.is_ok() && job.bot.is_some() {
+            let reply_id = format!("reply:{}", job.id);
+            hub.root.group_message(&job.run_id, |message| {
+                message.id == reply_id && message.recipient.id != bot_runtime::HUMAN
+            })?.map(|message| receipt_runtime::target(&job.run_id, reactions::MessageKind::Group, &message.id))
+        } else {
+            None
+        };
+        state.messages.push(Message { from: job.id.clone(), to: job.parent_id.clone(), text, public_target });
         if completed {
             state.worker_interruptions.remove(&original.id);
             if let Some(parent) = state.jobs.get_mut(&parent).filter(|parent| parent.run_id == run_id) {

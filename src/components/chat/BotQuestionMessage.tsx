@@ -10,11 +10,11 @@ import { QuestionCard } from "./QuestionCard";
 import { ExpandQuestionVisual, QuestionVisual } from "./QuestionVisual";
 import { answerWorkerRequest } from "./worker-requests";
 
-export function BotQuestionMessage({ name, bot, data, pending, conversationId, agentId, chat, drafts, running, dock = false, reactionPicker, reactions }: {
-  name: string; bot?: BotIdentity; data: QuestionMessageData; pending?: PendingQuestion | null;
+export function BotQuestionMessage({ name, bot, nameColor, data, pending, conversationId, agentId, chat, drafts, running, dock = false, reactionPicker, reactions, receipt }: {
+  name: string; bot?: BotIdentity; nameColor?: string; data: QuestionMessageData; pending?: PendingQuestion | null;
   conversationId: string; agentId?: string; chat: Pick<ChatController, "answerQuestion" | "pauseQuestion">;
   drafts: Map<string, QuestionDraft>; running: boolean; dock?: boolean;
-  reactionPicker?: ReactNode; reactions?: ReactNode;
+  reactionPicker?: ReactNode; reactions?: ReactNode; receipt?: ReactNode;
 }) {
   const active = !data.closed && !data.response && pending?.turnId === data.turnId && pending.toolId === data.toolId ? pending : undefined;
   const [recovered, setRecovered] = useState<{ toolId: string; response: QuestionMessageData["response"] }>();
@@ -35,7 +35,7 @@ export function BotQuestionMessage({ name, bot, data, pending, conversationId, a
   return <article aria-label={`Pergunta de ${name}`} className="my-3 flex min-w-0 items-end gap-2">
     <span aria-hidden="true" className="mb-0.5 grid size-8 shrink-0 place-items-center">{bot && <BotAvatar appearance={bot.appearance} size="small" />}</span>
     <div className="w-[min(100%,39rem)] min-w-0">
-      <p className="mb-1 truncate px-2 text-xs font-semibold">{name}</p>
+      <p className="mb-1 truncate px-2 text-xs font-semibold" style={{ color: nameColor }}>{name}</p>
       <div className="group/message relative flex min-w-0 flex-col">
       {active ? <QuestionCard request={active} drafts={drafts} draftKey={draftKey} bubble autoFocus={false} showPreviews={!dock}
         onInteract={request => agentId ? answerWorkerRequest(conversationId, agentId, "pause_workflow_question", { turnId: request.turnId, toolId: request.toolId }) : chat.pauseQuestion(request)}
@@ -61,6 +61,7 @@ export function BotQuestionMessage({ name, bot, data, pending, conversationId, a
         })}
         {(response?.cancelled || !response) && <p className="text-xs text-muted-foreground">{response?.cancelled ? "Pergunta pulada" : running && !closed ? "Aguardando sua resposta" : "Sem resposta registrada"}</p>}
       </div>}
+      {receipt && <div className="flex justify-end px-2 pt-0.5">{receipt}</div>}
       {reactionPicker}
       {reactions}
       </div>

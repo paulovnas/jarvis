@@ -44,7 +44,7 @@ const terminals = [
 
 const service: ProjectTerminal = { id: "service", origin: "agent", projectId: "chat", conversationId: "origin-chat", title: "Vite", command: "bun run dev", cwd: "/project", pid: 123, startedAt: 1, endedAt: null, exitCode: null, status: "running" };
 const systemSnapshot: SystemSnapshot = {
-  preferences: { preventSleep: "off", closeBehavior: "tray", notifications: false, companionEnabled: false, messagePredictionsEnabled: true, askUserTimeoutSeconds: 30, responseLanguage: "pt-BR", terminal: { shell: null, arguments: [], fontFamily: null, fontSize: 13 }, browser: { mode: "embedded", application: "chrome" } },
+  preferences: { preventSleep: "off", closeBehavior: "tray", notifications: false, companionEnabled: false, messagePredictionsEnabled: true, askUserTimeoutSeconds: 30, responseLanguage: "pt-BR", chatSendMode: "queued", terminal: { shell: null, arguments: [], fontFamily: null, fontSize: 13 }, browser: { mode: "embedded", application: "chrome" } },
   sleepInhibited: false,
   sleepError: null,
   notificationError: null,

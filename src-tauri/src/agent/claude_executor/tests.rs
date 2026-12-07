@@ -18,6 +18,34 @@ fn assistant(id: &str, uuid: &str, content: Value) -> Value {
 }
 
 #[test]
+fn missing_native_image_keeps_live_guidance_in_the_tool_response() {
+    let fixture = Fixture::new();
+    let (session, signal) = reserve(&fixture);
+    let state = AppState::default();
+    let oauth = OpenAiCodexState::default();
+    let mcp = crate::mcp::McpState::default();
+    let grants = execution_grants::GrantStore::default();
+    let bridge = bridge::tests::fixture_bridge(
+        &session,
+        TurnRuntime { grants: &grants, state: &state, oauth: &oauth, mcp: &mcp, home: &fixture.root },
+        options(ApprovalMode::Yolo),
+        signal,
+    );
+    let reply = with_native_images(
+        &bridge,
+        "vision",
+        &json!({"ids":["missing-image"],"question":"Inspect the image"}),
+        json!({"isError":false,"content":[
+            {"type":"text","text":"Images are available"},
+            {"type":"text","text":"User guidance: report only verified findings."}
+        ]}),
+    ).unwrap();
+    assert_eq!(reply["isError"], true);
+    assert_ne!(reply["content"][0]["text"], "Images are available");
+    assert_eq!(reply["content"][1]["text"], "User guidance: report only verified findings.");
+}
+
+#[test]
 fn private_diagnostic_receipts_never_reveal_cached_results_on_resume() {
     let fixture = Fixture::new();
     let (session, _) = reserve(&fixture);

@@ -17,6 +17,9 @@ import { executionLabel, type ExecutionChoice } from "@/core/executors";
 import type { ProjectLesson } from "@/core/project-learning";
 import { useChatLearning } from "@/hooks/use-chat-learning";
 import { useChatReactions } from "@/hooks/use-chat-reactions";
+import { useChatMessageReceipts } from "@/hooks/use-chat-message-receipts";
+import { useVisibleChatMessages } from "@/hooks/use-visible-chat-messages";
+import { reactionKey, type ReactionTarget } from "@/core/chat-reactions";
 import { useTranscriptVirtualization } from "./use-transcript-virtualization";
 import type { Artifact } from "@/core/artifacts";
 import type { BotIdentity } from "@/components/bots/types";
@@ -117,7 +120,7 @@ function WorkerExecutionTranscript({ conversationId, agentId, bot, onOpenArtifac
   </div>;
 }
 
-export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVisibility, bots, botMotions, onOpenArtifact, compact, initialTurnId, questionDrafts }: { snapshot: ChatSnapshot; chat: ChatController; retryChoice?: ExecutionChoice | null; projectId?: string; onLatestVisibility?: LatestVisibility; bots?: BotIdentity[]; botMotions?: BotMotions; onOpenArtifact?: (artifact: Artifact) => void; compact?: BotTranscriptMode; initialTurnId?: string; questionDrafts?: Map<string, QuestionDraft> }) {
+export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVisibility, bots, botMotions, onOpenArtifact, compact, initialTurnId, questionDrafts, receiptObscured }: { snapshot: ChatSnapshot; chat: ChatController; retryChoice?: ExecutionChoice | null; projectId?: string; onLatestVisibility?: LatestVisibility; bots?: BotIdentity[]; botMotions?: BotMotions; onOpenArtifact?: (artifact: Artifact) => void; compact?: BotTranscriptMode; initialTurnId?: string; questionDrafts?: Map<string, QuestionDraft>; receiptObscured?: boolean }) {
   const dock = compact?.presentation === "dock";
   const lessons = useChatLearning(projectId, snapshot);
   const root = useRef<HTMLDivElement>(null);
@@ -135,7 +138,7 @@ export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVis
   const window = historyWindow(snapshot);
   const hasOlder = window.start > 0;
   const hasNewer = window.start + snapshot.turns.length < window.total;
-  const viewport = () => root.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+  const viewport = useCallback(() => root.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]'), []);
   const reportLatest = useCallback(() => {
     const view = root.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
     onLatestVisibility?.(snapshot.conversationId, Boolean(view && view.clientHeight > 0 && !hasNewer && !chat.historyLoading && !anchor.current
@@ -145,6 +148,15 @@ export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVis
   const turns = useMemo(() => chat.pendingTurn && !snapshot.turns.some(turn => turn.id === chat.pendingTurn?.id) ? [...snapshot.turns, chat.pendingTurn] : snapshot.turns, [snapshot.turns, chat.pendingTurn]);
   const ids = useMemo(() => turns.map(turn => turn.id), [turns]);
   const reactions = useChatReactions(compact ? snapshot.conversationId : null, snapshot.turns.map(turn => turn.id));
+  const receipts = useChatMessageReceipts(compact ? snapshot.conversationId : null, snapshot.turns.map(turn => turn.id));
+  useVisibleChatMessages({
+    conversationId: compact && !receiptObscured && !execution && !chat.historyLoading ? snapshot.conversationId : null,
+    scope: receipts.scope,
+    getViewport: viewport,
+    markSeen: receipts.markSeen,
+    focused: receipts.focused,
+  });
+  const receiptFor = (target: ReactionTarget) => receipts.messages.get(reactionKey(target));
   const retained = turns.filter(turn => turn.status === "running" || turn.id === snapshot.activeTurnId || turn.id === chat.pendingTurn?.id).map(turn => turn.id);
   const { list, height, rows: virtualRows, update: updateWindow, jump } = useTranscriptVirtualization(root, ids, retained, follow, !hasNewer, adjusted);
   useLayoutEffect(() => () => onLatestVisibility?.(snapshot.conversationId, false), [onLatestVisibility, snapshot.conversationId]);
@@ -185,7 +197,7 @@ export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVis
       });
     } else if (follow.current && !hasNewer) { view.scrollTop = view.scrollHeight; lastScroll.current = view.scrollTop; }
     reportLatest();
-  }, [snapshot.turns, chat.pendingTurn, hasNewer, restoreVersion, window.start, window.total, reportLatest, jump, updateWindow]);
+  }, [snapshot.turns, chat.pendingTurn, hasNewer, restoreVersion, window.start, window.total, reportLatest, jump, updateWindow, viewport]);
 
   const subagent = execution?.subagent && (compact?.workers?.find(agent => agent.id === execution.agentId) ?? execution.subagent);
   const workerEnded = subagent && (!activeAgent(subagent) || snapshot.activeTurnId !== execution?.turnId);
@@ -219,7 +231,7 @@ export function Transcript({ snapshot, chat, retryChoice, projectId, onLatestVis
           const absoluteIndex = row.index < snapshot.turns.length ? window.start + row.index : window.total;
           const retry = retryChoice && !hasNewer && !snapshot.activeTurnId && !chat.pending && !chat.pendingTurn && absoluteIndex === window.total - 1 && retryableTurn(turn) ? () => { void chat.retryTurn(turn.id, retryChoice); } : undefined;
           return <div key={turn.id} role="listitem" aria-posinset={absoluteIndex + 1} aria-setsize={window.total + turns.length - snapshot.turns.length} data-turn-id={turn.id} data-turn-index={absoluteIndex} className="absolute inset-x-0 flow-root [overflow-anchor:none]" style={{ top: row.top }}>
-          {compact ? <BotConversationTurn turn={turn} mode={compact} bots={bots} motions={botMotions} reactions={row.index < snapshot.turns.length ? reactions : undefined} questioning={{ conversationId: snapshot.conversationId, pending: snapshot.pendingQuestion, chat, drafts: questionDrafts ?? localQuestionDrafts }} onOpenDetails={dock ? undefined : setExecution} onOpenArtifact={onOpenArtifact} retrying={chat.retryingTurnIds.has(turn.id)} onRetry={dock ? undefined : retry} /> : <>
+          {compact ? <BotConversationTurn turn={turn} mode={compact} bots={bots} motions={botMotions} reactions={row.index < snapshot.turns.length ? reactions : undefined} receiptFor={row.index < snapshot.turns.length ? receiptFor : undefined} questioning={{ conversationId: snapshot.conversationId, pending: snapshot.pendingQuestion, chat, drafts: questionDrafts ?? localQuestionDrafts }} onOpenDetails={dock ? undefined : setExecution} onOpenArtifact={onOpenArtifact} retrying={chat.retryingTurnIds.has(turn.id)} onRetry={dock ? undefined : retry} /> : <>
             <UserMessageBubble message={{ id: turn.id, role: "user", content: turn.user, parts: turn.parts, timestamp: new Date(turn.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) }} />
             {snapshot.compactions?.filter(event => event.turnId === turn.id && !event.afterTurn).map(event => <CompactionMarker key={event.id} event={event} />)}
             <TurnBody turn={turn} onOpenArtifact={onOpenArtifact} conversationId={snapshot.conversationId} lessons={lessons} bot={bots?.find(bot => bot.id === turn.botSpeaker?.id)} motion={activity?.turnId === turn.id ? activity.motion : undefined} retrying={chat.retryingTurnIds.has(turn.id)} expandWork={initialTurnId === turn.id} onRetry={retry} />

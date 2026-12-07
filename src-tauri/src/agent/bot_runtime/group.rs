@@ -119,11 +119,24 @@ impl Session {
         }
         message.after_step = current.turn.steps.len().checked_sub(1);
         let mut candidate = current.clone();
+        let receipt = self.receipts.as_ref().map(|store| {
+            (
+                store,
+                receipt_runtime::target(turn_id, MessageKind::Group, &message.id),
+                message.sender.clone(),
+                message.recipient.clone(),
+            )
+        });
         candidate.turn.bot_messages.push(message);
         self.persist_turn(&mut data, &candidate)?;
         data.turns[index] = candidate;
         data.revision = next_revision();
-        Ok(Some(self.snapshot_data(&data)))
+        let snapshot = self.snapshot_data(&data);
+        drop(data);
+        if let Some((store, target, sender, recipient)) = receipt {
+            store.track(&target, &sender, &recipient);
+        }
+        Ok(Some(snapshot))
     }
 }
 
@@ -670,6 +683,11 @@ mod tests {
             )
             .unwrap()
             .is_some());
+        worker.update(true, |data| {
+            let item = &mut data.turns[0].wire[0];
+            item["_jarvis_root_turn_id"] = json!(turn_id);
+            item.as_object_mut().unwrap().remove("_jarvis_receipt_targets");
+        }).unwrap();
         session
             .update(true, |data| {
                 let current = &mut data.turns[0];

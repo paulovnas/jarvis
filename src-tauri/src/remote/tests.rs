@@ -232,7 +232,7 @@ fn cookies_and_rpc_catalog_cannot_authorize_arbitrary_tauri_calls() {
     assert_eq!(mutation("beads"), Some(false));
     assert_eq!(mutation("choices"), Some(false));
     assert_eq!(mutation("usage"), Some(false));
-    for method in ["queue_edit", "queue_delete", "queue_send_now", "chat_model"] {
+    for method in ["queue_edit", "queue_delete", "queue_send_now", "chat_model", "messages_seen"] {
         assert_eq!(mutation(method), Some(true));
     }
 }

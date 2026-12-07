@@ -185,17 +185,51 @@ it("shows remaining percentages and details on hover or keyboard without inventi
   expect(settings).toHaveBeenCalledOnce();
 });
 
+it.each([true, false])("shows each deficit beside its own window in the status bar (five-hour deficit %s)", async fiveHourDeficit => {
+  const usage = report(account.alias);
+  const now = Date.now();
+  call.mockResolvedValue({ ...usage, windows: [
+    { ...usage.windows[0], id: "five_hour", label: "5h", durationSeconds: 18_000, remainingPercent: fiveHourDeficit ? 38 : 65, resetsAt: now + 9_000_000 },
+    { ...usage.windows[0], remainingPercent: 26, resetsAt: now + 302_400_000 },
+  ] });
+  render(<StatusBar accounts={[account]} passive />);
+  const button = await screen.findByRole("button", { name: `Limites de ${account.alias}` });
+  const summary = within(button);
+  const weeklyDeficit = await summary.findByText("24%");
+  expect(weeklyDeficit).toBeVisible();
+  expect(weeklyDeficit.querySelector("svg")).toBeVisible();
+  expect(weeklyDeficit.parentElement).toHaveTextContent("7d26%");
+  if (fiveHourDeficit) {
+    const shortDeficit = summary.getByText("12%");
+    expect(shortDeficit).toBeVisible();
+    expect(shortDeficit.parentElement).toHaveTextContent("5h38%");
+  } else {
+    expect(summary.queryByText("12%")).not.toBeInTheDocument();
+  }
+  expect(button).toHaveAccessibleDescription(`${fiveHourDeficit ? "12% em déficit na janela 5h. " : ""}24% em déficit na janela 7d`);
+});
+
 it.each([
-  { remaining: 78, days: 3.5, stale: false, expected: "28% em reserva" },
-  { remaining: 76, days: 6.5, stale: false, expected: "17% em déficit" },
-  { remaining: 78, days: 3.5, stale: true, expected: null },
+  { remaining: 78, days: 3.5, stale: null, expected: "28% em reserva" },
+  { remaining: 76, days: 6.5, stale: null, expected: "17% em déficit" },
+  { remaining: 76, days: 6.5, stale: "error", expected: null },
+  { remaining: 76, days: 6.5, stale: "expired", expected: null },
 ])("mostra o ritmo da janela apenas para dados atuais: $expected", async ({ remaining, days, stale, expected }) => {
   const data = report(account.alias);
-  call.mockResolvedValue({ ...data, error: stale ? "offline" : null, windows: [{ ...data.windows[0], remainingPercent: remaining, resetsAt: Date.now() + days * 86400_000 }] });
+  call.mockResolvedValue({
+    ...data,
+    fetchedAt: stale === "expired" ? Date.now() - 6 * 60_000 : data.fetchedAt,
+    error: stale === "error" ? "offline" : null,
+    windows: [{ ...data.windows[0], remainingPercent: remaining, resetsAt: Date.now() + days * 86400_000 }],
+  });
   const user = userEvent.setup();
   render(<StatusBar accounts={[account]} />);
   const button = await screen.findByRole("button", { name: `Limites de ${account.alias}` });
   await waitFor(() => expect(button).toHaveTextContent(`${remaining}%`));
+  if (stale) {
+    expect(button).not.toHaveAccessibleDescription();
+    expect(within(button).queryByText("17%")).not.toBeInTheDocument();
+  }
   await user.hover(button);
   await screen.findByRole("dialog", { name: `Limites de ${account.alias}` });
   if (expected) {

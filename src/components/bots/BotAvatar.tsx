@@ -1,15 +1,10 @@
 import { useId, type CSSProperties } from "react";
 import feltTexture from "@/assets/bot-felt.webp";
+import { botColors } from "./bot-colors";
 import type { BotAppearance } from "./types";
 import "./bot-avatar.css";
 
 export type BotMotion = "idle" | "thinking" | "replying" | "waiting" | "celebrating";
-
-const colors: Record<string, string> = {
-  accent: "var(--bot-color-accent)",
-  blue: "var(--bot-color-blue)", green: "var(--bot-color-green)", cyan: "var(--bot-color-cyan)",
-  yellow: "var(--bot-color-yellow)", purple: "var(--bot-color-purple)", red: "var(--bot-color-red)", neutral: "var(--bot-color-neutral)",
-};
 
 type Silhouette = { outline: string; face: [number, number] };
 
@@ -46,16 +41,16 @@ function veryLightFelt(color: string) {
 export function BotAvatar({ appearance, size = "normal", motion }: { appearance: BotAppearance; size?: "small" | "normal" | "large"; motion?: BotMotion }) {
   const id = `felt-${useId().replace(/[^a-z0-9_-]/gi, "")}`;
   const ref = (part: string) => `url(#${id}-${part})`;
-  const customColor = /^#[\da-f]{6}$/i.test(appearance.color) ? appearance.color : undefined;
+  const palette = botColors(appearance.color);
   const silhouette = silhouettes[appearance.shape];
   const [x, y] = silhouette.face;
   const eye = eyes[appearance.eyes];
-  const darkEyes = customColor && veryLightFelt(customColor);
+  const darkEyes = palette.custom && veryLightFelt(palette.fill);
   const eyeColor = appearance.color === "accent" ? "var(--primary-foreground)" : darkEyes ? "var(--background)" : "var(--bot-eye-ivory)";
   const fuzzyEdge = size === "large";
   const restDelay = [...id].reduce((phase, character) => (phase * 33 + character.charCodeAt(0)) % 1_000, 0);
   const style = {
-    color: customColor ?? colors[appearance.color] ?? colors.cyan,
+    color: palette.fill,
     "--bot-rest-delay": `-${restDelay * 6}ms`,
     "--bot-thinking-delay": `-${restDelay * 2}ms`,
   } as CSSProperties;

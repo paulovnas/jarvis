@@ -313,6 +313,9 @@ impl Execution {
                         return Ok((snapshot, Some(job), Some(assignment_id)));
                     }
                     queue_addressed_message(state, &sender, &public, &caller, &target, &text)?;
+                    if target != bot_runtime::HUMAN {
+                        state.messages.last_mut().ok_or_else(AgentError::internal)?.public_target = Some(receipt_runtime::target(&run_id, reactions::MessageKind::Group, &message_id));
+                    }
                     let mut message = GroupMessage::new(
                         message_id.clone(),
                         sender,
@@ -463,7 +466,7 @@ impl Execution {
         &self,
         signal: watch::Receiver<bool>,
     ) -> Result<String, AgentError> {
-        let messages = self.wait_for_children(signal).await?;
+        let (messages, public_messages_pending) = self.wait_for_private_handoffs(signal).await?;
         let state = self
             .hub
             .manifest
@@ -481,7 +484,7 @@ impl Execution {
             .filter_map(|job| job.bot.as_ref())
             .collect();
         pending.sort_by(|left, right| left.id.cmp(&right.id));
-        Ok(json!({"internalHandoffs":messages,"pendingBots":pending}).to_string())
+        Ok(json!({"internalHandoffs":messages,"pendingBots":pending,"publicMessagesPending":public_messages_pending}).to_string())
     }
 }
 
@@ -771,6 +774,7 @@ fn queue_addressed_message(
         from: caller.to_owned(),
         to: recipient.to_owned(),
         text: json!({"kind":"bot_message","sender":sender,"message":text}).to_string(),
+        public_target: None,
     });
     state.bot_message_count += 1;
     Ok(())
@@ -784,11 +788,11 @@ pub(super) fn reopen(manifest: &mut Manifest, run_id: &str) {
         return;
     }
     manifest.messages.retain(|message| {
-        message.to == "main"
+        message.public_target.is_some() || (message.to == "main"
             && manifest
                 .jobs
                 .get(&message.from)
-                .is_some_and(|job| job.bot.is_some())
+                .is_some_and(|job| job.bot.is_some()))
     });
     for job in manifest.jobs.values_mut().filter(|job| {
         job.bot.is_some()
@@ -812,6 +816,7 @@ pub(super) fn reopen(manifest: &mut Manifest, run_id: &str) {
             text:
                 json!({"bot":job.bot,"status":job.status,"handoff":job.handoff,"error":job.error})
                     .to_string(),
+            public_target: None,
         });
     }
 }
@@ -945,6 +950,7 @@ fn a_new_human_mention_routes_to_its_bot_during_other_group_work() {
     let mut options = super::super::tests::options(ApprovalMode::Unattended);
     options.workflow = Some(Flow::Standard);
     other.run_id.clone_from(&run);
+    assert!(reserve_addressed_member(&hub, &bot, "Sem slot ativo", &options, &[]).unwrap().is_none());
     hub.mutate(|state| {
         state.run_id = run.clone();
         state.jobs.insert(other.id.clone(), other.clone());
@@ -994,6 +1000,26 @@ fn a_new_human_mention_routes_to_its_bot_during_other_group_work() {
     let message = &reply.turns[0].bot_messages[0];
     assert_eq!(message.recipient.id, bot_runtime::HUMAN);
     assert_eq!(message.reply_to.as_deref(), Some(job.id.as_str()));
+}
+
+#[test]
+fn an_instant_group_dispatch_keeps_an_older_request_to_that_bot_in_order() {
+    let (_fixture, hub) = super::tests::hub();
+    let bot = BotProfile { id: "reviewer".into(), name: "Revisora".into(), ..Default::default() };
+    let mut other = super::tests::job(&hub, Role::Builder, ".");
+    other.status = Status::Running;
+    other.run_id = hub.root.snapshot().unwrap().active_turn_id.unwrap();
+    hub.mutate(|state| {
+        state.run_id.clone_from(&other.run_id);
+        state.jobs.insert(other.id.clone(), other);
+        Ok(())
+    }).unwrap();
+    let options = super::super::tests::options(ApprovalMode::Yolo);
+    hub.root.submit_bot_message("Earlier review".into(), options.clone(), vec![], (&bot).into(), false).unwrap();
+    assert!(reserve_addressed_member(&hub, &bot, "New review", &options, &[]).unwrap().is_none());
+    let snapshot = hub.root.snapshot().unwrap();
+    assert_eq!(snapshot.queued_messages[0].content, "Earlier review");
+    assert!(snapshot.turns[0].auxiliary_messages.is_empty());
 }
 
 #[test]

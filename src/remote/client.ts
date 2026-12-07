@@ -6,6 +6,7 @@ import { companionModelsSchema } from "@/core/companion";
 import { accountUsageSchema } from "@/core/provider-usage";
 import { modelChoiceSchema, workflowCatalogSchema } from "@/core/workflow-catalog";
 import type { ModelChoice } from "@/core/provider-references";
+import { chatMessageReceiptsSchema, type ChatMessageReceipt } from "@/core/chat-message-receipts";
 
 const sessionSchema = z.object({ deviceId: z.string().min(1), name: z.string().min(1) });
 const envelopeSchema = z.discriminatedUnion("ok", [
@@ -18,7 +19,8 @@ export const runtimeSchema = z.object({
   attention: z.array(z.object({ kind: z.enum(["question", "approval", "publication", "authoring", "validation"]), agentId: z.string(), turnId: z.string().optional(), toolId: z.string().optional(), batchId: z.string().optional() })),
 });
 const libraryResultSchema = z.object({ library: z.unknown(), runtime: z.array(runtimeSchema), discoveringAttention: z.boolean().optional(), attentionDiscoveryFailed: z.boolean().optional() });
-const chatResultSchema = z.object({ chat: z.unknown(), workflow: workflowSchema.nullable(), options: turnOptionsSchema.nullable(), botManaged: z.boolean().optional() });
+const chatResultSchema = z.object({ chat: z.unknown(), workflow: workflowSchema.nullable(), options: turnOptionsSchema.nullable(), botManaged: z.boolean().optional(), messageReceipts: chatMessageReceiptsSchema.optional() });
+const historyResultSchema = historyPageSchema.extend({ messageReceipts: chatMessageReceiptsSchema.optional() });
 const beadsResultSchema = z.object({ issues: z.array(z.object({
   id: z.string().min(1), title: z.string(), status: z.string(), issueType: z.string(), parentId: z.string().nullable(),
 })) });
@@ -28,11 +30,12 @@ export const remoteUsageSchema = z.array(accountUsageSchema.extend({ providerKin
 export type RemoteSession = z.infer<typeof sessionSchema>;
 export type RemoteRuntime = z.infer<typeof runtimeSchema>;
 export interface RemoteLibrary { library: LibrarySnapshot; runtime: RemoteRuntime[]; discoveringAttention?: boolean; attentionDiscoveryFailed?: boolean }
-export interface RemoteChat { chat: ChatSnapshot; workflow: WorkflowSnapshot | null; options: z.infer<typeof turnOptionsSchema> | null; botManaged?: boolean }
+export interface RemoteChat { chat: ChatSnapshot; workflow: WorkflowSnapshot | null; options: z.infer<typeof turnOptionsSchema> | null; botManaged?: boolean; messageReceipts?: ChatMessageReceipt[] }
+export type RemoteHistoryPage = HistoryPage & { messageReceipts?: ChatMessageReceipt[] };
 export type RemoteBeads = z.infer<typeof beadsResultSchema>;
 export type RemoteChoices = z.infer<typeof remoteChoicesSchema>;
 export type RemoteUsageAccount = z.infer<typeof remoteUsageSchema>[number];
-export type Mutation = "message" | "question" | "approval" | "validation" | "authoring" | "cancel" | "queue_edit" | "queue_delete" | "queue_send_now" | "chat_model";
+export type Mutation = "message" | "question" | "approval" | "validation" | "authoring" | "cancel" | "queue_edit" | "queue_delete" | "queue_send_now" | "chat_model" | "messages_seen";
 
 export class RemoteError extends Error {
   constructor(public code: string, message: string, public status = 0) { super(message); this.name = "RemoteError"; }
@@ -110,8 +113,8 @@ export class RemoteClient {
   async setChatModel(conversationId: string, key: string, choice: ModelChoice) {
     return modelSettingsSchema.parse(await this.mutate("chat_model", { conversationId, key, choice }));
   }
-  async history(conversationId: string, before: number): Promise<HistoryPage> {
-    const result = historyPageSchema.parse(await this.request("/api/rpc", { method: "history", params: { conversationId, before } }));
+  async history(conversationId: string, before: number, signal?: AbortSignal): Promise<RemoteHistoryPage> {
+    const result = historyResultSchema.parse(await this.request("/api/rpc", { method: "history", params: { conversationId, before } }, signal));
     if (result.conversationId !== conversationId) throw new RemoteError("invalid_response", "O histórico recebido pertence a outra conversa.");
     return result;
   }

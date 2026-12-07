@@ -50,7 +50,9 @@ pub(crate) mod publication;
 pub(crate) mod questions;
 pub(crate) mod queue;
 pub(crate) mod reactions;
+pub(crate) mod message_receipts;
 mod read_ahead;
+mod receipt_runtime;
 pub(crate) mod remote;
 pub(crate) mod resource_updates;
 pub(crate) mod response_export;
@@ -717,6 +719,7 @@ struct Session {
     journal_maintenance: Arc<AtomicBool>,
     writer: session_writer::SessionWriter,
     transports: provider::TransportPool,
+    receipts: Option<message_receipts::Store>,
     data: Mutex<SessionData>,
     emit: Arc<dyn Fn(ChatSnapshot) + Send + Sync>,
 }
@@ -987,9 +990,9 @@ impl Session {
         mut options: TurnOptions,
         id: Option<String>,
         parts: Vec<skill_input::MessagePart>,
-        bot_speaker: Option<bot_runtime::Speaker>,
+        bot: Option<(bot_runtime::Speaker, bool)>,
     ) -> Result<watch::Receiver<bool>, AgentError> {
-        if bot_speaker.is_none() {
+        if bot.is_none() {
             options.executor.require_available()?;
         }
         if data.active.is_some() || data.compacting || data.manual_compaction {
@@ -1004,8 +1007,15 @@ impl Session {
         // Legacy journals remain readable; every new execution uses automatic approval.
         options.approval_mode = ApprovalMode::Yolo;
         let id = id.map(Ok).unwrap_or_else(library::new_id)?;
+        let mut opening = json!({"role":"user", "content":content});
+        if bot.as_ref().is_some_and(|(_, public)| *public) {
+            receipt_runtime::tag(
+                &mut opening,
+                &receipt_runtime::target(&id, reactions::MessageKind::User, &id),
+            );
+        }
         let turn = StoredTurn {
-            wire: vec![json!({"role":"user", "content":content})],
+            wire: vec![opening],
             excluded_queue_ms: 0,
             mcp_intent: None,
             mcp_parent_intent: None,
@@ -1016,7 +1026,7 @@ impl Session {
                 duration_ms: 0,
                 active_since: None,
                 user: content,
-                bot_speaker,
+                bot_speaker: bot.map(|(speaker, _)| speaker),
                 bot_messages: Vec::new(),
                 parts,
                 auxiliary_messages: vec![],
@@ -1208,6 +1218,13 @@ impl Session {
         data.active = Some(Active::new(id, cancel).with_elapsed(duration_ms));
         data.recovery = None;
         data.revision = next_revision();
+        let retry_receipts = self.receipts.as_ref().and_then(|store| {
+            receipt_runtime::addressed_input(&data.turns[index]).map(|(speaker, targets)| (store, speaker, targets))
+        });
+        drop(data);
+        if let Some((store, speaker, targets)) = retry_receipts {
+            store.advance(&targets, &speaker, message_receipts::Stage::Retry);
+        }
         Ok((signal, workflow.then_some(uncertain)))
     }
     fn snapshot_data(&self, data: &SessionData) -> ChatSnapshot {
@@ -1934,15 +1951,6 @@ impl AgentState {
             })
             .collect()
     }
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    pub(crate) fn tray_running_ids(&self) -> Result<HashSet<String>, AgentError> {
-        Ok(self
-            .activity()?
-            .into_iter()
-            .filter(|item| item.active_turn_id.is_some() || item.compacting)
-            .map(|item| item.conversation_id)
-            .collect())
-    }
     fn session(
         &self,
         app: &tauri::AppHandle,
@@ -2056,6 +2064,7 @@ impl AgentState {
             journal_maintenance: self.journal_maintenance.clone(),
             writer,
             transports: self.transports.clone(),
+            receipts: Some(message_receipts::Store::new(app, state, home, id)),
             data: Mutex::new(SessionData {
                 turns,
                 turn_base,
@@ -2406,6 +2415,10 @@ async fn start_agent_turn_admitted(
     }
     let mcp = app.state::<crate::mcp::McpState>().inner().clone();
     let validation_oauth = oauth.clone();
+    let instant = app
+        .state::<crate::system::SystemState>()
+        .preferences()
+        .is_ok_and(|preferences| preferences.chat_send_mode == crate::system::ChatSendMode::Instant);
     let (session, signal) = tauri::async_runtime::spawn_blocking(move || {
         let session = agent.session(&app, &state, &home, &conversation_id)?;
         // Revalidate the project for every turn, including already loaded conversations.
@@ -2449,7 +2462,7 @@ async fn start_agent_turn_admitted(
         let (content, parts) = skill_input::normalize(&home, &session.root, content, parts)?;
         let addressed = if let Some((bot, group)) = addressed {
             let speaker = bot_runtime::Speaker::from(&bot);
-            let steer = group && use_saved_selection && options.automatic_publication.is_none();
+            let steer = instant && use_saved_selection && options.automatic_publication.is_none();
             if steer
                 && workflow::steer_active_bot(
                     &agent.workflows,
@@ -2475,7 +2488,7 @@ async fn start_agent_turn_admitted(
                 &options,
                 &conversation_id,
             )?;
-            if steer
+            if steer && group
                 && workflow::dispatch_addressed_bot(
                     &agent.workflows,
                     &session,
@@ -2487,7 +2500,7 @@ async fn start_agent_turn_admitted(
             {
                 return Ok((session, None));
             }
-            Some((speaker, steer))
+            Some(speaker)
         } else {
             workflow::validate_options(
                 &state,
@@ -2506,13 +2519,8 @@ async fn start_agent_turn_admitted(
             );
         }
         let signal = if use_saved_selection {
-            let submitted = if let Some((speaker, steer)) = addressed {
-                let submitted =
-                    session.submit_bot_message(content, options, parts, speaker, steer)?;
-                if steer {
-                    workflow::wake_group_inbox(&agent.workflows, &session);
-                }
-                submitted
+            let submitted = if let Some(speaker) = addressed {
+                session.submit_bot_message(content, options, parts, speaker, false)?
             } else {
                 session.submit_message(content, options, parts)?
             };
@@ -2525,7 +2533,7 @@ async fn start_agent_turn_admitted(
                 content,
                 options,
                 parts,
-                addressed.map(|(speaker, _)| speaker),
+                addressed,
             )?)
         };
         Ok::<_, AgentError>((session, signal))
@@ -4056,6 +4064,7 @@ fn run_turn_once<'a>(
             }).await?;
         }
         let mut previous_runtime_context = String::new();
+        let mut receipt = receipt_runtime::Progress::new(session);
         drop(preparation);
         loop {
             let step_preparation = telemetry::phase(&telemetry, telemetry::Phase::Preparation);
@@ -4428,10 +4437,21 @@ fn run_turn_once<'a>(
                 options.mode,
                 telemetry.clone(),
             );
+            receipt.accept(step_context.receipt_targets().to_vec());
             let response = provider_session
                 .stream(&step_context, signal.clone(), |delta| {
+                    if matches!(delta, provider::Delta::RequestAccepted) {
+                        receipt.delivered();
+                        return Ok(());
+                    }
+                    if matches!(&delta, provider::Delta::Text(text) | provider::Delta::Summary(text) if !text.trim().is_empty()) && !*signal.borrow() {
+                        receipt.seen();
+                    }
                     if let provider::Delta::ToolReady(ready) = delta {
                         let provider::ReadyCall { call, envelope } = *ready;
+                        if !previous_calls.contains(&call.id) && !*signal.borrow() {
+                            receipt.seen();
+                        }
                         let eligible = !previous_calls.contains(&call.id)
                             && tool_runtime.preflight(&call).is_ok_and(|prepared| {
                                 prepared.handler == tool_contract::Handler::Native
@@ -4488,6 +4508,7 @@ fn run_turn_once<'a>(
                             provider::Delta::ToolReady(_) => {
                                 unreachable!("handled before UI delta")
                             }
+                            provider::Delta::RequestAccepted => unreachable!("handled before UI delta"),
                         }
                     })
                 })
@@ -4496,6 +4517,12 @@ fn run_turn_once<'a>(
             let response = match response {
                 Ok(response) => {
                     overflow_retried = false;
+                    if !*signal.borrow()
+                        && (!response.text.trim().is_empty() || !response.summary.trim().is_empty()
+                            || response.tool_calls().iter().any(|call| !previous_calls.contains(&call.id)))
+                    {
+                        receipt.seen();
+                    }
                     response
                 }
                 Err(error)
@@ -5719,6 +5746,18 @@ fn finish(session: &Session, result: Result<(), AgentError>) {
     if result.is_err() {
         session.transports.invalidate(&session.id);
     }
+    if let Some(store) = session.receipts.as_ref().filter(|_| {
+        result.as_ref().is_err_and(receipt_runtime::rejected_before_delivery)
+    }) {
+        let withheld = session.data.lock().ok().and_then(|data| {
+            receipt_runtime::addressed_input(data.turns.last()?)
+        });
+        if let Some((speaker, targets)) = withheld {
+            store.advance(&targets, &speaker, message_receipts::Stage::Unavailable);
+        }
+    }
+    let receipts = session.receipts.as_ref().filter(|store| store.owns(&session.id));
+    let mut public_response = None;
     let update = session
         .update(true, |data| {
             if let Some(active) = data.active.as_mut() {
@@ -5734,6 +5773,9 @@ fn finish(session: &Session, result: Result<(), AgentError>) {
                     current.turn.status = TurnStatus::Completed;
                     bot_runtime::keep_only_reaction(&mut current.turn);
                     bot_runtime::keep_only_group_reply(&mut current.turn);
+                    if receipts.is_some() {
+                        public_response = receipt_runtime::public_response(&current.turn);
+                    }
                 }
                 Err(error) => {
                     current.turn.status = match error.code.as_str() {
@@ -5754,6 +5796,11 @@ fn finish(session: &Session, result: Result<(), AgentError>) {
             data.compacting = false;
         })
         .and_then(|()| session.flush());
+    if update.is_ok() {
+        if let (Some(store), Some((target, speaker))) = (receipts, public_response) {
+            store.track(&target, &speaker, &receipt_runtime::human());
+        }
+    }
     if update.is_err() {
         session.transports.invalidate(&session.id);
         // Surface journal failure even if the final checkpoint could not be written.

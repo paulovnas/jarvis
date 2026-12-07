@@ -41,6 +41,8 @@ export const DEFAULT_BROWSER_PREFERENCES = browserPreferencesSchema.parse({});
 export type BrowserPreferences = z.infer<typeof browserPreferencesSchema>;
 
 export const operationModes = { supervised: "Supervisionado", yolo: "YOLO" } as const;
+export const chatSendModes = { queued: "Em fila", instant: "Instantâneo" } as const;
+export type ChatSendMode = keyof typeof chatSendModes;
 
 export const systemSnapshotSchema = z.object({
   preferences: z.object({
@@ -52,6 +54,7 @@ export const systemSnapshotSchema = z.object({
     companionEnabled: z.boolean().default(false),
     askUserTimeoutSeconds: z.number().int().min(1).max(3600),
     responseLanguage: z.enum(responseLanguageValues).default("pt-BR"),
+    chatSendMode: z.enum(["queued", "instant"]).default("queued"),
     chatTitleModel: modelChoiceSchema.nullish(),
     promptRefinementModel: modelChoiceSchema.nullish(),
     messagePredictionsEnabled: z.boolean().default(true),

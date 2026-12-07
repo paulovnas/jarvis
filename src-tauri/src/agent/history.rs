@@ -1489,6 +1489,7 @@ impl AgentState {
             journal_maintenance: Default::default(),
             writer,
             transports: Default::default(),
+            receipts: None,
             emit: Arc::new(|_| {}),
             data: Mutex::new(SessionData {
                 turns: vec![],

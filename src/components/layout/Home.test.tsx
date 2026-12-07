@@ -152,6 +152,12 @@ describe("Home shell", () => {
     expect(screen.getByRole("tab", { name: "Kanban" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Abrir terminais" })).toBeVisible();
 
+    await user.click(screen.getByRole("button", { name: /^Detalhes do bot Construtor/ }));
+    const details = await screen.findByRole("complementary", { name: `Detalhes de ${group.name}` });
+    await user.click(await within(details).findByRole("button", { name: "Bots" }));
+    expect(within(details).getByRole("button", { name: `Editar ${roster.bots[0].name}` })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^Detalhes do bot Construtor/ }));
+
     await user.click(screen.getByRole("button", { name: "Continuar no grupo" }));
     const summary = await screen.findByRole("textbox", { name: "Contexto para o grupo" });
     expect((summary as HTMLTextAreaElement).value).toContain("O projeto usa **Tauri**.");
@@ -182,6 +188,58 @@ describe("Home shell", () => {
     await openBuilder();
     expect(await screen.findByRole("region", { name: "Nova conversa" })).toBeVisible();
     expect(screen.queryByText("Leia o README")).not.toBeInTheDocument();
+  });
+
+  it("edits a group-scoped bot from the group roster without opening an individual chat", async () => {
+    const user = userEvent.setup();
+    const roster = groupRoster();
+    const [group, otherGroup] = roster.groups;
+    const bot = { ...roster.bots[1], scopeProjectId: group.id };
+    const otherBot = { ...bot, id: "other-builder", name: "Redator de outro grupo", scopeProjectId: otherGroup.id };
+    roster.bots = [roster.bots[0], bot, otherBot];
+    otherGroup.memberBotIds = [otherGroup.adminBotId, otherBot.id];
+    const renamed = "Revisor local";
+    let snapshot = roster;
+
+    const original = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command, args, options) => {
+      if (command === "get_bots_snapshot") return snapshot;
+      if (command === "save_bot") {
+        snapshot = { ...roster, bots: roster.bots.map(item => item.id === bot.id ? { ...bot, name: renamed } : item) };
+        return snapshot;
+      }
+      return original(command, args, options);
+    });
+    render(<Home initialBots={roster} />);
+
+    const composer = await screen.findByRole("textbox", { name: "Mensagem" });
+    await user.click(screen.getByRole("button", { name: `Detalhes do grupo ${group.name}` }));
+    const details = await screen.findByRole("complementary", { name: `Detalhes de ${group.name}` });
+    await user.click(await within(details).findByRole("button", { name: "Bots" }));
+    const members = within(details).getByRole("list", { name: "Bots do grupo" });
+    expect(within(members).getByText("Administrador · Global")).toBeVisible();
+    expect(within(members).getByText("Só neste grupo")).toBeVisible();
+    expect(within(members).queryByText(otherBot.name)).not.toBeInTheDocument();
+    await user.click(within(members).getByRole("button", { name: `Editar ${bot.name}` }));
+
+    const editor = await screen.findByRole("dialog", { name: "Editar bot" });
+    const name = within(editor).getByRole("textbox", { name: "Nome" });
+    expect(name).toHaveValue(bot.name);
+    expect(within(editor).getByRole("combobox", { name: "Escopo do bot" })).toHaveTextContent(group.name);
+    await user.clear(name);
+    await user.type(name, renamed);
+    await user.click(within(editor).getByRole("button", { name: "Salvar" }));
+
+    const save = invokeMock.mock.calls.find(([command]) => command === "save_bot")?.[1];
+    expect(save).toMatchObject({ bot: { id: bot.id, name: renamed } });
+    expect(save).not.toHaveProperty("bot.scope");
+    expect(await within(members).findByRole("button", { name: `Editar ${renamed}` })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Mensagem" })).toBe(composer);
+    expect(invokeMock.mock.calls.some(([command]) => command === "open_project_bot_chat" || command === "open_bot_conversation")).toBe(false);
+
+    await user.click(within(details).getByRole("button", { name: "Gerenciar participantes" }));
+    const membership = await screen.findByRole("dialog", { name: "Editar grupo" });
+    expect(within(membership).getByRole("button", { name: "Criar bot neste grupo" })).toBeVisible();
   });
 
   it("keeps Kanban beside Chat and opens the options without loading the old group dashboard", async () => {

@@ -215,12 +215,12 @@ pub(in crate::agent) async fn execute(
                 .values()
                 .any(|job| job.parent_id == exec.id && job.managed.is_some())
         };
-        let results = if has_work {
-            exec.wait_for_children(signal).await?
+        let (results, public_messages_pending) = if has_work {
+            exec.wait_for_private_handoffs(signal).await?
         } else {
-            vec![]
+            (vec![], false)
         };
-        return Ok(json!({"handoffs":results}).to_string());
+        return Ok(json!({"handoffs":results,"publicMessagesPending":public_messages_pending}).to_string());
     }
     if tool.name != SPAWN {
         return Err(invalid("Ferramenta de subagentes inválida."));

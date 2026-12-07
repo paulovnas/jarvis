@@ -974,6 +974,7 @@ fn clear_idle_direct_session(
     data.revision = next_revision();
     if let Some((state, home)) = reaction_store {
         reactions::clear(state, home, &session.id);
+        message_receipts::clear(state, home, &session.id);
     }
     runtime.histories.forget(&session.journal);
     runtime.transports.invalidate(&session.id);

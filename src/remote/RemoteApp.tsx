@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Activity, ArrowLeft, Check, ChevronDown, ChevronRight, Circle, CircleAlert, Folder, Layers3, ListFilter, LogOut, MessageSquare, RefreshCw, Smartphone, Wifi, WifiOff } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -17,12 +17,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Toaster } from "@/components/ui/sonner";
 import { MutiraLogo } from "@/components/MutiraLogo";
+import { MessageReceipt } from "@/components/chat/MessageReceipt";
 import { CardsSkeleton, DocumentSkeleton } from "@/components/layout/LoadingSkeletons";
-import type { AgentTurn, DirectTask } from "@/core/chat";
+import { finalTurnResponse, type AgentTurn, type DirectTask } from "@/core/chat";
+import { indexChatMessageReceipts, type MarkChatMessagesSeen, type MessageReceiptLookup } from "@/core/chat-message-receipts";
+import { reactionKey } from "@/core/chat-reactions";
 import type { LibrarySelection } from "@/core/library";
-import type { QuestionDraft } from "@/core/questions";
+import { questionMessageSchema, type QuestionDraft } from "@/core/questions";
+import { useVisibleChatMessages } from "@/hooks/use-visible-chat-messages";
 import { ROLE_LABELS, STATUS_LABELS } from "@/core/workflow";
-import { RemoteClient, RemoteError, type RemoteBeads, type RemoteChat, type RemoteLibrary, type RemoteRuntime, type RemoteSession } from "./client";
+import { RemoteClient, RemoteError, type RemoteBeads, type RemoteChat, type RemoteHistoryPage, type RemoteLibrary, type RemoteRuntime, type RemoteSession } from "./client";
 import { PendingForms, type RemoteAction } from "./PendingForms";
 import { aggregateActivity, currentActivity } from "./remote-activity";
 import { RemoteQueuedMessages } from "./RemoteQueuedMessages";
@@ -130,13 +134,62 @@ function MessageMarkdown({ content }: { content: string }) {
   }}>{content}</ReactMarkdown></div>;
 }
 
-function UserMessage({ content, additional = false }: { content: string; additional?: boolean }) {
-  return <Card size="sm" className="remote-user-message"><CardHeader><CardDescription>{additional ? "Você · enviada durante a execução" : "Você"}</CardDescription></CardHeader><CardContent><p className="whitespace-pre-wrap break-words">{content}</p></CardContent></Card>;
+function UserMessage({ content, additional = false, receipt }: { content: string; additional?: boolean; receipt?: ReactNode }) {
+  return <Card size="sm" className="remote-user-message"><CardHeader><CardDescription>{additional ? "Você · enviada durante a execução" : "Você"}</CardDescription></CardHeader><CardContent><p className="whitespace-pre-wrap break-words">{content}</p>{receipt && <div className="flex justify-end">{receipt}</div>}</CardContent></Card>;
 }
 
 function AuxiliaryMessages({ turn, boundary }: { turn: AgentTurn; boundary: number }) {
   return <>{turn.auxiliaryMessages?.filter(message => Math.min(message.afterStep ?? turn.steps.length, turn.steps.length) === boundary).map(message => <UserMessage key={message.id} content={message.content} additional />)}</>;
 }
+
+function BotMessage({ sender, recipient, children, receipt }: { sender: string; recipient?: string; children: ReactNode; receipt: ReactNode }) {
+  return <Card size="sm" className="min-w-0 gap-1.5" role="group" aria-label={`Mensagem de ${sender}`}>
+    <CardHeader><CardDescription className="break-words text-xs font-medium text-foreground">{sender}{recipient && <span className="font-normal text-muted-foreground"> · para {recipient}</span>}</CardDescription></CardHeader>
+    <CardContent>{children}{receipt && <div className="flex justify-end">{receipt}</div>}</CardContent>
+  </Card>;
+}
+
+function RemoteStep({ step }: { step: AgentTurn["steps"][number] }) {
+  return <div className="min-w-0 flex flex-col gap-2">
+    {step.summary && <Collapsible className="remote-reasoning"><CollapsibleTrigger render={<Button variant="ghost" className="cursor-pointer justify-start whitespace-normal" />}><Activity data-icon="inline-start" />Raciocínio<ChevronDown data-icon="inline-end" /></CollapsibleTrigger><CollapsibleContent><p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{step.summary}</p></CollapsibleContent></Collapsible>}
+    {step.text && <MessageMarkdown content={step.text} />}
+    {step.tools.filter(tool => tool.status === "running" || tool.status === "error").map(tool => <StatusBadge key={tool.id} status={tool.status === "error" ? "failed" : "running"}>{tool.name} · {tool.status === "error" ? "Erro" : "Executando"}</StatusBadge>)}
+  </div>;
+}
+
+function RemoteBotTurn({ turn, receiptFor }: { turn: AgentTurn; receiptFor: MessageReceiptLookup }) {
+  const events = [
+    ...(turn.auxiliaryMessages ?? []).map(message => ({ human: message, at: message.sentAt ?? turn.createdAt })),
+    ...(turn.botMessages ?? []).map(message => ({ bot: message, at: message.createdAt })),
+  ].sort((a, b) => a.at - b.at);
+  const opening = receiptFor({ turnId: turn.id, kind: "user", messageId: turn.id });
+  const response = receiptFor({ turnId: turn.id, kind: "response", messageId: turn.id });
+  const final = turn.status === "completed" ? finalTurnResponse(turn).text.trim() : "";
+  const streaming = turn.status === "running" ? turn.steps[turn.steps.length - 1] : undefined;
+  return <article className="flex min-w-0 flex-col gap-3">
+    <UserMessage content={turn.user} receipt={opening && <MessageReceipt receipt={opening} />} />
+    {events.map(event => {
+      if ("human" in event) {
+        const receipt = receiptFor({ turnId: turn.id, kind: "correction", messageId: event.human.id });
+        return <UserMessage key={event.human.id} content={event.human.content} additional receipt={receipt && <MessageReceipt receipt={receipt} />} />;
+      }
+      const message = event.bot;
+      const question = message.kind === "question" ? questionMessageSchema.safeParse(message.question) : undefined;
+      if (message.kind === "question" && !question?.success) return null;
+      const content = question?.success ? question.data.questions.map(item => <p key={item.id} className="whitespace-pre-wrap break-words text-sm">{item.question}</p>) : message.content.trim() && <MessageMarkdown content={message.content} />;
+      if (!content || Array.isArray(content) && content.length === 0) return null;
+      const receipt = receiptFor({ turnId: turn.id, kind: "group", messageId: message.id });
+      return <BotMessage key={message.id} sender={message.sender.name} recipient={message.recipient.id === "human" ? "Você" : message.recipient.name}
+        receipt={receipt && <MessageReceipt receipt={receipt} observe />}>{content}</BotMessage>;
+    })}
+    {final && final !== turn.error?.message.trim() && <BotMessage sender={response?.sender.name ?? turn.botSpeaker?.name ?? "Bot"}
+      receipt={response && <MessageReceipt receipt={response} observe />}><MessageMarkdown content={final} /></BotMessage>}
+    {streaming && <RemoteStep step={streaming} />}
+    {turn.error && <Alert variant="destructive"><AlertTitle>A execução falhou</AlertTitle><AlertDescription className="whitespace-pre-wrap break-words">{turn.error.message}</AlertDescription></Alert>}
+  </article>;
+}
+
+type HistoryScope = { signal: AbortSignal; dirty: Set<number>; reading: Set<number> };
 
 export function RemoteApp({ pairingToken = null, client: providedClient }: { pairingToken?: string | null; client?: RemoteClient }) {
   const [client] = useState(() => providedClient ?? new RemoteClient());
@@ -151,7 +204,8 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [questionDrafts] = useState(() => new Map<string, QuestionDraft>());
   const [formDrafts] = useState(() => new Map<string, string>());
-  const [older, setOlder] = useState<Record<string, { turns: AgentTurn[]; start: number }>>({});
+  const [older, setOlder] = useState<Record<string, { before: number; page: RemoteHistoryPage }[]>>({});
+  const [receiptSelection, setReceiptSelection] = useState<LibrarySelection | null>(null);
   const [busy, setBusy] = useState(false);
   const [readingDecision, setReadingDecision] = useState<string | null>(null);
   const [choices, setChoices] = useState<{ conversationId: string; data: RemoteChoices } | null>(null);
@@ -161,7 +215,33 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
   const refreshRef = useRef<(force?: boolean) => Promise<void>>(async () => {});
   const refreshChoicesRef = useRef<(force?: boolean) => Promise<void>>(async () => {});
   const transcript = useRef<HTMLDivElement>(null);
+  const historyScope = useRef<HistoryScope>(undefined);
+  const viewport = useCallback(() => transcript.current, []);
   const pinned = useRef(true);
+  const acceptExpiredSession = useCallback((cause: unknown) => {
+    if (!(cause instanceof RemoteError && cause.expired)) return false;
+    setSession(null);
+    setAuth("expired");
+    setError("Este acesso expirou ou foi revogado. Leia um novo QR no computador.");
+    return true;
+  }, []);
+  const refreshHistoricalReceipts = useCallback((conversationId: string) => {
+    const scope = historyScope.current;
+    if (!scope || scope.signal.aborted || document.visibilityState !== "visible") return;
+    for (const before of scope.dirty) {
+      if (scope.reading.has(before)) continue;
+      scope.dirty.delete(before);
+      scope.reading.add(before);
+      void client.history(conversationId, before, scope.signal).then(page => {
+        if (!scope.signal.aborted) setOlder(current => ({
+          ...current,
+          [conversationId]: current[conversationId]?.map(entry => entry.before === before ? { ...entry, page: { ...entry.page, messageReceipts: page.messageReceipts } } : entry) ?? [],
+        }));
+      }).catch(cause => {
+        if (!scope.signal.aborted && !acceptExpiredSession(cause)) scope.dirty.add(before);
+      }).finally(() => scope.reading.delete(before));
+    }
+  }, [acceptExpiredSession, client]);
 
   useEffect(() => {
     if (pairingToken !== null) return;
@@ -221,8 +301,11 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
             ...next,
             chat: previous.chat.revision > next.chat.revision ? previous.chat : next.chat,
             options: previous.chat.revision > next.chat.revision ? previous.options : next.options,
+            messageReceipts: previous.chat.revision > next.chat.revision ? previous.messageReceipts : next.messageReceipts,
             workflow: previous.workflow && previous.workflow.revision > (next.workflow?.revision ?? -1) ? previous.workflow : next.workflow,
           });
+          setReceiptSelection(selection);
+          if (next.botManaged) refreshHistoricalReceipts(conversationId);
         });
       } else await libraryRead;
     };
@@ -233,7 +316,13 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
     const offline = () => { setConnection("offline"); };
     document.addEventListener("visibilitychange", resume); window.addEventListener("focus", resume); window.addEventListener("online", resume); window.addEventListener("offline", offline);
     return () => { current = false; flights.forEach(controller => controller.abort()); window.clearInterval(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("focus", resume); window.removeEventListener("online", resume); window.removeEventListener("offline", offline); };
-  }, [client, session, selection.conversationId]);
+  }, [client, session, selection, refreshHistoricalReceipts]);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    historyScope.current = { signal: controller.signal, dirty: new Set(), reading: new Set() };
+    return () => controller.abort();
+  }, [session, selection]);
 
   const selectedBundle = bundle?.chat.conversationId === selection.conversationId ? bundle : null;
   const canLoadChatChoices = Boolean(selectedBundle && !selectedBundle.botManaged);
@@ -305,6 +394,38 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
   const selectedFlow = active ? flowSelection(previousOptions ?? undefined) : flows[selection.conversationId ?? ""] ?? flowSelection(previousOptions ?? undefined);
   const selectedModel = currentChoices ? remoteModelChoice(currentChoices, selectedFlow, previousOptions) : null;
   const modelProblem = botManaged ? null : choiceFailure ?? (currentChoices ? remoteModelProblem(currentChoices, selectedFlow, selectedModel) : null);
+  const history = older[selection.conversationId ?? ""];
+  const historicalStart = history?.[0]?.page.history.start ?? selectedBundle?.chat.history?.start ?? 0;
+  const olderTurns = history?.flatMap(entry => entry.page.turns) ?? [];
+  const turns = selectedBundle ? Array.from(new Map([...olderTurns, ...selectedBundle.chat.turns].map(turn => [turn.id, turn])).values()).sort((a, b) => a.createdAt - b.createdAt) : [];
+  const receipts = indexChatMessageReceipts(botManaged ? [
+    ...(history?.flatMap(entry => entry.page.messageReceipts ?? []) ?? []),
+    ...(selectedBundle?.messageReceipts ?? []),
+  ] : []);
+  const receiptFor: MessageReceiptLookup = target => receipts.get(reactionKey(target));
+  const markSeen = useCallback<MarkChatMessagesSeen>(async (conversationId, targets) => {
+    const scope = historyScope.current;
+    if (!scope || scope.signal.aborted || !session || receiptSelection !== selection || connection !== "connected"
+      || selection.conversationId !== conversationId || focusedDecision || !navigator.onLine || document.visibilityState !== "visible") return;
+    try {
+      await client.mutate("messages_seen", { conversationId, targets });
+    } catch (cause) {
+      if (!scope.signal.aborted) acceptExpiredSession(cause);
+      throw cause;
+    }
+    if (scope.signal.aborted) return;
+    const targetTurns = new Set(targets.map(target => target.turnId));
+    for (const { before, page } of history ?? []) {
+      if (page.turns.some(turn => targetTurns.has(turn.id))) scope.dirty.add(before);
+    }
+    void refreshRef.current(true);
+  }, [acceptExpiredSession, client, connection, focusedDecision, history, receiptSelection, selection, session]);
+  useVisibleChatMessages({
+    conversationId: botManaged && session && receiptSelection === selection && connection === "connected" && !focusedDecision ? selection.conversationId : null,
+    scope: JSON.stringify(turns.map(turn => turn.id)),
+    getViewport: viewport,
+    markSeen,
+  });
 
   useEffect(() => {
     const node = transcript.current;
@@ -385,8 +506,6 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
     {error && <Alert variant="destructive"><AlertTitle>{auth === "pair" ? "Pareamento indisponível" : "Acesso indisponível"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
   </CardContent><CardFooter>{auth === "pair" ? <Button form="pair-form" type="submit" className="w-full cursor-pointer" disabled={busy || !name.trim()}>{busy ? "Conectando…" : "Conectar celular"}</Button> : (auth === "expired" || auth === "unavailable") && <Button variant="outline" className="w-full cursor-pointer" disabled={busy} onClick={() => { void reconnect(); }}><RefreshCw data-icon="inline-start" />Tentar reconectar</Button>}</CardFooter></Card><Toaster position="top-center" /></main>;
 
-  const history = older[selection.conversationId ?? ""];
-  const turns = selectedBundle ? Array.from(new Map([...(history?.turns ?? []), ...selectedBundle.chat.turns].map(turn => [turn.id, turn])).values()).sort((a, b) => a.createdAt - b.createdAt) : [];
   return <main className="remote-shell flex flex-col">
     <header className="remote-header flex shrink-0 items-center gap-2 border-b border-border bg-sidebar px-3 py-2">
       {(selection.projectId || selection.conversationId) ? <Button variant="ghost" size="icon" className="cursor-pointer" aria-label="Voltar" onClick={back}><ArrowLeft /></Button> : <span className="remote-brand"><MutiraLogo variant="icon" className="size-[30px]" /></span>}
@@ -406,18 +525,20 @@ export function RemoteApp({ pairingToken = null, client: providedClient }: { pai
       {selectedBundle && pendingDecision && <div hidden={!focusedDecision} className="remote-decision-pane remote-scroll" role="region" aria-label="Decisão pendente"><PendingForms focused bundle={selectedBundle} projectPath={selectedProject?.path ?? ""} busy={disabled} onAction={onAction} questionDrafts={questionDrafts} formDrafts={formDrafts} /></div>}
       <div ref={transcript} hidden={focusedDecision} className="remote-transcript remote-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3" aria-label="Conversa" onScroll={event => { const node = event.currentTarget; pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 180; }}>
         {!selectedBundle ? <DocumentSkeleton label="Carregando conversa" /> : <>
-          {(history?.start ?? selectedBundle.chat.history?.start ?? 0) > 0 && <Button variant="outline" className="cursor-pointer" disabled={disabled} onClick={() => {
+          {historicalStart > 0 && <Button variant="outline" className="cursor-pointer" disabled={disabled} onClick={() => {
             const conversationId = selection.conversationId;
-            if (!conversationId || lock.current) return;
+            const signal = historyScope.current?.signal;
+            if (!conversationId || !signal || signal.aborted || lock.current) return;
             lock.current = true; setBusy(true);
-            void client.history(conversationId, history?.start ?? selectedBundle.chat.history?.start ?? 0).then(page => setOlder(current => ({ ...current, [conversationId]: { start: page.history.start, turns: [...page.turns, ...(current[conversationId]?.turns ?? [])] } }))).catch(cause => toast.error(cause instanceof Error ? cause.message : "Não foi possível carregar o histórico.")).finally(() => { lock.current = false; setBusy(false); });
+            void client.history(conversationId, historicalStart, signal).then(page => {
+              if (!signal.aborted) setOlder(current => ({ ...current, [conversationId]: [{ before: historicalStart, page }, ...(current[conversationId] ?? [])] }));
+            }).catch(cause => {
+              if (!signal.aborted && !acceptExpiredSession(cause)) toast.error(cause instanceof Error ? cause.message : "Não foi possível carregar o histórico.");
+            }).finally(() => { lock.current = false; setBusy(false); });
           }}>Carregar mensagens anteriores</Button>}
           {turns.length === 0 && <Empty><EmptyHeader><EmptyTitle>Esta conversa está pronta</EmptyTitle><EmptyDescription>Envie sua primeira mensagem.</EmptyDescription></EmptyHeader></Empty>}
-          {turns.map(turn => <article key={turn.id} className="flex min-w-0 flex-col gap-3"><UserMessage content={turn.user} />
-            <section className="flex min-w-0 flex-col gap-3 px-1" aria-label={turn.botSpeaker?.name ? `Resposta de ${turn.botSpeaker.name}` : "Resposta do agente"}><AuxiliaryMessages turn={turn} boundary={0} />{turn.steps.map((step, index) => <Fragment key={index}><div className="min-w-0 flex flex-col gap-2">
-              {step.summary && <Collapsible className="remote-reasoning"><CollapsibleTrigger render={<Button variant="ghost" className="cursor-pointer justify-start whitespace-normal" />}><Activity data-icon="inline-start" />Raciocínio<ChevronDown data-icon="inline-end" /></CollapsibleTrigger><CollapsibleContent><p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{step.summary}</p></CollapsibleContent></Collapsible>}
-              {step.text && <MessageMarkdown content={step.text} />}{step.tools.filter(tool => tool.status === "running" || tool.status === "error").map(tool => <StatusBadge key={tool.id} status={tool.status === "error" ? "failed" : "running"}>{tool.name} · {tool.status === "error" ? "Erro" : "Executando"}</StatusBadge>)}
-            </div><AuxiliaryMessages turn={turn} boundary={index + 1} /></Fragment>)}{turn.error && <Alert variant="destructive"><AlertTitle>A execução falhou</AlertTitle><AlertDescription className="whitespace-pre-wrap break-words">{turn.error.message}</AlertDescription></Alert>}</section>
+          {turns.map(turn => botManaged ? <RemoteBotTurn key={turn.id} turn={turn} receiptFor={receiptFor} /> : <article key={turn.id} className="flex min-w-0 flex-col gap-3"><UserMessage content={turn.user} />
+            <section className="flex min-w-0 flex-col gap-3 px-1" aria-label={turn.botSpeaker?.name ? `Resposta de ${turn.botSpeaker.name}` : "Resposta do agente"}><AuxiliaryMessages turn={turn} boundary={0} />{turn.steps.map((step, index) => <Fragment key={index}><RemoteStep step={step} /><AuxiliaryMessages turn={turn} boundary={index + 1} /></Fragment>)}{turn.error && <Alert variant="destructive"><AlertTitle>A execução falhou</AlertTitle><AlertDescription className="whitespace-pre-wrap break-words">{turn.error.message}</AlertDescription></Alert>}</section>
           </article>)}
           <RemoteQueuedMessages conversationId={selectedBundle.chat.conversationId} messages={selectedBundle.chat.queuedMessages ?? []} running={active} compacting={!!selectedBundle.chat.compacting} busy={disabled} onAction={onAction} />
         </>}

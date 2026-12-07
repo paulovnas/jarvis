@@ -9,6 +9,7 @@ import { useChat } from "@/hooks/use-chat";
 import { ChatArea } from "./ChatArea";
 import type { AgentTurn, HistoryPage } from "@/core/chat";
 import type { ChatReaction } from "@/core/chat-reactions";
+import { chatMessageReceiptAnchor, type ChatMessageReceipt } from "@/core/chat-message-receipts";
 import type { WorkflowAgent } from "@/core/workflow";
 import type { LearningSnapshot } from "@/core/project-learning";
 import { clearChatStore, updateChatSnapshot } from "@/core/chat-store";
@@ -86,18 +87,48 @@ function PendingHarness({ pending }: { pending: AgentTurn }) {
 }
 
 describe("group messages and execution details", () => {
-  const admin: BotItem = { id: "jarvito", name: "Jarvito", description: "", instructions: "", soul: "", memory: "", model: null, appearance: defaultAppearance, sectionId: null, conversationId: null, isDefault: true };
-  const builder: BotItem = { ...admin, id: "builder", name: "Construtor", isDefault: false };
+  const admin: BotItem = { id: "jarvito", name: "Jarvito", description: "", instructions: "", soul: "", memory: "", model: null, appearance: { ...defaultAppearance, color: "blue" }, sectionId: null, conversationId: null, isDefault: true };
+  const builder: BotItem = { ...admin, id: "builder", name: "Construtor", appearance: { ...defaultAppearance, color: "#16bdd8" }, isDefault: false };
   const fromAdmin = { id: admin.id, name: admin.name };
   const fromBuilder = { id: builder.id, name: builder.name };
 
   const reviewer: BotItem = { ...builder, id: "reviewer", name: "Revisor" };
-  function GroupHarness({ workers, welcome }: { workers?: WorkflowAgent[]; welcome?: GroupWelcome } = {}) {
-    const chat = useChat("c1");
+  function GroupHarness({ workers, welcome, id = "c1" }: { workers?: WorkflowAgent[]; welcome?: GroupWelcome; id?: string } = {}) {
+    const chat = useChat(id);
     return chat.snapshot && <Transcript snapshot={chat.snapshot} chat={chat} compact={{ fallback: admin, adminId: admin.id, workers, welcome }} bots={[admin, builder, reviewer]} />;
   }
 
   beforeEach(() => { clearChatStore(); call.mockReset(); vi.mocked(listen).mockResolvedValue(() => {}); });
+
+  it("keeps receipts scoped to the conversation and leaves reactions available on untracked history", async () => {
+    const turn = { ...savedTurn(), botSpeaker: fromAdmin };
+    const target = { turnId: turn.id, kind: "user", messageId: turn.id } as const;
+    const human = { id: "human", name: "Você" };
+    const waiting: ChatMessageReceipt = { target, sender: human, recipient: fromAdmin, participants: [{ participant: fromAdmin, deliveredAt: null, seenAt: null, unavailableAt: null }] };
+    let finishOldRead: ((value: ChatMessageReceipt[]) => void) | undefined;
+    let next = Promise.resolve<ChatMessageReceipt[]>([waiting]);
+    let notify: EventCallback<string> | undefined;
+    vi.mocked(listen).mockImplementation(async (event, callback) => {
+      if (event === "chat:message-receipts-changed") notify = callback as EventCallback<string>;
+      return () => {};
+    });
+    call.mockImplementation(async (command, args) => {
+      const id = args && "conversationId" in args && args.conversationId === "c2" ? "c2" : "c1";
+      if (command === "list_chat_message_receipts") return id === "c1" ? next : [];
+      if (command === "list_chat_reactions") return [];
+      return { ...emptyChat(id), turns: [turn] };
+    });
+    const view = render(<GroupHarness />);
+    const control = await screen.findByRole("button", { name: "Aguardando destinatário · detalhes da mensagem" });
+    expect(control).not.toHaveAttribute(chatMessageReceiptAnchor);
+    next = new Promise(resolve => { finishOldRead = resolve; });
+    act(() => notify?.({ event: "chat:message-receipts-changed", id: 1, payload: "c1" }));
+    view.rerender(<GroupHarness id="c2" />);
+    await waitFor(() => expect(call).toHaveBeenCalledWith("list_chat_message_receipts", { conversationId: "c2", turnIds: [turn.id] }));
+    await act(async () => finishOldRead?.([{ ...waiting, participants: [{ ...waiting.participants[0], deliveredAt: 2, seenAt: 3 }] }]));
+    expect(screen.queryByRole("button", { name: /detalhes da mensagem/ })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId(`user-message-${turn.id}`)).getByRole("button", { name: "Reagir à mensagem" })).toBeInTheDocument();
+  });
 
   it("shows subagents next to the active bot and opens the selected execution", async () => {
     const user = userEvent.setup();
@@ -125,7 +156,9 @@ describe("group messages and execution details", () => {
     call.mockResolvedValue(emptyChat());
     render(<GroupHarness welcome={{ botId: admin.id, botName: admin.name, createdAt: 1, recipientName: "Paulo" }} />);
     const message = await screen.findByRole("article", { name: "Mensagem de Jarvito" });
-    expect(within(message).getByText("@Paulo")).toBeVisible();
+    const recipient = within(message).getByText("@Paulo");
+    expect(recipient).toBeVisible();
+    expect(recipient.closest<HTMLElement>("[data-bot-mention]")?.style.color).toBe("");
     expect(await within(message).findByText(/Boas-vindas ao grupo/)).toHaveTextContent("repositórios Git");
   });
 
@@ -154,6 +187,18 @@ describe("group messages and execution details", () => {
     const reply = await screen.findByRole("article", { name: "Mensagem de Construtor" });
     expect(within(reply).getByText("OK")).toBeVisible();
     expect(within(reply).getByLabelText("Em resposta a Jarvito")).toHaveTextContent("Responda aqui quando puder.");
+    const adminName = within(sent).getByText(admin.name);
+    const builderName = within(reply).getByText(builder.name);
+    const builderMention = mention.closest<HTMLElement>("[data-bot-mention]");
+    const adminMention = within(reply).getByText(`@${admin.name}`).closest<HTMLElement>("[data-bot-mention]");
+    expect(adminName.style.color).toContain("var(--tone-blue)");
+    expect(builderName.style.color).toContain(builder.appearance.color);
+    expect(builderMention?.style.color).toBe(builderName.style.color);
+    expect(adminMention?.style.color).toBe(adminName.style.color);
+    const customTint = document.createElement("span").style;
+    customTint.backgroundColor = `color-mix(in srgb, ${builder.appearance.color} 10%, transparent)`;
+    expect(builderMention?.style.backgroundColor).toBe(customTint.backgroundColor);
+    expect(adminMention?.style.backgroundColor).toContain("var(--bot-color-blue)");
     expect(assignment.compareDocumentPosition(correction) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(correction.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText("Verificando o projeto.")).not.toBeInTheDocument();
@@ -176,6 +221,7 @@ describe("group messages and execution details", () => {
     render(<GroupHarness />);
     const action = await screen.findByRole("button", { name: "Abrir detalhes da execução de Jarvito" });
     expect(within(action).getByText("Lendo arquivos…")).toBeVisible();
+    expect(within(action).getByText(admin.name).style.color).toContain("var(--tone-blue)");
     expect(action.querySelector('[data-bot-presence="chat"]')?.children).toHaveLength(3);
     expect(within(action).getByLabelText("Tempo de trabalho")).toHaveTextContent("2s");
     expect(screen.queryByText("Analisando as opções.")).not.toBeInTheDocument();

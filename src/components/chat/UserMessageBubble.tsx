@@ -14,9 +14,10 @@ interface UserMessageBubbleProps {
   onOpenExecution?: () => void;
   reactionPicker?: ReactNode;
   reactions?: ReactNode;
+  receipt?: ReactNode;
 }
 
-export function UserMessageBubble({ message, conversational = false, dock = false, onOpenExecution, reactionPicker, reactions }: UserMessageBubbleProps) {
+export function UserMessageBubble({ message, conversational = false, dock = false, onOpenExecution, reactionPicker, reactions, receipt }: UserMessageBubbleProps) {
   const liveRequest = useMemo(() => liveRequestMessage(message.content), [message.content]);
   const expandedRequest = dock ? null : liveRequest;
   return (
@@ -45,11 +46,12 @@ export function UserMessageBubble({ message, conversational = false, dock = fals
         )}
 
         <div className="group/message relative flex min-w-0 max-w-full flex-col items-end">
-        {expandedRequest ? <LiveRequestCard request={expandedRequest} timestamp={message.timestamp} /> : <div className={`group relative min-w-0 max-w-full leading-relaxed text-foreground ${dock ? "rounded-xl rounded-br-sm border border-primary/18 bg-primary/12 px-3 py-1.5 text-xs" : conversational ? "rounded-2xl rounded-br-md border border-primary/22 bg-primary/15 px-3.5 py-2.5 text-sm" : "instrument-panel border-primary/15 bg-secondary/60 px-4 py-3 text-sm"}`}>
+        {expandedRequest ? <><LiveRequestCard request={expandedRequest} timestamp={message.timestamp} />{receipt}</> : <div className={`group relative min-w-0 max-w-full leading-relaxed text-foreground ${dock ? "rounded-xl rounded-br-sm border border-primary/18 bg-primary/12 px-3 py-1.5 text-xs" : conversational ? "rounded-2xl rounded-br-md border border-primary/22 bg-primary/15 px-3.5 py-2.5 text-sm" : "instrument-panel border-primary/15 bg-secondary/60 px-4 py-3 text-sm"}`}>
           <div className="markdown-editor-prose min-w-0 break-words [&_p]:whitespace-pre-wrap"><MessageContent content={liveRequest?.instruction ?? message.content} parts={liveRequest ? undefined : message.parts} markdown interactive={!dock} /></div>
           <div className="mt-2 flex items-center justify-end gap-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
             {onOpenExecution ? <Hint content="Abrir detalhes da execução"><Button type="button" variant="ghost" size="sm" className="h-5 cursor-pointer px-1 font-mono text-[10px] text-muted-foreground" aria-label="Abrir a execução desta mensagem" onClick={onOpenExecution}><time>{message.timestamp}</time></Button></Hint> : <time>{message.timestamp}</time>}
             {!conversational && <User className="size-3 text-[#61afef]" />}
+            {receipt}
           </div>
         </div>}
         {reactionPicker}

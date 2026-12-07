@@ -115,6 +115,7 @@ export function QueuedMessagesPanel({
               <Hint content={message.content} whenTruncated><div className="min-w-0 flex-1 truncate text-xs text-foreground/85">
                 <MessageContent content={message.content} parts={message.parts} />
               </div></Hint>
+              <span className="shrink-0 px-1 text-[11px] text-muted-foreground">Na fila</span>
               <Hint content={running ? "Adicionar à execução atual sem interrompê-la" : "Disponível durante uma execução"}><Button
                 type="button"
                 variant="ghost"

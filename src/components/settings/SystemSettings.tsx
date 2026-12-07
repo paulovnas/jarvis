@@ -16,7 +16,7 @@ import { executionChoice, executionSelection } from "@/core/executors";
 import type { ProviderAccount } from "@/core/provider-accounts";
 import { modelProblem, type ModelChoice, type ReferenceKind } from "@/core/provider-references";
 import { libraryError } from "@/core/library";
-import { closeBehaviors, operationModes, responseLanguages, sleepModes, systemSnapshotSchema, type SystemPreferences, type SystemSnapshot } from "@/core/system-preferences";
+import { chatSendModes, closeBehaviors, operationModes, responseLanguages, sleepModes, systemSnapshotSchema, type SystemPreferences, type SystemSnapshot } from "@/core/system-preferences";
 
 const systemError = (cause: unknown, fallback: string) => typeof cause === "string" ? cause : libraryError(cause, fallback);
 
@@ -157,6 +157,22 @@ export function SystemSettings({ accounts = [], accountsReady = true }: { accoun
       </Card>
       <h2 className="settings-section-title pt-3"><Languages aria-hidden="true" className="size-4" />Conversas</h2>
       <Card role="region" aria-label="Preferências das conversas" size="sm" className="settings-group">
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <Label htmlFor="chat-send-mode" className="cursor-pointer text-sm font-medium">Envio de mensagens aos bots</Label>
+            <p id="chat-send-mode-help" className="mt-1 text-xs leading-5 text-muted-foreground">
+              Em fila, as mensagens aguardam a vez. No modo instantâneo, um bot ocupado recebe a mensagem no próximo ponto seguro.
+            </p>
+          </div>
+          <div className="settings-row-control w-full sm:w-64">
+            <Select value={snapshot.preferences.chatSendMode} disabled={busy} onValueChange={value => {
+              if (value === "queued" || value === "instant") void save({ chatSendMode: value });
+            }}>
+              <SelectTrigger id="chat-send-mode" aria-describedby="chat-send-mode-help" size="sm" className="w-full cursor-pointer text-sm"><SelectValue>{chatSendModes[snapshot.preferences.chatSendMode]}</SelectValue></SelectTrigger>
+              <SelectContent>{Object.entries(chatSendModes).map(([value, label]) => <SelectItem key={value} value={value} className="cursor-pointer text-xs">{label}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        </div>
         <div className="settings-row">
           <div className="settings-row-copy">
             <Label htmlFor="response-language" className="cursor-pointer text-sm font-medium">Idioma das respostas</Label>

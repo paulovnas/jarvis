@@ -3,20 +3,26 @@ use std::time::Instant;
 use windows_sys::Win32::{
     Foundation::{GetLastError, SetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
-        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetWindowRgn, PtInRegion,
-        SetWindowRgn, HRGN, RGN_OR,
+        ClientToScreen, CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject,
+        GetMonitorInfoW, GetWindowRgn, MonitorFromWindow, PtInRegion, SetWindowRgn, HRGN,
+        MONITORINFO, MONITOR_DEFAULTTONULL, RGN_OR,
     },
     System::Threading::GetCurrentThreadId,
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
-        Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
+        Shell::{
+            DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SHQueryUserNotificationState,
+            SetWindowSubclass, QUNS_RUNNING_D3D_FULL_SCREEN,
+        },
         WindowsAndMessaging::{
-            GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongW, GetWindowRect,
-            GetWindowThreadProcessId, SetForegroundWindow, SetWindowLongW, SetWindowPos,
-            GWL_EXSTYLE, GWL_STYLE, MA_NOACTIVATE, SM_SWAPBUTTON, STYLESTRUCT, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_DISPLAYCHANGE,
-            WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETTINGCHANGE, WM_STYLECHANGING, WS_CAPTION,
-            WS_EX_NOACTIVATE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+            GetClientRect, GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetShellWindow,
+            GetSystemMetrics, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+            IsWindowVisible, IsZoomed, SetForegroundWindow, SetWindowLongW, SetWindowPos,
+            ShowWindow, GWL_EXSTYLE, GWL_STYLE, MA_NOACTIVATE, SHOW_WINDOW_CMD, SM_SWAPBUTTON,
+            STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            SW_HIDE, SW_SHOWNA, WM_DISPLAYCHANGE, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETTINGCHANGE,
+            WM_STYLECHANGING, WS_CAPTION, WS_EX_NOACTIVATE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+            WS_SYSMENU, WS_THICKFRAME,
         },
     },
 };
@@ -25,12 +31,14 @@ const FRAME_STYLES: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZE
 const FRAME_SUBCLASS: usize = 1;
 const NO_ACTIVATE_FRAME: u32 = SWP_NOACTIVATE | SWP_NOZORDER;
 const DRAG_RELEASE_GRACE: Duration = Duration::from_millis(150);
+const FULLSCREEN_POLL: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 pub(super) struct State {
     monitor: Mutex<Option<String>>,
     clip: Mutex<Option<Clip>>,
     refresh_requested: AtomicBool,
+    show_requested: AtomicBool,
     drag_released_at: Mutex<Option<Instant>>,
 }
 
@@ -59,6 +67,7 @@ pub(super) fn initialize(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .flatten();
     let state = app.state::<CompanionState>();
+    state.windows.show_requested.store(false, Ordering::SeqCst);
     *state
         .windows
         .monitor
@@ -143,6 +152,115 @@ pub(super) fn install(window: &tauri::WebviewWindow) -> Result<(), String> {
         let handle = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;
         install_frame_guard(handle, Some(window.app_handle().clone()))
     })
+}
+
+pub(super) fn show(window: &tauri::WebviewWindow) -> Result<(), String> {
+    on_window_thread(window, |window| {
+        let state = window.app_handle().state::<CompanionState>();
+        state.windows.show_requested.store(true, Ordering::SeqCst);
+        update_visibility(window)?;
+        state.pointer_wake.notify_one();
+        Ok(())
+    })
+}
+
+fn fills_monitor(client: RECT, monitor: RECT, framed_maximized: bool) -> bool {
+    !framed_maximized
+        && client.left <= monitor.left
+        && client.top <= monitor.top
+        && client.right >= monitor.right
+        && client.bottom >= monitor.bottom
+}
+
+fn fullscreen_on_dock_monitor(dock: HWND, foreground: HWND) -> Option<bool> {
+    if foreground.is_null() {
+        return Some(false);
+    }
+    // SAFETY: These read-only queries accept HWNDs supplied by Win32. All output
+    // buffers are stack values, and a failed query leaves visibility unchanged.
+    unsafe {
+        if foreground == dock
+            || foreground == GetDesktopWindow()
+            || foreground == GetShellWindow()
+            || IsIconic(foreground) != 0
+            || IsWindowVisible(foreground) == 0
+        {
+            return Some(false);
+        }
+        let monitor = MonitorFromWindow(dock, MONITOR_DEFAULTTONULL);
+        if monitor.is_null() {
+            return None;
+        }
+        let mut notification_state = 0;
+        if MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL) == monitor
+            && SHQueryUserNotificationState(&mut notification_state) >= 0
+            && notification_state == QUNS_RUNNING_D3D_FULL_SCREEN
+        {
+            return Some(true);
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut client = RECT::default();
+        if GetMonitorInfoW(monitor, &mut info) == 0 || GetClientRect(foreground, &mut client) == 0 {
+            return None;
+        }
+        let mut upper_left = POINT {
+            x: client.left,
+            y: client.top,
+        };
+        let mut lower_right = POINT {
+            x: client.right,
+            y: client.bottom,
+        };
+        if ClientToScreen(foreground, &mut upper_left) == 0
+            || ClientToScreen(foreground, &mut lower_right) == 0
+        {
+            return None;
+        }
+        let frame = GetWindowLongW(foreground, GWL_STYLE) as u32;
+        let framed_maximized =
+            IsZoomed(foreground) != 0 && frame & (WS_CAPTION | WS_THICKFRAME) != 0;
+        // Client bounds exclude captions and invisible resize borders. Compare
+        // against the entire monitor, including the ordinary taskbar area.
+        Some(fills_monitor(
+            RECT {
+                left: upper_left.x,
+                top: upper_left.y,
+                right: lower_right.x,
+                bottom: lower_right.y,
+            },
+            info.rcMonitor,
+            framed_maximized,
+        ))
+    }
+}
+
+fn visibility_command(visible: bool, fullscreen: Option<bool>) -> Option<SHOW_WINDOW_CMD> {
+    match (visible, fullscreen) {
+        (true, Some(true)) => Some(SW_HIDE),
+        (false, Some(false)) => Some(SW_SHOWNA),
+        _ => None,
+    }
+}
+
+fn visibility_change(dock: HWND, foreground: HWND) -> Option<SHOW_WINDOW_CMD> {
+    // SAFETY: The HWND belongs to the live Tauri dock window.
+    let visible = unsafe { IsWindowVisible(dock) != 0 };
+    visibility_command(visible, fullscreen_on_dock_monitor(dock, foreground))
+}
+
+fn update_visibility(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let dock = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;
+    // SAFETY: Foreground selection is read-only, and the companion HWND is
+    // changed only on its owner thread without activation when restoring it.
+    unsafe {
+        if let Some(command) = visibility_change(dock, GetForegroundWindow()) {
+            ShowWindow(dock, command);
+        }
+    }
+    Ok(())
 }
 
 fn install_frame_guard(handle: HWND, app: Option<tauri::AppHandle>) -> Result<(), String> {
@@ -607,11 +725,13 @@ pub(super) fn start_pointer_watch(app: &tauri::AppHandle) {
         tauri::async_runtime::spawn(async move {
             let mut foreground = 0;
             let mut pressed = false;
+            let mut next_visibility = Instant::now();
             loop {
                 let state = app.state::<CompanionState>();
                 while !state.enabled.load(Ordering::SeqCst)
                     || !(state.expanded.load(Ordering::SeqCst)
                         || state.dragging.load(Ordering::SeqCst)
+                        || state.windows.show_requested.load(Ordering::SeqCst)
                         || state.windows.refresh_requested.load(Ordering::SeqCst))
                 {
                     state.pointer_wake.notified().await;
@@ -631,6 +751,7 @@ pub(super) fn start_pointer_watch(app: &tauri::AppHandle) {
                 };
                 let handle = handle.0 as usize;
                 let dragging = state.dragging.load(Ordering::SeqCst);
+                let expanded = state.expanded.load(Ordering::SeqCst);
                 if dragging {
                     let _ = update_drag(&window);
                 }
@@ -647,19 +768,43 @@ pub(super) fn start_pointer_watch(app: &tauri::AppHandle) {
                 }
                 // SAFETY: The read-only query does not dereference the HWND.
                 let next_foreground = unsafe { GetForegroundWindow() } as usize;
+                let now = Instant::now();
+                if now >= next_visibility && state.windows.show_requested.load(Ordering::SeqCst) {
+                    next_visibility = now + FULLSCREEN_POLL;
+                    if visibility_change(handle as HWND, next_foreground as HWND).is_some() {
+                        let _ = on_window_thread(&window, |window| {
+                            let state = window.app_handle().state::<CompanionState>();
+                            if state.enabled.load(Ordering::SeqCst)
+                                && state.windows.show_requested.load(Ordering::SeqCst)
+                            {
+                                update_visibility(window)?;
+                            }
+                            Ok(())
+                        });
+                    }
+                }
                 let next_pressed = [VK_LBUTTON, VK_MBUTTON, VK_RBUTTON]
                     .into_iter()
                     .any(button_pressed);
                 let changed_app = next_foreground != 0
                     && next_foreground != foreground
                     && next_foreground != handle;
-                let outside = next_pressed && !pressed && !cursor_in_clip(handle as HWND);
-                if !dragging && (changed_app || outside) {
+                let outside =
+                    expanded && next_pressed && !pressed && !cursor_in_clip(handle as HWND);
+                if expanded && !dragging && (changed_app || outside) {
                     collapse_on_external_interaction(&app);
                 }
                 foreground = next_foreground;
                 pressed = next_pressed;
-                tokio::time::sleep(Duration::from_millis(25)).await;
+                let interval = if dragging || expanded {
+                    Duration::from_millis(25)
+                } else {
+                    FULLSCREEN_POLL
+                };
+                tokio::select! {
+                    _ = tokio::time::sleep(interval) => {},
+                    _ = state.pointer_wake.notified() => {},
+                }
             }
         });
     }
@@ -684,6 +829,44 @@ mod tests {
             },
         },
     };
+
+    #[test]
+    fn fullscreen_covers_the_dock_display_including_the_taskbar_area() {
+        let primary = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let secondary = RECT {
+            left: -1600,
+            top: -180,
+            right: 0,
+            bottom: 720,
+        };
+        let work_area = RECT {
+            bottom: 1032,
+            ..primary
+        };
+        assert!(fills_monitor(primary, primary, false));
+        assert!(fills_monitor(secondary, secondary, false));
+        assert!(!fills_monitor(primary, secondary, false));
+        assert!(!fills_monitor(work_area, primary, false));
+        assert!(!fills_monitor(primary, primary, true));
+    }
+
+    #[test]
+    fn fullscreen_hides_the_dock_and_restores_it_without_activation() {
+        assert_eq!(visibility_command(true, Some(true)), Some(SW_HIDE));
+        assert_eq!(visibility_command(false, Some(true)), None);
+        assert_eq!(visibility_command(false, Some(false)), Some(SW_SHOWNA));
+        assert_eq!(visibility_command(true, Some(false)), None);
+        assert_eq!(visibility_command(false, None), None);
+        assert_eq!(
+            fullscreen_on_dock_monitor(null_mut(), null_mut()),
+            Some(false)
+        );
+    }
 
     struct NativeWindow(HWND);
 

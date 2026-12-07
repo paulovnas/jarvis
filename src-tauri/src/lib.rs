@@ -169,6 +169,8 @@ mod companion_policy_tests {
             "start_agent_turn",
             "subscribe_chat",
             "set_chat_reaction",
+            "list_chat_message_receipts",
+            "mark_chat_messages_seen",
             "answer_workflow_question",
         ] {
             assert!(application_command_allowed("companion", command));
@@ -573,6 +575,8 @@ pub fn run() {
                 agent::get_chat,
                 agent::reactions::list_chat_reactions,
                 agent::reactions::set_chat_reaction,
+                agent::message_receipts::list_chat_message_receipts,
+                agent::message_receipts::mark_chat_messages_seen,
                 agent::subscribe_chat,
                 agent::terminals::get_terminal_activity,
                 agent::terminals::list_project_terminals,
